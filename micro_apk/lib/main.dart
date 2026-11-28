@@ -352,7 +352,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       await _speech.listen(
         localeId: 'pt_BR',
         listenFor: const Duration(minutes: 2),
-        pauseFor: const Duration(seconds: 2),
+        pauseFor: const Duration(seconds: 10),
         onResult: (result) {
           if (!mounted || sessionId != _voiceSessionId) return;
           _voiceDraft = result.recognizedWords.trim();
@@ -362,9 +362,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
               selection: TextSelection.collapsed(offset: _voiceDraft.length),
             );
           });
-          if (result.finalResult && _autoSendVoice) {
-            _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 250));
-          }
+          // Não envia automaticamente quando o Android entrega resultado final parcial.
+          // Espera a pausa configurada ou o usuário parar a gravação.
         },
       );
       if (mounted) setState(() => _listening = true);
