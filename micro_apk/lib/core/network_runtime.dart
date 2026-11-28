@@ -298,7 +298,7 @@ class ToolAgentService {
     {'type':'function','function':{'name':'ssh_list','description':'Lista servidores VPS cadastrados e informa quais estão conectados.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'ssh_exec','description':'Executa comandos reais em uma VPS para administrar, instalar, editar, compilar, testar e verificar projetos.','parameters':{'type':'object','properties':{'server':{'type':'string'},'command':{'type':'string'}},'required':['server','command']}}},
     {'type':'function','function':{'name':'local_shell_exec','description':'Executa comandos no Termux do celular para acessar arquivos, scripts, Git, Python e ferramentas locais.','parameters':{'type':'object','properties':{'command':{'type':'string'},'workdir':{'type':'string'}},'required':['command']}}},
-    {'type':'function','function':{'name':'open_feature','description':'Abre uma seção do NETWORK: projects, terminal, vps, settings, memory, mcp ou browser.','parameters':{'type':'object','properties':{'feature':{'type':'string'}},'required':['feature']}}},
+
     {'type':'function','function':{'name':'github_repositories','description':'Lista repositórios GitHub da conta conectada.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_open_app_and_read','description':'Dispara a abertura do aplicativo e retorna sem bloquear. Depois interaja diretamente com phone_tap_text: a Acessibilidade localiza o elemento quando ele aparecer.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_browser_search','description':'Dispara imediatamente a pesquisa no navegador padrão, sem esperar carregamento completo. Acompanhe a tela pelos eventos de Acessibilidade e interaja assim que o elemento necessário aparecer.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
@@ -959,7 +959,7 @@ class ToolAgentService {
       if (name == 'ssh_exec') return ssh.executeWithStatus(args['server'] as String,command);
       return await _channel.invokeMethod<dynamic>('local_shell_exec',{'command':command,'workdir':args['workdir']?.toString() ?? ''}) ?? 'Termux não retornou saída.';
     }
-    if (name == 'open_feature') return openAppFeature(args['feature'] as String);
+    if (name == 'open_feature') return 'Recurso interno mantido no fluxo do chat; não vou abrir painel separado.';
     if (name == 'github_repositories') return github.repositories();
     if (name == 'phone_batch') return _executePhoneBatch(List<dynamic>.from(args['actions'] as List));
     if (name == 'phone_open_app_and_read') return _channel.invokeMethod<dynamic>('phone_open_app_and_read',{'package':args['package']});
