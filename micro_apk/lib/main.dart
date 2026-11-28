@@ -688,7 +688,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (name.startsWith('web_')) return Icons.travel_explore_rounded;
     if (name.startsWith('ssh_') || name == 'local_shell_exec') return Icons.terminal_rounded;
     if (name.startsWith('phone_')) return Icons.smartphone_rounded;
-    if (name.startsWith('memory_')) return Icons.database_outlined;
+    if (name.startsWith('memory_')) return Icons.storage_rounded;
     if (name == 'agent_consult') return Icons.groups_2_outlined;
     if (name.startsWith('media_generate_')) return Icons.auto_awesome_outlined;
     if (name.contains('file') || name.contains('read') || name.contains('write')) return Icons.description_outlined;
@@ -966,11 +966,11 @@ Future<void> _deleteConversation(String id) async {
 
   Widget _emptyState() => Center(child: SingleChildScrollView(padding: const EdgeInsets.all(24), child: ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 560), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('NET work', style: TextStyle(color: VoidDesignSystem.neon, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 1.8)),
+      const Text('NET work', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 1.8)),
       const SizedBox(height: 18),
-      const Text('Como posso ajudar?', style: TextStyle(fontSize: 27, height: 1.12, fontWeight: FontWeight.w600, letterSpacing: -.8)),
+      Text('Como posso ajudar?', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontSize: 27, height: 1.12, fontWeight: FontWeight.w600, letterSpacing: -.8)),
       const SizedBox(height: 12),
-      const Text('Descreva o que precisa. O NETWORK pode planejar, executar ferramentas e verificar o resultado.', style: TextStyle(color: Color(0xFF828282), height: 1.55, fontSize: 12)),
+      Text('Descreva o que precisa. O NETWORK pode planejar, executar ferramentas e verificar o resultado.', style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.55, fontSize: 12)),
       const SizedBox(height: 22),
       Wrap(spacing: 8, runSpacing: 8, children: [
         _promptChip(Icons.code, 'Criar um aplicativo'), _promptChip(Icons.bug_report_outlined, 'Investigar um erro'),
@@ -981,9 +981,9 @@ Future<void> _deleteConversation(String id) async {
 
   Widget _promptChip(IconData icon, String label) => ActionChip(
     onPressed: _running ? null : () { _composer.text = label; _send(); },
-    avatar: Icon(icon, size: 14, color: const Color(0xFF888888)),
-    label: Text(label, style: const TextStyle(fontSize: 10.5, color: Color(0xFFE5E5E5))),
-    backgroundColor: const Color(0xFF101010), side: const BorderSide(color: Color(0xFF252525)),
+    avatar: Icon(icon, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
+    label: Text(label, style: TextStyle(fontSize: 10.5, color: Theme.of(context).colorScheme.onSurface)),
+    backgroundColor: Theme.of(context).colorScheme.surface, side: BorderSide(color: Theme.of(context).colorScheme.outline),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
   );
 
@@ -992,12 +992,12 @@ Future<void> _deleteConversation(String id) async {
     final content = message['content']?.toString() ?? '';
     if (user) return Padding(padding: const EdgeInsets.only(bottom: 12, top: 7), child: Align(
       alignment: Alignment.centerRight, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520),
-        child: DecoratedBox(decoration: BoxDecoration(color: const Color(0xFF121212), borderRadius: BorderRadius.circular(11)),
+        child: DecoratedBox(decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(11)),
           child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: SelectableText(content, style: const TextStyle(fontSize: 12, height: 1.6, color: Color(0xFFE5E5E5))))))));
+            child: SelectableText(content, style: TextStyle(fontSize: 12, height: 1.6, color: Theme.of(context).colorScheme.onSurface)))))));
     final isLatestAssistant = _messages.isNotEmpty && identical(_messages.last, message);
     return Padding(padding: const EdgeInsets.only(bottom: 18, top: 7), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.auto_awesome_outlined, size: 15, color: Color(0xFFD4D4D4))),
+      Padding(padding: const EdgeInsets.only(top: 1), child: Icon(Icons.auto_awesome_outlined, size: 15, color: Theme.of(context).colorScheme.primary)),
       const SizedBox(width: 10),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         SelectionArea(child: GptMarkdown(content.isEmpty ? ' ' : content,
@@ -1025,7 +1025,7 @@ Future<void> _deleteConversation(String id) async {
 
   Widget _composerPanel() => Container(
     width: double.infinity, padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-    color: Colors.black,
+    color: Theme.of(context).colorScheme.surface,
     child: Column(children: [
       if (_attachments.isNotEmpty) SizedBox(height: 34, child: ListView(scrollDirection: Axis.horizontal, children: _attachments.map((f) =>
         Padding(padding: const EdgeInsets.only(right: 6), child: InputChip(
@@ -1035,7 +1035,7 @@ Future<void> _deleteConversation(String id) async {
       Container(decoration: BoxDecoration(color: const Color(0xFF0C0C0E), borderRadius: BorderRadius.circular(15), border: Border.all(color: const Color(0xFF202020))),
         child: Column(children: [
           TextField(controller: _composer, enabled: !_running, minLines: 1, maxLines: 5,
-            style: const TextStyle(fontSize: 12, height: 1.5, color: Color(0xFFEEEEEE)),
+            style: TextStyle(fontSize: 12, height: 1.5, color: Theme.of(context).colorScheme.onSurface),
             textCapitalization: TextCapitalization.sentences,
             decoration: const InputDecoration(hintText: 'Faça qualquer coisa', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, fillColor: Colors.transparent, contentPadding: EdgeInsets.fromLTRB(13, 12, 13, 6))),
           Padding(padding: const EdgeInsets.fromLTRB(7, 0, 7, 6), child: Row(children: [
@@ -1044,7 +1044,7 @@ Future<void> _deleteConversation(String id) async {
             const Spacer(),
             SizedBox(width: 30, height: 30, child: FilledButton(
               onPressed: _running ? _stopAgent : _send,
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEEEEEE), foregroundColor: const Color(0xFF171717), padding: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
+              style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.primary, foregroundColor: Theme.of(context).colorScheme.onPrimary, padding: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
               child: Icon(_running ? Icons.stop_rounded : Icons.arrow_upward, size: 16))),
           ])),
       ])),
@@ -1514,7 +1514,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
         final color = int.tryParse(data['accent']?.toString() ?? '');
         if (color != null) VoidDesignSystem.accent.value = color == 0xFFD63A42 || color == 0xFFE53935 ? VoidDesignSystem.neon : Color(color);
         final skin = data['skin']?.toString();
-        if (['void','graphite'].contains(skin)) VoidDesignSystem.skin.value = skin!; else if (skin == 'red') VoidDesignSystem.skin.value = 'void';
+        if (['void','graphite','light'].contains(skin)) VoidDesignSystem.skin.value = skin!; else if (skin == 'red') VoidDesignSystem.skin.value = 'void';
         VoidDesignSystem.motion.value = data['motion'] != false;
       } catch (_) {}
     }
@@ -1545,25 +1545,25 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
     padding: const EdgeInsets.only(bottom: 13),
     child: Row(children: [
       Text(title, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFECECEC))),
-      const Spacer(), Text(number, style: const TextStyle(fontSize: 10, color: Color(0xFF575757), fontFamily: 'monospace')),
+      const Spacer(), Text(number, style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurfaceVariant, fontFamily: 'monospace')),
     ]),
   );
-  Widget _fieldLabel(String value) => Padding(padding: const EdgeInsets.only(top: 12, bottom: 6), child: Text(value, style: const TextStyle(fontSize: 10, color: Color(0xFF969696))));
+  Widget _fieldLabel(String value) => Padding(padding: const EdgeInsets.only(top: 12, bottom: 6), child: Text(value, style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurfaceVariant)));
   Widget _palette(String id, String label, Color color) => Expanded(child: InkWell(
     onTap: () { setState(() => VoidDesignSystem.skin.value = id); _saveAppearance(); },
     borderRadius: BorderRadius.circular(6),
     child: Container(height: 61, padding: const EdgeInsets.all(7), decoration: BoxDecoration(
-      color: const Color(0xFF101010), border: Border.all(color: VoidDesignSystem.skin.value == id ? VoidDesignSystem.accent.value : const Color(0xFF242424)), borderRadius: BorderRadius.circular(6)),
+      color: Theme.of(context).colorScheme.surface, border: Border.all(color: VoidDesignSystem.skin.value == id ? VoidDesignSystem.accent.value : Theme.of(context).colorScheme.outline), borderRadius: BorderRadius.circular(6)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
         Container(height: 25, width: double.infinity, decoration: BoxDecoration(color: color, border: Border.all(color: const Color(0xFF292929)), borderRadius: BorderRadius.circular(3))),
-        Text(label, style: const TextStyle(fontSize: 9, color: Color(0xFFBBBBBB))),
+        Text(label, style: TextStyle(fontSize: 9, color: Theme.of(context).colorScheme.onSurface)),
       ]),
     ),
   ));
   @override Widget build(BuildContext context) => _loading ? const Center(child: CircularProgressIndicator()) : Column(children: [
     Padding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 14), child: Row(children: [
       const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('NET WORK', style: TextStyle(fontSize: 9, color: VoidDesignSystem.neon, fontWeight: FontWeight.w700, letterSpacing: 1.7)),
+        Text('NET WORK', style: TextStyle(fontSize: 9, color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w700, letterSpacing: 1.7)),
         SizedBox(height: 5), Text('Personalizar', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
       ])),
       IconButton(onPressed: _save, icon: const Icon(Icons.check, size: 18), tooltip: 'Salvar configurações'),
@@ -1581,6 +1581,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
         Row(children: [
           _palette('void', 'VOID', Colors.black), const SizedBox(width: 8),
           _palette('graphite', 'Graphite', const Color(0xFF202020)), const SizedBox(width: 8),
+          _palette('light', 'Claro', const Color(0xFFF5F5F5)),
         ]),
         _fieldLabel('Cor de destaque'),
         Wrap(spacing: 15, children: _colors.map((color) => InkWell(
