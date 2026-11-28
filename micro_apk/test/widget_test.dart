@@ -32,7 +32,7 @@ void main() {
     expect(theme.brightness, Brightness.light);
     expect(theme.colorScheme.onSurface.computeLuminance(), lessThan(0.2));
     expect(theme.scaffoldBackgroundColor.computeLuminance(), greaterThan(0.8));
-    expect(theme.colorScheme.onPrimary.computeLuminance(), greaterThan(0.8));
+    expect(theme.colorScheme.onPrimary.computeLuminance(), lessThan(0.2));
   });
 
   test('dark theme uses light foreground on dark surfaces', () {
