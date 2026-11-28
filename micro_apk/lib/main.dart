@@ -57,6 +57,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   bool _running = false;
   bool _drawerOpen = false;
   String _activity = 'SISTEMA PRONTO';
+  final List<Map<String, dynamic>> _toolActivities = [];
   final TextEditingController _composer = TextEditingController();
   final SpeechToText _speech = SpeechToText();
   final AudioPlayer _voicePlayer = AudioPlayer();
@@ -72,8 +73,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   StreamSubscription<dynamic>? _voiceCommandSubscription;
   final ScrollController _chatScroll = ScrollController();
   final List<Map<String, dynamic>> _messages = [];
+  final List<Map<String, dynamic>> _conversations = [];
+  String _activeConversationId = '';
   final List<PlatformFile> _attachments = [];
   static const _historyKey = 'network_void_conversations_v1';
+  static const _conversationStoreKey = 'network_void_conversations_store_v2';
 
   @override
   void initState() {
@@ -189,19 +193,75 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   Future<void> _restoreConversation() async {
     final prefs = await SharedPreferences.getInstance();
     _accessMode = prefs.getString('network_agent_access_mode_v1') ?? 'full';
-    final raw = prefs.getString(_historyKey);
-    if (raw != null) {
+    final savedStore = prefs.getString(_conversationStoreKey);
+    if (savedStore != null) {
       try {
-        final items = (jsonDecode(raw) as List).map((e) => Map<String, dynamic>.from(e)).toList();
-        if (mounted) setState(() => _messages.addAll(items));
+        final data = Map<String, dynamic>.from(jsonDecode(savedStore) as Map);
+        final rawItems = data['conversations'];
+        if (rawItems is List) {
+          _conversations.addAll(rawItems.map((e) => Map<String, dynamic>.from(e as Map)));
+        }
+        _activeConversationId = data['activeId']?.toString() ?? '';
       } catch (_) {}
     }
+    // Migra o histórico antigo de um único chat para o novo formato de conversas.
+    if (_conversations.isEmpty) {
+      final legacy = prefs.getString(_historyKey);
+      if (legacy != null) {
+        try {
+          final items = (jsonDecode(legacy) as List).map((e) => Map<String, dynamic>.from(e)).toList();
+          if (items.isNotEmpty) {
+            final id = DateTime.now().millisecondsSinceEpoch.toString();
+            _conversations.add({'id': id, 'title': _conversationTitle(items), 'updatedAt': DateTime.now().millisecondsSinceEpoch, 'messages': items});
+            _activeConversationId = id;
+          }
+        } catch (_) {}
+      }
+    }
+    if (_conversations.isEmpty) {
+      _createConversationData();
+    }
+    final active = _conversations.firstWhere((e) => e['id']?.toString() == _activeConversationId, orElse: () => _conversations.first);
+    _activeConversationId = active['id'].toString();
+    final savedMessages = active['messages'];
+    if (savedMessages is List) _messages.addAll(savedMessages.map((e) => Map<String, dynamic>.from(e as Map)));
+    await _persist();
     final pending = await _agent.pendingTask();
     if (pending != null && mounted) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _resumePendingTask(pending));
     } else if (mounted) {
       setState(() {});
     }
+  }
+
+  String _conversationTitle(List<Map<String, dynamic>> messages) {
+    final first = messages.firstWhere((m) => m['role'] == 'user', orElse: () => <String, dynamic>{});
+    final text = (first['content'] ?? '').toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (text.isEmpty) return 'Nova conversa';
+    return text.length > 42 ? '${text.substring(0, 42)}…' : text;
+  }
+
+  void _createConversationData() {
+    final id = DateTime.now().microsecondsSinceEpoch.toString();
+    _activeConversationId = id;
+    _conversations.insert(0, {'id': id, 'title': 'Nova conversa', 'updatedAt': DateTime.now().millisecondsSinceEpoch, 'messages': <Map<String, dynamic>>[]});
+    _messages.clear();
+  }
+
+  Future<void> _openConversation(String id) async {
+    if (_running) await _stopAgent();
+    final target = _conversations.firstWhere((e) => e['id']?.toString() == id);
+    setState(() {
+      _activeConversationId = id;
+      _messages
+        ..clear()
+        ..addAll((target['messages'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)));
+      _attachments.clear();
+      _section = WorkspaceSection.chat;
+      _drawerOpen = false;
+    });
+    await _persist();
+    _scrollToEnd();
   }
 
   Future<void> _resumePendingTask(Map<String,dynamic> pending) async {
@@ -215,6 +275,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         _messages.add({'role':'assistant','content':''});
       }
       _running = true;
+      _toolActivities.clear();
       _activity = 'RETOMANDO TAREFA SALVA';
     });
     var lastStreamPersist = DateTime.fromMillisecondsSinceEpoch(0);
@@ -232,9 +293,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         onProgress: (value) {
           if (mounted) setState(() => _activity = value.toUpperCase());
         },
+        onToolActivity: _onToolActivity,
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
+          if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
           if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
             lastUiUpdate = now;
@@ -338,9 +401,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _composer.clear();
     _autoSendVoice = autoSend;
     try {
-      // Limpa uma sessão residual antes de iniciar a nova captura.
-      try { await _speech.stop(); } catch (_) {}
+      // Inicia sem parada preventiva: o clique na bolinha deve começar a ouvir
+      // imediatamente. A inicialização já é antecipada no primeiro acesso.
+      if (mounted) setState(() => _listening = true);
       if (!await _ensureSpeechInitialized()) {
+        if (mounted) setState(() => _listening = false);
         _autoSendVoice = false;
         await _setFloatingBubbleState('error');
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -352,7 +417,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       await _speech.listen(
         localeId: 'pt_BR',
         listenFor: const Duration(minutes: 2),
-        pauseFor: const Duration(seconds: 2),
+        pauseFor: const Duration(seconds: 10),
         onResult: (result) {
           if (!mounted || sessionId != _voiceSessionId) return;
           _voiceDraft = result.recognizedWords.trim();
@@ -362,9 +427,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
               selection: TextSelection.collapsed(offset: _voiceDraft.length),
             );
           });
-          if (result.finalResult && _autoSendVoice) {
-            _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 250));
-          }
+          // Não envia automaticamente quando o Android entrega resultado final parcial.
+          // Espera a pausa configurada ou o usuário parar a gravação.
         },
       );
       if (mounted) setState(() => _listening = true);
@@ -446,6 +510,18 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   Future<void> _persist() async {
     final prefs = await SharedPreferences.getInstance();
+    if (_activeConversationId.isEmpty) _createConversationData();
+    final activeIndex = _conversations.indexWhere((e) => e['id']?.toString() == _activeConversationId);
+    if (activeIndex < 0) {
+      _createConversationData();
+    }
+    final active = _conversations.firstWhere((e) => e['id']?.toString() == _activeConversationId);
+    active['messages'] = List<Map<String, dynamic>>.from(_messages);
+    active['title'] = _conversationTitle(_messages);
+    active['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
+    _conversations.sort((a,b) => ((b['updatedAt'] as num?)?.toInt() ?? 0).compareTo((a['updatedAt'] as num?)?.toInt() ?? 0));
+    await prefs.setString(_conversationStoreKey, jsonEncode({'activeId': _activeConversationId, 'conversations': _conversations}));
+    // Mantém compatibilidade com a versão anterior do app.
     await prefs.setString(_historyKey, jsonEncode(_messages));
   }
 
@@ -469,7 +545,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   Future<void> _newConversation() async {
     if (_running) await _stopAgent();
-    setState(() { _messages.clear(); _attachments.clear(); _section = WorkspaceSection.chat; });
+    setState(() { _createConversationData(); _attachments.clear(); _section = WorkspaceSection.chat; });
     await _persist();
   }
 
@@ -512,6 +588,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       _composer.clear();
       _attachments.clear();
       _running = true;
+      _toolActivities.clear();
       _activity = 'PREPARANDO EXECUÇÃO';
     });
     await _persist();
@@ -530,9 +607,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         onProgress: (value) {
           if (mounted) setState(() => _activity = value.toUpperCase());
         },
+        onToolActivity: _onToolActivity,
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
+          if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
           if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
             lastUiUpdate = now;
@@ -570,19 +649,197 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
   }
 
-  Future<String> _openFeature(String feature) async {
-    const routes = {
-      'projects': WorkspaceSection.projects, 'terminal': WorkspaceSection.terminal,
-      'vps': WorkspaceSection.servers, 'settings': WorkspaceSection.settings,
-      'memory': WorkspaceSection.memory, 'mcp': WorkspaceSection.connectors, 'browser': WorkspaceSection.browser,
-      'agents': WorkspaceSection.agents, 'android': WorkspaceSection.android,
-      'performance': WorkspaceSection.performance, 'ai_settings': WorkspaceSection.aiSettings,
-      'local_terminal': WorkspaceSection.localTerminal, 'tasks': WorkspaceSection.tasks, 'video': WorkspaceSection.video, 'focus': WorkspaceSection.focus,
-    };
-    final target = routes[feature];
-    if (target != null && mounted) _navigate(target);
-    return target == null ? 'Recurso $feature não possui painel próprio nesta versão.' : 'Painel $feature aberto.';
+  Future<String> _openFeature(String feature) async => 'Ação $feature executada no fluxo do chat; nenhum painel separado será aberto.';
+  void _onToolActivity(String name, String status, String? detail) {
+    if (!mounted) return;
+    setState(() {
+      if (status == 'running') {
+        _toolActivities.add({'name': name, 'status': status, 'detail': detail ?? '', 'time': DateTime.now().millisecondsSinceEpoch});
+        if (_toolActivities.length > 12) _toolActivities.removeAt(0);
+      } else {
+        final index = _toolActivities.lastIndexWhere((item) => item['name'] == name && item['status'] == 'running');
+        if (index >= 0) {
+          _toolActivities[index]['status'] = status;
+          _toolActivities[index]['detail'] = detail ?? '';
+          _toolActivities[index]['finishedAt'] = DateTime.now().millisecondsSinceEpoch;
+        } else {
+          _toolActivities.add({'name': name, 'status': status, 'detail': detail ?? '', 'time': DateTime.now().millisecondsSinceEpoch, 'finishedAt': DateTime.now().millisecondsSinceEpoch});
+        }
+      }
+    });
+    _scrollToEnd();
   }
+
+  String _formatToolReport(dynamic value) {
+    if (value == null || value.toString().trim().isEmpty) return 'Nenhum detalhe foi retornado por esta etapa.';
+    try { return const JsonEncoder.withIndent('  ').convert(jsonDecode(value.toString())); }
+    catch (_) { return value.toString(); }
+  }
+
+  void _showToolActivityDetails(Map<String, dynamic> item) {
+    final name = item['name']?.toString() ?? 'tool';
+    final status = item['status']?.toString() ?? 'done';
+    final raw = item['detail']?.toString() ?? '';
+    dynamic report;
+    try { report = raw.isEmpty ? null : jsonDecode(raw); } catch (_) { report = raw; }
+    final data = report is Map ? Map<String, dynamic>.from(report) : <String, dynamic>{'result': report};
+    final elapsed = item['finishedAt'] is int && item['time'] is int
+        ? ((item['finishedAt'] as int) - (item['time'] as int)) / 1000 : null;
+    final failed = status == 'failed';
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Row(children: [
+          Icon(failed ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded,
+              color: failed ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.primary),
+          const SizedBox(width: 8),
+          Expanded(child: Text(_toolActivityLabel(name), style: const TextStyle(fontSize: 16))),
+        ]),
+        content: SizedBox(width: double.maxFinite, child: SingleChildScrollView(child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(failed ? 'FALHA NA EXECUÇÃO' : status == 'running' ? 'EM ANDAMENTO' : 'EXECUÇÃO CONCLUÍDA',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold,
+                    color: failed ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.primary)),
+            if (elapsed != null) ...[
+              const SizedBox(height: 5),
+              Text('Duração: ${elapsed.toStringAsFixed(2)} s', style: Theme.of(context).textTheme.bodySmall),
+            ],
+            const SizedBox(height: 14),
+            const Text('O QUE A IA ENVIOU', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: .8)),
+            const SizedBox(height: 6),
+            SelectableText(_formatToolReport(data['arguments']), style: const TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.45)),
+            const SizedBox(height: 14),
+            Text(failed ? 'ERRO RETORNADO' : 'RESULTADO DA EXECUÇÃO',
+                style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: .8,
+                    color: failed ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.onSurface)),
+            const SizedBox(height: 6),
+            SelectableText(_formatToolReport(data['result'] ?? data['rawResult']),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.45)),
+          ],
+        ))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('FECHAR')),
+          TextButton(onPressed: () => Clipboard.setData(ClipboardData(text: _formatToolReport(data))),
+              child: const Text('COPIAR RELATÓRIO')),
+        ],
+      ),
+    );
+  }
+
+  String _toolActivityLabel(String name) {
+    if (name.startsWith('github_')) return 'GitHub · ' + name.replaceFirst('github_', '').replaceAll('_', ' ');
+    if (name.startsWith('web_')) return name == 'web_search' ? 'Pesquisando na internet' : 'Lendo página da web';
+    if (name.startsWith('ssh_')) return name == 'ssh_exec' ? 'Executando comando na VPS' : 'Consultando servidor';
+    if (name == 'local_shell_exec') return 'Executando comando local';
+    if (name.startsWith('phone_')) return 'Android · ' + name.replaceFirst('phone_', '').replaceAll('_', ' ');
+    if (name.startsWith('memory_')) return 'Memória · ' + name.replaceFirst('memory_', '');
+    if (name == 'agent_consult') return 'Consultando especialistas';
+    if (name == 'agent_performance_report') return 'Analisando desempenho';
+    if (name.startsWith('media_generate_')) return name == 'media_generate_image' ? 'Gerando imagem' : 'Gerando vídeo';
+    if (name.contains('file') || name.contains('read') || name.contains('write')) return 'Trabalhando com arquivos';
+    return name.replaceAll('_', ' ');
+  }
+
+  IconData _toolActivityIcon(String name) {
+    if (name.startsWith('github_')) return Icons.code_rounded;
+    if (name.startsWith('web_')) return Icons.travel_explore_rounded;
+    if (name.startsWith('ssh_') || name == 'local_shell_exec') return Icons.terminal_rounded;
+    if (name.startsWith('phone_')) return Icons.smartphone_rounded;
+    if (name.startsWith('memory_')) return Icons.storage_rounded;
+    if (name == 'agent_consult') return Icons.groups_2_outlined;
+    if (name.startsWith('media_generate_')) return Icons.auto_awesome_outlined;
+    if (name.contains('file') || name.contains('read') || name.contains('write')) return Icons.description_outlined;
+    return Icons.extension_outlined;
+  }
+
+  Widget _activityTimeline() {
+    if (_toolActivities.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final reduceMotion = !VoidDesignSystem.motion.value;
+    return AnimatedSize(
+      duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 12, bottom: 2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final item in _toolActivities)
+              AnimatedOpacity(
+                duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 320),
+                opacity: item['status'] == 'running' ? 1 : item['status'] == 'failed' ? .82 : .48,
+                child: AnimatedContainer(
+                  duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 260),
+                  curve: Curves.easeOut,
+                  margin: const EdgeInsets.only(bottom: 5),
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: colors.onSurface.withOpacity(item['status'] == 'running' ? .055 : .018),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: colors.outline.withOpacity(item['status'] == 'running' ? .52 : .20)),
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => _showToolActivityDetails(Map<String, dynamic>.from(item)),
+                      child: Row(
+                    children: [
+                      SizedBox(
+                        width: 15, height: 15,
+                        child: item['status'] == 'running'
+                          ? CircularProgressIndicator(strokeWidth: 1.5, color: colors.primary)
+                          : Icon(item['status'] == 'failed' ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded,
+                              size: 14, color: item['status'] == 'failed' ? colors.error : colors.secondary),
+                      ),
+                      const SizedBox(width: 8),
+                      Icon(_toolActivityIcon(item['name'].toString()), size: 14, color: colors.onSurface.withOpacity(.72)),
+                      const SizedBox(width: 7),
+                      Expanded(child: Text(_toolActivityLabel(item['name'].toString()),
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5, color: colors.onSurface.withOpacity(.82)))),
+                      const SizedBox(width: 7),
+                      Text(item['status'] == 'running' ? 'EM ANDAMENTO' : item['status'] == 'failed' ? 'FALHOU' : 'CONCLUÍDO',
+                        style: theme.textTheme.labelSmall?.copyWith(fontSize: 8, letterSpacing: .55,
+                          color: colors.onSurface.withOpacity(item['status'] == 'running' ? .62 : .42))),
+                    ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _streamingCursor() {
+    final theme = Theme.of(context);
+    final reduceMotion = !VoidDesignSystem.motion.value;
+    return Padding(
+      padding: const EdgeInsets.only(top: 5),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (reduceMotion)
+          Container(width: 6, height: 6, decoration: BoxDecoration(color: theme.colorScheme.primary, shape: BoxShape.circle))
+        else
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: .25, end: 1),
+            duration: const Duration(milliseconds: 850),
+            curve: Curves.easeInOut,
+            builder: (context, value, child) => Opacity(opacity: value, child: child),
+            onEnd: () { if (mounted && _running) setState(() {}); },
+            child: Container(width: 6, height: 6, decoration: BoxDecoration(color: theme.colorScheme.primary, shape: BoxShape.circle)),
+          ),
+        const SizedBox(width: 7),
+        Text(_activity.toLowerCase().contains('raciocin') ? 'Pensando' : 'Gerando resposta',
+          style: theme.textTheme.bodySmall?.copyWith(fontSize: 9, letterSpacing: .35)),
+      ]),
+    );
+  }
+
 
   Future<bool> _confirmDangerous(String command) async {
     return await showDialog<bool>(context: context, builder: (c) => AlertDialog(
@@ -629,7 +886,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   Widget _topBar() => Container(
     height: 52, padding: const EdgeInsets.symmetric(horizontal: 12),
-    decoration: const BoxDecoration(color: Colors.black, border: Border(bottom: BorderSide(color: Color(0xFF181818)))),
+    decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, border: Border(bottom: BorderSide(color: Theme.of(context).colorScheme.outline))),
     child: Row(children: [
       Builder(builder: (context) => _squareControl(Icons.menu, 'Abrir menu', () => Scaffold.of(context).openDrawer())),
       const SizedBox(width: 8),
@@ -651,41 +908,41 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   );
 
   Widget _navigationDrawer() => Drawer(
-    width: 276, backgroundColor: const Color(0xFF030303),
+    width: 276, backgroundColor: Theme.of(context).colorScheme.surface,
     child: SafeArea(child: Column(children: [
       Padding(padding: const EdgeInsets.fromLTRB(16, 13, 12, 15), child: Row(children: [
         const Expanded(child: Text('NET work', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -.6))),
-        _squareControl(Icons.search, 'Buscar tarefas', _showConversationSearch),
+        _squareControl(Icons.search, 'Buscar conversas', _showConversationSearch),
         _squareControl(Icons.close, 'Fechar menu', () => Navigator.pop(context)),
       ])),
-      Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: SizedBox(width: double.infinity, height: 36,
+      Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: SizedBox(width: double.infinity, height: 38,
         child: TextButton.icon(onPressed: () { Navigator.pop(context); _newConversation(); },
-          icon: const Icon(Icons.edit_outlined, size: 15), label: const Align(alignment: Alignment.centerLeft, child: Text('Nova tarefa', style: TextStyle(fontSize: 12))),
-          style: TextButton.styleFrom(alignment: Alignment.centerLeft, foregroundColor: const Color(0xFFE4E4E4), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)))))),
-      _navGroup('Projects', [
-        _navItem(Icons.add, 'Novo projeto', WorkspaceSection.projects),
-      ]),
-      Expanded(child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _navGroup('Agentes e sistema', [
-        _navItem(Icons.hub_outlined, '130 especialistas', WorkspaceSection.agents),
-        _navItem(Icons.smartphone, 'Central Android', WorkspaceSection.android),
-        _navItem(Icons.speed, 'Desempenho e métricas', WorkspaceSection.performance),
-        _navItem(Icons.tune, 'Configuração da IA', WorkspaceSection.aiSettings),
-        _navItem(Icons.terminal, 'Terminal local', WorkspaceSection.localTerminal),
-        _navItem(Icons.pending_actions, 'Tarefas e execução', WorkspaceSection.tasks),
-        _navItem(Icons.timer_outlined, 'Foco e produtividade', WorkspaceSection.focus),
-      ]),
-      _navGroup('Tarefas', [
-        _navItem(Icons.chat_bubble_outline, 'Conversas', WorkspaceSection.chat),
-        _navItem(Icons.memory_outlined, 'Memória', WorkspaceSection.memory),
-        _navItem(Icons.dns_outlined, 'Servidores / VPS', WorkspaceSection.servers),
-        _navItem(Icons.terminal, 'Terminal SSH', WorkspaceSection.terminal),
-        _navItem(Icons.language, 'Navegador', WorkspaceSection.browser),
-        _navItem(Icons.extension_outlined, 'Conectores', WorkspaceSection.connectors),
-      ]),
-      ]))),
-      Container(height: 1, color: const Color(0xFF151515)),
-      _navItem(Icons.tune, 'Personalizar', WorkspaceSection.settings),
+          icon: const Icon(Icons.edit_outlined, size: 15), label: const Align(alignment: Alignment.centerLeft, child: Text('Nova conversa', style: TextStyle(fontSize: 12))),
+          style: TextButton.styleFrom(alignment: Alignment.centerLeft, foregroundColor: Theme.of(context).colorScheme.onSurface, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)))))),
+      const Padding(padding: EdgeInsets.fromLTRB(18, 15, 12, 5), child: Align(alignment: Alignment.centerLeft, child: Text('CONVERSAS', style: TextStyle(fontSize: 10, color: Color(0xFF707070), fontWeight: FontWeight.w500)))),
+      Expanded(child: ListView.builder(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        itemCount: _conversations.length,
+        itemBuilder: (ctx, index) {
+          final conv = _conversations[index];
+          final id = conv['id']?.toString() ?? '';
+          final selected = id == _activeConversationId;
+          final title = conv['title']?.toString() ?? 'Conversa';
+          return Padding(padding: const EdgeInsets.symmetric(vertical: 1), child: Row(children: [
+            Expanded(child: TextButton(
+              onPressed: () { Navigator.pop(context); if (id != _activeConversationId) _openConversation(id); },
+              style: TextButton.styleFrom(alignment: Alignment.centerLeft, padding: const EdgeInsets.symmetric(horizontal: 9), backgroundColor: selected ? Theme.of(context).colorScheme.surfaceContainerHighest : Colors.transparent, foregroundColor: Theme.of(context).colorScheme.onSurface, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5))),
+              child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11))),
+            ),
+            PopupMenuButton<String>(padding: EdgeInsets.zero, iconSize: 16, icon: const Icon(Icons.more_horiz, color: Color(0xFF777777)),
+              onSelected: (value) { if (value == 'delete') _deleteConversation(id); },
+              itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('Excluir conversa'))]),
+          ]));
+        },
+      )),
+      const Divider(height: 1, color: Color(0xFF151515)),
+      
+      _navItem(Icons.settings_outlined, 'Personalizar', WorkspaceSection.settings),
       Padding(padding: const EdgeInsets.fromLTRB(18, 8, 18, 14), child: Row(children: [
         Container(width: 6, height: 6, decoration: BoxDecoration(color: _running ? VoidDesignSystem.neon : const Color(0xFF70BB91), shape: BoxShape.circle)),
         const SizedBox(width: 8),
@@ -695,19 +952,47 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     ])),
   );
 
+Future<void> _deleteConversation(String id) async {
+    final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Excluir conversa?'),
+      content: const Text('Esta conversa será removida do histórico deste aparelho.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Excluir'))],
+    ));
+    if (confirm != true) return;
+    if (_running && id == _activeConversationId) await _stopAgent();
+    setState(() {
+      _conversations.removeWhere((e) => e['id']?.toString() == id);
+      if (_activeConversationId == id) {
+        _messages.clear();
+        if (_conversations.isEmpty) _createConversationData();
+        else {
+          final next = _conversations.first;
+          _activeConversationId = next['id'].toString();
+          _messages.addAll((next['messages'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)));
+        }
+      }
+    });
+    await _persist();
+  }
+
   void _showConversationSearch() {
     final controller = TextEditingController();
     showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
-      title: const Text('Buscar tarefas'),
-      content: TextField(controller: controller, autofocus: true, decoration: const InputDecoration(hintText: 'Digite para filtrar o histórico')),
+      title: const Text('Buscar conversas'),
+      content: TextField(controller: controller, autofocus: true, decoration: const InputDecoration(hintText: 'Título ou mensagem no histórico')),
       actions: [
         TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('FECHAR')),
         FilledButton(onPressed: () {
-          final query = controller.text.toLowerCase();
-          final found = _messages.indexWhere((m) => m['role'] == 'user' && (m['content']?.toString().toLowerCase().contains(query) ?? false));
+          final query = controller.text.trim().toLowerCase();
+          if (query.isEmpty) { Navigator.pop(dialogContext); return; }
+          final found = _conversations.where((conv) {
+            final title = conv['title']?.toString().toLowerCase() ?? '';
+            final messages = conv['messages'] as List? ?? const [];
+            return title.contains(query) || messages.any((m) => m is Map && m['role'] == 'user' && (m['content']?.toString().toLowerCase().contains(query) ?? false));
+          }).toList();
           Navigator.pop(dialogContext);
-          if (found >= 0) { _navigate(WorkspaceSection.chat); _scrollToEnd(); }
-          else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Nenhuma tarefa encontrada no histórico carregado.')));
+          if (found.isNotEmpty) _openConversation(found.first['id'].toString());
+          else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Nenhuma conversa corresponde à busca.')));
         }, child: const Text('BUSCAR')),
       ],
     )).whenComplete(controller.dispose);
@@ -746,11 +1031,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   Widget _emptyState() => Center(child: SingleChildScrollView(padding: const EdgeInsets.all(24), child: ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 560), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('NET work', style: TextStyle(color: VoidDesignSystem.neon, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 1.8)),
+      Text('NET work', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 1.8)),
       const SizedBox(height: 18),
-      const Text('Como posso ajudar?', style: TextStyle(fontSize: 27, height: 1.12, fontWeight: FontWeight.w600, letterSpacing: -.8)),
+      Text('Como posso ajudar?', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontSize: 27, height: 1.12, fontWeight: FontWeight.w600, letterSpacing: -.8)),
       const SizedBox(height: 12),
-      const Text('Descreva o que precisa. O NETWORK pode planejar, executar ferramentas e verificar o resultado.', style: TextStyle(color: Color(0xFF828282), height: 1.55, fontSize: 12)),
+      Text('Descreva o que precisa. O NETWORK pode planejar, executar ferramentas e verificar o resultado.', style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.55, fontSize: 12)),
       const SizedBox(height: 22),
       Wrap(spacing: 8, runSpacing: 8, children: [
         _promptChip(Icons.code, 'Criar um aplicativo'), _promptChip(Icons.bug_report_outlined, 'Investigar um erro'),
@@ -761,9 +1046,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   Widget _promptChip(IconData icon, String label) => ActionChip(
     onPressed: _running ? null : () { _composer.text = label; _send(); },
-    avatar: Icon(icon, size: 14, color: const Color(0xFF888888)),
-    label: Text(label, style: const TextStyle(fontSize: 10.5, color: Color(0xFFE5E5E5))),
-    backgroundColor: const Color(0xFF101010), side: const BorderSide(color: Color(0xFF252525)),
+    avatar: Icon(icon, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
+    label: Text(label, style: TextStyle(fontSize: 10.5, color: Theme.of(context).colorScheme.onSurface)),
+    backgroundColor: Theme.of(context).colorScheme.surface, side: BorderSide(color: Theme.of(context).colorScheme.outline),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
   );
 
@@ -772,45 +1057,50 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     final content = message['content']?.toString() ?? '';
     if (user) return Padding(padding: const EdgeInsets.only(bottom: 12, top: 7), child: Align(
       alignment: Alignment.centerRight, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520),
-        child: DecoratedBox(decoration: BoxDecoration(color: const Color(0xFF121212), borderRadius: BorderRadius.circular(11)),
+        child: DecoratedBox(decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(11)),
           child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: SelectableText(content, style: const TextStyle(fontSize: 12, height: 1.6, color: Color(0xFFE5E5E5))))))));
+            child: SelectableText(content, style: TextStyle(fontSize: 12, height: 1.6, color: Theme.of(context).colorScheme.onSurface)))))));
+    final isLatestAssistant = _messages.isNotEmpty && identical(_messages.last, message);
     return Padding(padding: const EdgeInsets.only(bottom: 18, top: 7), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.circle_outlined, size: 15, color: Color(0xFFD4D4D4))),
+      Padding(padding: const EdgeInsets.only(top: 1), child: Icon(Icons.auto_awesome_outlined, size: 15, color: Theme.of(context).colorScheme.primary)),
       const SizedBox(width: 10),
-      Expanded(child: SelectionArea(child: GptMarkdown(content.isEmpty ? ' ' : content,
-        styleSheet: const GptMarkdownStyleSheet(
-          inlineCode: InlineCodeStyle(fontFamily: 'monospace'),
-          codeBlock: CodeBlockStyle(borderRadius: Radius.circular(6), showCopyButton: true),
-          table: TableStyle(cellPadding: EdgeInsets.all(7)),
-        )))),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SelectionArea(child: GptMarkdown(content.isEmpty ? ' ' : content,
+          styleSheet: const GptMarkdownStyleSheet(
+            inlineCode: InlineCodeStyle(fontFamily: 'monospace'),
+            codeBlock: CodeBlockStyle(borderRadius: Radius.circular(6), showCopyButton: true),
+            table: TableStyle(cellPadding: EdgeInsets.all(7)),
+          ))),
+        if (isLatestAssistant && _toolActivities.isNotEmpty) _activityTimeline(),
+        if (isLatestAssistant && _running) _streamingCursor(),
+      ])),
     ]));
   }
 
   Widget _activityStrip() => Container(
     width: double.infinity, padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-    decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFF181818)))),
+    decoration: BoxDecoration(border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outline))),
     child: Row(children: [
-      const SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: VoidDesignSystem.neon)),
+      SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: Theme.of(context).colorScheme.primary)),
       const SizedBox(width: 9),
-      Expanded(child: Text(_activity, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9, color: Color(0xFF828282), letterSpacing: .8))),
-      TextButton(onPressed: _stopAgent, child: const Text('PARAR', style: TextStyle(fontSize: 10, color: VoidDesignSystem.neon, letterSpacing: .7))),
+      Expanded(child: Text(_activity, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 9, letterSpacing: .8))),
+      TextButton(onPressed: _stopAgent, child: Text('PARAR', style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.primary, letterSpacing: .7))),
     ]),
   );
 
   Widget _composerPanel() => Container(
     width: double.infinity, padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-    color: Colors.black,
+    color: Theme.of(context).colorScheme.surface,
     child: Column(children: [
       if (_attachments.isNotEmpty) SizedBox(height: 34, child: ListView(scrollDirection: Axis.horizontal, children: _attachments.map((f) =>
         Padding(padding: const EdgeInsets.only(right: 6), child: InputChip(
           label: Text(f.name, style: const TextStyle(fontSize: 10)), onDeleted: () => setState(() => _attachments.remove(f)),
-          backgroundColor: const Color(0xFF171717), side: const BorderSide(color: Color(0xFF292929)),
+          backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest, side: BorderSide(color: Theme.of(context).colorScheme.outline),
         ))).toList())),
-      Container(decoration: BoxDecoration(color: const Color(0xFF0C0C0E), borderRadius: BorderRadius.circular(15), border: Border.all(color: const Color(0xFF202020))),
+      Container(decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(15), border: Border.all(color: Theme.of(context).colorScheme.outline)),
         child: Column(children: [
           TextField(controller: _composer, enabled: !_running, minLines: 1, maxLines: 5,
-            style: const TextStyle(fontSize: 12, height: 1.5, color: Color(0xFFEEEEEE)),
+            style: TextStyle(fontSize: 12, height: 1.5, color: Theme.of(context).colorScheme.onSurface),
             textCapitalization: TextCapitalization.sentences,
             decoration: const InputDecoration(hintText: 'Faça qualquer coisa', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, fillColor: Colors.transparent, contentPadding: EdgeInsets.fromLTRB(13, 12, 13, 6))),
           Padding(padding: const EdgeInsets.fromLTRB(7, 0, 7, 6), child: Row(children: [
@@ -819,7 +1109,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
             const Spacer(),
             SizedBox(width: 30, height: 30, child: FilledButton(
               onPressed: _running ? _stopAgent : _send,
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEEEEEE), foregroundColor: const Color(0xFF171717), padding: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
+              style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.primary, foregroundColor: Theme.of(context).colorScheme.onPrimary, padding: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
               child: Icon(_running ? Icons.stop_rounded : Icons.arrow_upward, size: 16))),
           ])),
       ])),
@@ -873,7 +1163,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     await showModalBottomSheet(context: context, backgroundColor: const Color(0xFF101010), builder: (context) => SafeArea(child: Column(
       mainAxisSize: MainAxisSize.min, children: [
         ListTile(leading: const Icon(Icons.add_comment), title: const Text('Nova tarefa'), onTap: () { Navigator.pop(context); _newConversation(); }),
-        ListTile(leading: const Icon(Icons.delete_outline), title: const Text('Apagar conversa atual'), onTap: () { Navigator.pop(context); _newConversation(); }),
+        ListTile(leading: const Icon(Icons.delete_outline), title: const Text('Excluir conversa atual'), onTap: () { Navigator.pop(context); _deleteConversation(_activeConversationId); }),
         ListTile(leading: const Icon(Icons.tune), title: const Text('Personalizar'), onTap: () { Navigator.pop(context); _navigate(WorkspaceSection.settings); }),
       ],
     )));
@@ -1289,7 +1579,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
         final color = int.tryParse(data['accent']?.toString() ?? '');
         if (color != null) VoidDesignSystem.accent.value = color == 0xFFD63A42 || color == 0xFFE53935 ? VoidDesignSystem.neon : Color(color);
         final skin = data['skin']?.toString();
-        if (['void','graphite'].contains(skin)) VoidDesignSystem.skin.value = skin!; else if (skin == 'red') VoidDesignSystem.skin.value = 'void';
+        if (['void','graphite','light'].contains(skin)) VoidDesignSystem.skin.value = skin!; else if (skin == 'red') VoidDesignSystem.skin.value = 'void';
         VoidDesignSystem.motion.value = data['motion'] != false;
       } catch (_) {}
     }
@@ -1319,27 +1609,27 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
   Widget _sectionTitle(String title, String number) => Padding(
     padding: const EdgeInsets.only(bottom: 13),
     child: Row(children: [
-      Text(title, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFECECEC))),
-      const Spacer(), Text(number, style: const TextStyle(fontSize: 10, color: Color(0xFF575757), fontFamily: 'monospace')),
+      Text(title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface)), 
+      const Spacer(), Text(number, style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurfaceVariant, fontFamily: 'monospace')),
     ]),
   );
-  Widget _fieldLabel(String value) => Padding(padding: const EdgeInsets.only(top: 12, bottom: 6), child: Text(value, style: const TextStyle(fontSize: 10, color: Color(0xFF969696))));
+  Widget _fieldLabel(String value) => Padding(padding: const EdgeInsets.only(top: 12, bottom: 6), child: Text(value, style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurfaceVariant)));
   Widget _palette(String id, String label, Color color) => Expanded(child: InkWell(
     onTap: () { setState(() => VoidDesignSystem.skin.value = id); _saveAppearance(); },
     borderRadius: BorderRadius.circular(6),
     child: Container(height: 61, padding: const EdgeInsets.all(7), decoration: BoxDecoration(
-      color: const Color(0xFF101010), border: Border.all(color: VoidDesignSystem.skin.value == id ? VoidDesignSystem.accent.value : const Color(0xFF242424)), borderRadius: BorderRadius.circular(6)),
+      color: Theme.of(context).colorScheme.surface, border: Border.all(color: VoidDesignSystem.skin.value == id ? VoidDesignSystem.accent.value : Theme.of(context).colorScheme.outline), borderRadius: BorderRadius.circular(6)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
         Container(height: 25, width: double.infinity, decoration: BoxDecoration(color: color, border: Border.all(color: const Color(0xFF292929)), borderRadius: BorderRadius.circular(3))),
-        Text(label, style: const TextStyle(fontSize: 9, color: Color(0xFFBBBBBB))),
+        Text(label, style: TextStyle(fontSize: 9, color: Theme.of(context).colorScheme.onSurface)),
       ]),
     ),
   ));
   @override Widget build(BuildContext context) => _loading ? const Center(child: CircularProgressIndicator()) : Column(children: [
     Padding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 14), child: Row(children: [
-      const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('NET WORK', style: TextStyle(fontSize: 9, color: VoidDesignSystem.neon, fontWeight: FontWeight.w700, letterSpacing: 1.7)),
-        SizedBox(height: 5), Text('Personalizar', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('NET WORK', style: TextStyle(fontSize: 9, color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w700, letterSpacing: 1.7)),
+        const SizedBox(height: 5), const Text('Personalizar', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
       ])),
       IconButton(onPressed: _save, icon: const Icon(Icons.check, size: 18), tooltip: 'Salvar configurações'),
     ])),
@@ -1356,6 +1646,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
         Row(children: [
           _palette('void', 'VOID', Colors.black), const SizedBox(width: 8),
           _palette('graphite', 'Graphite', const Color(0xFF202020)), const SizedBox(width: 8),
+          _palette('light', 'Claro', const Color(0xFFF5F5F5)),
         ]),
         _fieldLabel('Cor de destaque'),
         Wrap(spacing: 15, children: _colors.map((color) => InkWell(

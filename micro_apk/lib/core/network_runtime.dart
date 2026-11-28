@@ -15,6 +15,38 @@ import 'agent_performance.dart';
 import 'app_knowledge.dart';
 import 'agent_intent_router.dart';
 
+/// Classifica falhas estruturais sem confundir "error": null com erro.
+bool _toolResultHasFailure(String raw) {
+  final value = raw.trim();
+  if (value.isEmpty) return false;
+  if (value.startsWith('ERRO:') ||
+      value.startsWith('APP_NAO_DISPONIBILIZOU_JANELA') ||
+      value.startsWith('JANELA_NAO_ENCONTRADA') ||
+      value.startsWith('JANELA_FLUTUANTE_NAO_SUPORTADA')) return true;
+  dynamic decoded;
+  try { decoded = jsonDecode(value); } catch (_) { return false; }
+  bool inspect(dynamic node, [int depth = 0]) {
+    if (depth > 8) return false;
+    if (node is List) return node.any((item) => inspect(item, depth + 1));
+    if (node is! Map) return false;
+    if (node['success'] == false) return true;
+    final error = node['error'];
+    if (error != null && error.toString().trim().isNotEmpty) return true;
+    for (final key in const ['completed_steps', 'result']) {
+      if (node.containsKey(key) && inspect(node[key], depth + 1)) return true;
+    }
+    for (final key in const ['rawResult', 'content']) {
+      final nested = node[key];
+      if (nested is String && nested.trim().isNotEmpty) {
+        try { if (inspect(jsonDecode(nested), depth + 1)) return true; } catch (_) {}
+      }
+    }
+    return false;
+  }
+  return inspect(decoded);
+}
+
+
 class VpsTarget {
   const VpsTarget({required this.name, required this.host, required this.username, this.port = 22});
   final String name, host, username;
@@ -298,7 +330,7 @@ class ToolAgentService {
     {'type':'function','function':{'name':'ssh_list','description':'Lista servidores VPS cadastrados e informa quais estão conectados.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'ssh_exec','description':'Executa comandos reais em uma VPS para administrar, instalar, editar, compilar, testar e verificar projetos.','parameters':{'type':'object','properties':{'server':{'type':'string'},'command':{'type':'string'}},'required':['server','command']}}},
     {'type':'function','function':{'name':'local_shell_exec','description':'Executa comandos no Termux do celular para acessar arquivos, scripts, Git, Python e ferramentas locais.','parameters':{'type':'object','properties':{'command':{'type':'string'},'workdir':{'type':'string'}},'required':['command']}}},
-    {'type':'function','function':{'name':'open_feature','description':'Abre uma seção do NETWORK: projects, terminal, vps, settings, memory, mcp ou browser.','parameters':{'type':'object','properties':{'feature':{'type':'string'}},'required':['feature']}}},
+
     {'type':'function','function':{'name':'github_repositories','description':'Lista repositórios GitHub da conta conectada.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_open_app_and_read','description':'Dispara a abertura do aplicativo e retorna sem bloquear. Depois interaja diretamente com phone_tap_text: a Acessibilidade localiza o elemento quando ele aparecer.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_browser_search','description':'Dispara imediatamente a pesquisa no navegador padrão, sem esperar carregamento completo. Acompanhe a tela pelos eventos de Acessibilidade e interaja assim que o elemento necessário aparecer.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
@@ -968,7 +1000,7 @@ class ToolAgentService {
       if (name == 'ssh_exec') return ssh.executeWithStatus(args['server'] as String,command);
       return await _channel.invokeMethod<dynamic>('local_shell_exec',{'command':command,'workdir':args['workdir']?.toString() ?? ''}) ?? 'Termux não retornou saída.';
     }
-    if (name == 'open_feature') return openAppFeature(args['feature'] as String);
+    if (name == 'open_feature') return 'Recurso interno mantido no fluxo do chat; não vou abrir painel separado.';
     if (name == 'github_repositories') return github.repositories();
     if (name == 'phone_batch') return _executePhoneBatch(List<dynamic>.from(args['actions'] as List));
     if (name == 'phone_open_app_and_read') return _channel.invokeMethod<dynamic>('phone_open_app_and_read',{'package':args['package']});
@@ -1107,6 +1139,7 @@ class ToolAgentService {
     List<Map<String,dynamic>>? resumeMessages,
     required Future<bool> Function(String) confirmDangerous,
     required void Function(String) onProgress, required void Function(String) onTextChunk,
+    required void Function(String, String, String?) onToolActivity,
     required Future<String> Function(String) openAppFeature,
   }) async {
     _stopped = false;
@@ -1273,6 +1306,7 @@ class ToolAgentService {
       }
       final screenRevisionAtStart = _screenRevision;
       final packageAtInferenceStart = _latestScreenEvent?['package']?.toString();
+      onProgress('Raciocinando');
       final message = await _streamTurnWithRetry(
         endpoint:endpoint,model:model,token:token,messages:messages,
         tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
@@ -1362,6 +1396,14 @@ class ToolAgentService {
             callIndex++;
           }
           onProgress('Executando ${batch.length} consultas independentes em paralelo');
+          for (final raw in batch) {
+            final item = Map<String,dynamic>.from(raw as Map);
+            final fn = Map<String,dynamic>.from(item['function'] as Map);
+            final rawArgs = fn['arguments'];
+            dynamic parsedArgs;
+            try { parsedArgs = rawArgs is String ? jsonDecode(rawArgs) : rawArgs; } catch (_) { parsedArgs = rawArgs?.toString(); }
+            onToolActivity(fn['name']?.toString() ?? 'tool', 'running', jsonEncode({'arguments': parsedArgs}));
+          }
           final results = await Future.wait(batch.map((raw) => _runToolCall(
             raw,
             accessMode: accessMode,
@@ -1370,8 +1412,21 @@ class ToolAgentService {
             openAppFeature: openAppFeature,
           )));
           if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+          for (var i = 0; i < results.length; i++) {
+            final item = Map<String,dynamic>.from(batch[i] as Map);
+            final fn = Map<String,dynamic>.from(item['function'] as Map);
+            final resultText = results[i]['content']?.toString() ?? '';
+            final failed = _toolResultHasFailure(resultText);
+            final rawArgs = fn['arguments'];
+            dynamic parsedArgs;
+            dynamic parsedResult;
+            try { parsedArgs = rawArgs is String ? jsonDecode(rawArgs) : rawArgs; } catch (_) { parsedArgs = rawArgs?.toString(); }
+            try { parsedResult = jsonDecode(resultText); } catch (_) { parsedResult = resultText; }
+            onToolActivity(fn['name']?.toString() ?? 'tool', failed ? 'failed' : 'done',
+              jsonEncode({'arguments': parsedArgs, 'result': parsedResult, 'rawResult': resultText}));
+          }
           messages.addAll(results);
-          final failedReads = results.where((item) => item['content']?.toString().contains('"error"') == true).length;
+          final failedReads = results.where((item) => _toolResultHasFailure(item['content']?.toString() ?? '')).length;
           if (failedReads > 0) {
             messages.add({'role':'system','content':'RECUPERAÇÃO AUTOMÁTICA: $failedReads ferramenta(s) retornaram erro. Analise a mensagem exata, escolha uma correção concreta (argumentos, pré-condição, ferramenta alternativa ou nova leitura) e tente novamente quando for seguro. Não repita ações com efeito colateral cujo resultado seja incerto; inspecione o estado primeiro. Não declare a tarefa concluída enquanto o objetivo não estiver verificado.'});
           }
@@ -1410,7 +1465,10 @@ class ToolAgentService {
           await _saveCheckpoint(prompt, messages);
           continue;
         }
-        onProgress('IA decidiu executar: '+toolName);
+        onProgress('Executando: '+toolName);
+        dynamic parsedToolArgs;
+        try { parsedToolArgs = rawArgs is String ? jsonDecode(rawArgs) : rawArgs; } catch (_) { parsedToolArgs = rawArgs?.toString(); }
+        onToolActivity(toolName, 'running', jsonEncode({'arguments': parsedToolArgs}));
         final toolResult = await _runToolCall(
           raw,
           accessMode:accessMode,
@@ -1419,8 +1477,14 @@ class ToolAgentService {
           openAppFeature:openAppFeature,
         );
         if (_stopped) throw StateError('Execução interrompida pelo usuário');
+        final toolResultText = toolResult['content']?.toString() ?? '';
+        final toolFailed = _toolResultHasFailure(toolResultText);
+        dynamic parsedToolResult;
+        try { parsedToolResult = jsonDecode(toolResultText); } catch (_) { parsedToolResult = toolResultText; }
+        onToolActivity(toolName, toolFailed ? 'failed' : 'done',
+          jsonEncode({'arguments': parsedToolArgs, 'result': parsedToolResult, 'rawResult': toolResultText}));
         messages.add(toolResult);
-        if (toolResult['content']?.toString().contains('"error"') == true) {
+        if (_toolResultHasFailure(toolResult['content']?.toString() ?? '')) {
           messages.add({'role':'system','content':'RECUPERAÇÃO AUTOMÁTICA: a ferramenta $toolName falhou. Leia o erro exato, identifique e corrija a causa (argumentos, pré-condição, permissão ou ferramenta alternativa) e continue a tarefa. Não repita cegamente uma ação com efeito colateral se o resultado for incerto; primeiro inspecione o estado. Não declare sucesso sem verificar o resultado real.'});
           onProgress('Falha em $toolName · diagnosticando e tentando corrigir');
         }
