@@ -654,19 +654,77 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (!mounted) return;
     setState(() {
       if (status == 'running') {
-        _toolActivities.add({'name': name, 'status': status, 'detail': '', 'time': DateTime.now().millisecondsSinceEpoch});
+        _toolActivities.add({'name': name, 'status': status, 'detail': detail ?? '', 'time': DateTime.now().millisecondsSinceEpoch});
         if (_toolActivities.length > 12) _toolActivities.removeAt(0);
       } else {
         final index = _toolActivities.lastIndexWhere((item) => item['name'] == name && item['status'] == 'running');
         if (index >= 0) {
           _toolActivities[index]['status'] = status;
           _toolActivities[index]['detail'] = detail ?? '';
+          _toolActivities[index]['finishedAt'] = DateTime.now().millisecondsSinceEpoch;
         } else {
-          _toolActivities.add({'name': name, 'status': status, 'detail': detail ?? '', 'time': DateTime.now().millisecondsSinceEpoch});
+          _toolActivities.add({'name': name, 'status': status, 'detail': detail ?? '', 'time': DateTime.now().millisecondsSinceEpoch, 'finishedAt': DateTime.now().millisecondsSinceEpoch});
         }
       }
     });
     _scrollToEnd();
+  }
+
+  String _formatToolReport(dynamic value) {
+    if (value == null || value.toString().trim().isEmpty) return 'Nenhum detalhe foi retornado por esta etapa.';
+    try { return const JsonEncoder.withIndent('  ').convert(jsonDecode(value.toString())); }
+    catch (_) { return value.toString(); }
+  }
+
+  void _showToolActivityDetails(Map<String, dynamic> item) {
+    final name = item['name']?.toString() ?? 'tool';
+    final status = item['status']?.toString() ?? 'done';
+    final raw = item['detail']?.toString() ?? '';
+    dynamic report;
+    try { report = raw.isEmpty ? null : jsonDecode(raw); } catch (_) { report = raw; }
+    final data = report is Map ? Map<String, dynamic>.from(report) : <String, dynamic>{'result': report};
+    final elapsed = item['finishedAt'] is int && item['time'] is int
+        ? ((item['finishedAt'] as int) - (item['time'] as int)) / 1000 : null;
+    final failed = status == 'failed';
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Row(children: [
+          Icon(failed ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded,
+              color: failed ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.primary),
+          const SizedBox(width: 8),
+          Expanded(child: Text(_toolActivityLabel(name), style: const TextStyle(fontSize: 16))),
+        ]),
+        content: SizedBox(width: double.maxFinite, child: SingleChildScrollView(child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(failed ? 'FALHA NA EXECUÇÃO' : status == 'running' ? 'EM ANDAMENTO' : 'EXECUÇÃO CONCLUÍDA',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold,
+                    color: failed ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.primary)),
+            if (elapsed != null) ...[
+              const SizedBox(height: 5),
+              Text('Duração: ${elapsed.toStringAsFixed(2)} s', style: Theme.of(context).textTheme.bodySmall),
+            ],
+            const SizedBox(height: 14),
+            const Text('O QUE A IA ENVIOU', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: .8)),
+            const SizedBox(height: 6),
+            SelectableText(_formatToolReport(data['arguments']), style: const TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.45)),
+            const SizedBox(height: 14),
+            Text(failed ? 'ERRO RETORNADO' : 'RESULTADO DA EXECUÇÃO',
+                style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: .8,
+                    color: failed ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.onSurface)),
+            const SizedBox(height: 6),
+            SelectableText(_formatToolReport(data['result'] ?? data['rawResult']),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.45)),
+          ],
+        ))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('FECHAR')),
+          TextButton(onPressed: () => Clipboard.setData(ClipboardData(text: _formatToolReport(data))),
+              child: const Text('COPIAR RELATÓRIO')),
+        ],
+      ),
+    );
   }
 
   String _toolActivityLabel(String name) {
@@ -722,7 +780,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: colors.outline.withOpacity(item['status'] == 'running' ? .52 : .20)),
                   ),
-                  child: Row(
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => _showToolActivityDetails(Map<String, dynamic>.from(item)),
+                      child: Row(
                     children: [
                       SizedBox(
                         width: 15, height: 15,
@@ -742,6 +805,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
                         style: theme.textTheme.labelSmall?.copyWith(fontSize: 8, letterSpacing: .55,
                           color: colors.onSurface.withOpacity(item['status'] == 'running' ? .62 : .42))),
                     ],
+                      ),
+                    ),
                   ),
                 ),
               ),
