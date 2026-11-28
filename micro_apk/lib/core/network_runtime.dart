@@ -1357,7 +1357,10 @@ class ToolAgentService {
           for (final raw in batch) {
             final item = Map<String,dynamic>.from(raw as Map);
             final fn = Map<String,dynamic>.from(item['function'] as Map);
-            onToolActivity(fn['name']?.toString() ?? 'tool', 'running', null);
+            final rawArgs = fn['arguments'];
+            dynamic parsedArgs;
+            try { parsedArgs = rawArgs is String ? jsonDecode(rawArgs) : rawArgs; } catch (_) { parsedArgs = rawArgs?.toString(); }
+            onToolActivity(fn['name']?.toString() ?? 'tool', 'running', jsonEncode({'arguments': parsedArgs}));
           }
           final results = await Future.wait(batch.map((raw) => _runToolCall(
             raw,
@@ -1372,7 +1375,13 @@ class ToolAgentService {
             final fn = Map<String,dynamic>.from(item['function'] as Map);
             final resultText = results[i]['content']?.toString() ?? '';
             final failed = resultText.contains('"error"');
-            onToolActivity(fn['name']?.toString() ?? 'tool', failed ? 'failed' : 'done', failed ? resultText : null);
+            final rawArgs = fn['arguments'];
+            dynamic parsedArgs;
+            dynamic parsedResult;
+            try { parsedArgs = rawArgs is String ? jsonDecode(rawArgs) : rawArgs; } catch (_) { parsedArgs = rawArgs?.toString(); }
+            try { parsedResult = jsonDecode(resultText); } catch (_) { parsedResult = resultText; }
+            onToolActivity(fn['name']?.toString() ?? 'tool', failed ? 'failed' : 'done',
+              jsonEncode({'arguments': parsedArgs, 'result': parsedResult, 'rawResult': resultText}));
           }
           messages.addAll(results);
           final failedReads = results.where((item) => item['content']?.toString().contains('"error"') == true).length;
@@ -1412,7 +1421,9 @@ class ToolAgentService {
           continue;
         }
         onProgress('Executando: '+toolName);
-        onToolActivity(toolName, 'running', null);
+        dynamic parsedToolArgs;
+        try { parsedToolArgs = rawArgs is String ? jsonDecode(rawArgs) : rawArgs; } catch (_) { parsedToolArgs = rawArgs?.toString(); }
+        onToolActivity(toolName, 'running', jsonEncode({'arguments': parsedToolArgs}));
         final toolResult = await _runToolCall(
           raw,
           accessMode:accessMode,
@@ -1423,7 +1434,10 @@ class ToolAgentService {
         if (_stopped) throw StateError('Execução interrompida pelo usuário');
         final toolResultText = toolResult['content']?.toString() ?? '';
         final toolFailed = toolResultText.contains('"error"');
-        onToolActivity(toolName, toolFailed ? 'failed' : 'done', toolFailed ? toolResultText : null);
+        dynamic parsedToolResult;
+        try { parsedToolResult = jsonDecode(toolResultText); } catch (_) { parsedToolResult = toolResultText; }
+        onToolActivity(toolName, toolFailed ? 'failed' : 'done',
+          jsonEncode({'arguments': parsedToolArgs, 'result': parsedToolResult, 'rawResult': toolResultText}));
         messages.add(toolResult);
         if (toolResult['content']?.toString().contains('"error"') == true) {
           messages.add({'role':'system','content':'RECUPERAÇÃO AUTOMÁTICA: a ferramenta $toolName falhou. Leia o erro exato, identifique e corrija a causa (argumentos, pré-condição, permissão ou ferramenta alternativa) e continue a tarefa. Não repita cegamente uma ação com efeito colateral se o resultado for incerto; primeiro inspecione o estado. Não declare sucesso sem verificar o resultado real.'});
