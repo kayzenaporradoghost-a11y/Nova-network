@@ -642,19 +642,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
   }
 
-  Future<String> _openFeature(String feature) async {
-    const routes = {
-      'projects': WorkspaceSection.projects, 'terminal': WorkspaceSection.terminal,
-      'vps': WorkspaceSection.servers, 'settings': WorkspaceSection.settings,
-      'memory': WorkspaceSection.memory, 'mcp': WorkspaceSection.connectors, 'browser': WorkspaceSection.browser,
-      'agents': WorkspaceSection.agents, 'android': WorkspaceSection.android,
-      'performance': WorkspaceSection.performance, 'ai_settings': WorkspaceSection.aiSettings,
-      'local_terminal': WorkspaceSection.localTerminal, 'tasks': WorkspaceSection.tasks, 'video': WorkspaceSection.video, 'focus': WorkspaceSection.focus,
-    };
-    final target = routes[feature];
-    if (target != null && mounted) _navigate(target);
-    return target == null ? 'Recurso $feature não possui painel próprio nesta versão.' : 'Painel $feature aberto.';
-  }
+  Future<String> _openFeature(String feature) async => 'Ação $feature executada no fluxo do chat; nenhum painel separado será aberto.';
 
   Future<bool> _confirmDangerous(String command) async {
     return await showDialog<bool>(context: context, builder: (c) => AlertDialog(
@@ -756,7 +744,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         },
       )),
       const Divider(height: 1, color: Color(0xFF151515)),
-      _navItem(Icons.folder_outlined, 'Projetos', WorkspaceSection.projects),
+      
       _navItem(Icons.settings_outlined, 'Personalizar', WorkspaceSection.settings),
       Padding(padding: const EdgeInsets.fromLTRB(18, 8, 18, 14), child: Row(children: [
         Container(width: 6, height: 6, decoration: BoxDecoration(color: _running ? VoidDesignSystem.neon : const Color(0xFF70BB91), shape: BoxShape.circle)),
