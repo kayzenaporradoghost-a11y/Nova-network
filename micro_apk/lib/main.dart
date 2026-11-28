@@ -72,8 +72,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   StreamSubscription<dynamic>? _voiceCommandSubscription;
   final ScrollController _chatScroll = ScrollController();
   final List<Map<String, dynamic>> _messages = [];
+  final List<Map<String, dynamic>> _conversations = [];
+  String _activeConversationId = '';
   final List<PlatformFile> _attachments = [];
   static const _historyKey = 'network_void_conversations_v1';
+  static const _conversationStoreKey = 'network_void_conversations_store_v2';
 
   @override
   void initState() {
@@ -189,19 +192,75 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   Future<void> _restoreConversation() async {
     final prefs = await SharedPreferences.getInstance();
     _accessMode = prefs.getString('network_agent_access_mode_v1') ?? 'full';
-    final raw = prefs.getString(_historyKey);
-    if (raw != null) {
+    final savedStore = prefs.getString(_conversationStoreKey);
+    if (savedStore != null) {
       try {
-        final items = (jsonDecode(raw) as List).map((e) => Map<String, dynamic>.from(e)).toList();
-        if (mounted) setState(() => _messages.addAll(items));
+        final data = Map<String, dynamic>.from(jsonDecode(savedStore) as Map);
+        final rawItems = data['conversations'];
+        if (rawItems is List) {
+          _conversations.addAll(rawItems.map((e) => Map<String, dynamic>.from(e as Map)));
+        }
+        _activeConversationId = data['activeId']?.toString() ?? '';
       } catch (_) {}
     }
+    // Migra o histórico antigo de um único chat para o novo formato de conversas.
+    if (_conversations.isEmpty) {
+      final legacy = prefs.getString(_historyKey);
+      if (legacy != null) {
+        try {
+          final items = (jsonDecode(legacy) as List).map((e) => Map<String, dynamic>.from(e)).toList();
+          if (items.isNotEmpty) {
+            final id = DateTime.now().millisecondsSinceEpoch.toString();
+            _conversations.add({'id': id, 'title': _conversationTitle(items), 'updatedAt': DateTime.now().millisecondsSinceEpoch, 'messages': items});
+            _activeConversationId = id;
+          }
+        } catch (_) {}
+      }
+    }
+    if (_conversations.isEmpty) {
+      _createConversationData();
+    }
+    final active = _conversations.firstWhere((e) => e['id']?.toString() == _activeConversationId, orElse: () => _conversations.first);
+    _activeConversationId = active['id'].toString();
+    final savedMessages = active['messages'];
+    if (savedMessages is List) _messages.addAll(savedMessages.map((e) => Map<String, dynamic>.from(e as Map)));
+    await _persist();
     final pending = await _agent.pendingTask();
     if (pending != null && mounted) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _resumePendingTask(pending));
     } else if (mounted) {
       setState(() {});
     }
+  }
+
+  String _conversationTitle(List<Map<String, dynamic>> messages) {
+    final first = messages.firstWhere((m) => m['role'] == 'user', orElse: () => <String, dynamic>{});
+    final text = (first['content'] ?? '').toString().replaceAll(RegExp(r'\\s+'), ' ').trim();
+    if (text.isEmpty) return 'Nova conversa';
+    return text.length > 42 ? '${text.substring(0, 42)}…' : text;
+  }
+
+  void _createConversationData() {
+    final id = DateTime.now().microsecondsSinceEpoch.toString();
+    _activeConversationId = id;
+    _conversations.insert(0, {'id': id, 'title': 'Nova conversa', 'updatedAt': DateTime.now().millisecondsSinceEpoch, 'messages': <Map<String, dynamic>>[]});
+    _messages.clear();
+  }
+
+  Future<void> _openConversation(String id) async {
+    if (_running) await _stopAgent();
+    final target = _conversations.firstWhere((e) => e['id']?.toString() == id);
+    setState(() {
+      _activeConversationId = id;
+      _messages
+        ..clear()
+        ..addAll((target['messages'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)));
+      _attachments.clear();
+      _section = WorkspaceSection.chat;
+      _drawerOpen = false;
+    });
+    await _persist();
+    _scrollToEnd();
   }
 
   Future<void> _resumePendingTask(Map<String,dynamic> pending) async {
@@ -447,6 +506,18 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   Future<void> _persist() async {
     final prefs = await SharedPreferences.getInstance();
+    if (_activeConversationId.isEmpty) _createConversationData();
+    final activeIndex = _conversations.indexWhere((e) => e['id']?.toString() == _activeConversationId);
+    if (activeIndex < 0) {
+      _createConversationData();
+    }
+    final active = _conversations.firstWhere((e) => e['id']?.toString() == _activeConversationId);
+    active['messages'] = List<Map<String, dynamic>>.from(_messages);
+    active['title'] = _conversationTitle(_messages);
+    active['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
+    _conversations.sort((a,b) => ((b['updatedAt'] as num?)?.toInt() ?? 0).compareTo((a['updatedAt'] as num?)?.toInt() ?? 0));
+    await prefs.setString(_conversationStoreKey, jsonEncode({'activeId': _activeConversationId, 'conversations': _conversations}));
+    // Mantém compatibilidade com a versão anterior do app.
     await prefs.setString(_historyKey, jsonEncode(_messages));
   }
 
@@ -470,7 +541,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   Future<void> _newConversation() async {
     if (_running) await _stopAgent();
-    setState(() { _messages.clear(); _attachments.clear(); _section = WorkspaceSection.chat; });
+    setState(() { _createConversationData(); _attachments.clear(); _section = WorkspaceSection.chat; });
     await _persist();
   }
 
@@ -663,6 +734,31 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         child: TextButton.icon(onPressed: () { Navigator.pop(context); _newConversation(); },
           icon: const Icon(Icons.edit_outlined, size: 15), label: const Align(alignment: Alignment.centerLeft, child: Text('Nova tarefa', style: TextStyle(fontSize: 12))),
           style: TextButton.styleFrom(alignment: Alignment.centerLeft, foregroundColor: const Color(0xFFE4E4E4), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)))))),
+      Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: SizedBox(width: double.infinity, height: 36,
+        child: TextButton.icon(onPressed: () { Navigator.pop(context); _newConversation(); },
+          icon: const Icon(Icons.chat_bubble_outline, size: 15), label: const Align(alignment: Alignment.centerLeft, child: Text('Conversas', style: TextStyle(fontSize: 12))),
+          style: TextButton.styleFrom(alignment: Alignment.centerLeft, foregroundColor: const Color(0xFFE4E4E4), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)))))),
+      const Padding(padding: EdgeInsets.fromLTRB(18, 15, 12, 5), child: Align(alignment: Alignment.centerLeft, child: Text('HISTÓRICO', style: TextStyle(fontSize: 10, color: Color(0xFF707070), fontWeight: FontWeight.w500)))),
+      Expanded(child: ListView.builder(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        itemCount: _conversations.length,
+        itemBuilder: (ctx, index) {
+          final conv = _conversations[index];
+          final id = conv['id']?.toString() ?? '';
+          final selected = id == _activeConversationId;
+          final title = conv['title']?.toString() ?? 'Conversa';
+          return Padding(padding: const EdgeInsets.symmetric(vertical: 1), child: Row(children: [
+            Expanded(child: TextButton(
+              onPressed: () { Navigator.pop(context); if (id != _activeConversationId) _openConversation(id); },
+              style: TextButton.styleFrom(alignment: Alignment.centerLeft, padding: const EdgeInsets.symmetric(horizontal: 9), backgroundColor: selected ? const Color(0xFF1D1D1D) : Colors.transparent, foregroundColor: selected ? Colors.white : const Color(0xFFBDBDBD), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5))),
+              child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11))),
+            ),
+            PopupMenuButton<String>(padding: EdgeInsets.zero, iconSize: 16, icon: const Icon(Icons.more_horiz, color: Color(0xFF777777)),
+              onSelected: (value) { if (value == 'delete') _deleteConversation(id); },
+              itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('Excluir conversa'))]),
+          ]));
+        },
+      )),
       _navGroup('Projects', [
         _navItem(Icons.add, 'Novo projeto', WorkspaceSection.projects),
       ]),
@@ -695,6 +791,29 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       ])),
     ])),
   );
+
+  Future<void> _deleteConversation(String id) async {
+    final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Excluir conversa?'),
+      content: const Text('Esta conversa será removida do histórico deste aparelho.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Excluir'))],
+    ));
+    if (confirm != true) return;
+    if (_running && id == _activeConversationId) await _stopAgent();
+    setState(() {
+      _conversations.removeWhere((e) => e['id']?.toString() == id);
+      if (_activeConversationId == id) {
+        _messages.clear();
+        if (_conversations.isEmpty) _createConversationData();
+        else {
+          final next = _conversations.first;
+          _activeConversationId = next['id'].toString();
+          _messages.addAll((next['messages'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)));
+        }
+      }
+    });
+    await _persist();
+  }
 
   void _showConversationSearch() {
     final controller = TextEditingController();
