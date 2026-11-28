@@ -338,9 +338,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _composer.clear();
     _autoSendVoice = autoSend;
     try {
-      // Limpa uma sessão residual antes de iniciar a nova captura.
-      try { await _speech.stop(); } catch (_) {}
+      // Inicia sem parada preventiva: o clique na bolinha deve começar a ouvir
+      // imediatamente. A inicialização já é antecipada no primeiro acesso.
+      if (mounted) setState(() => _listening = true);
       if (!await _ensureSpeechInitialized()) {
+        if (mounted) setState(() => _listening = false);
         _autoSendVoice = false;
         await _setFloatingBubbleState('error');
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(
