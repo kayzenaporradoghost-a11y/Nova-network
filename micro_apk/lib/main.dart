@@ -697,8 +697,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   Widget _activityTimeline() {
     if (_toolActivities.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final reduceMotion = !VoidDesignSystem.motion.value;
     return AnimatedSize(
-      duration: const Duration(milliseconds: 280),
+      duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 280),
       curve: Curves.easeOutCubic,
       child: Padding(
         padding: const EdgeInsets.only(top: 12, bottom: 2),
@@ -707,37 +710,37 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           children: [
             for (final item in _toolActivities)
               AnimatedOpacity(
-                duration: const Duration(milliseconds: 320),
+                duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 320),
                 opacity: item['status'] == 'running' ? 1 : item['status'] == 'failed' ? .82 : .48,
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 260),
+                  duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 260),
                   curve: Curves.easeOut,
                   margin: const EdgeInsets.only(bottom: 5),
                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(item['status'] == 'running' ? .055 : .018),
+                    color: colors.onSurface.withOpacity(item['status'] == 'running' ? .055 : .018),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.white.withOpacity(item['status'] == 'running' ? .10 : .035)),
+                    border: Border.all(color: colors.outline.withOpacity(item['status'] == 'running' ? .52 : .20)),
                   ),
                   child: Row(
                     children: [
                       SizedBox(
                         width: 15, height: 15,
                         child: item['status'] == 'running'
-                          ? const CircularProgressIndicator(strokeWidth: 1.5, color: Color(0xFFB9C6D2))
+                          ? CircularProgressIndicator(strokeWidth: 1.5, color: colors.primary)
                           : Icon(item['status'] == 'failed' ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded,
-                              size: 14, color: item['status'] == 'failed' ? const Color(0xFFD58B8B) : const Color(0xFF8EAD9B)),
+                              size: 14, color: item['status'] == 'failed' ? colors.error : colors.secondary),
                       ),
                       const SizedBox(width: 8),
-                      Icon(_toolActivityIcon(item['name'].toString()), size: 14, color: Colors.white.withOpacity(.72)),
+                      Icon(_toolActivityIcon(item['name'].toString()), size: 14, color: colors.onSurface.withOpacity(.72)),
                       const SizedBox(width: 7),
                       Expanded(child: Text(_toolActivityLabel(item['name'].toString()),
                         maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10.5, color: Colors.white.withOpacity(.82)))),
+                        style: theme.textTheme.bodySmall?.copyWith(fontSize: 10.5, color: colors.onSurface.withOpacity(.82)))),
                       const SizedBox(width: 7),
                       Text(item['status'] == 'running' ? 'EM ANDAMENTO' : item['status'] == 'failed' ? 'FALHOU' : 'CONCLUÍDO',
-                        style: TextStyle(fontSize: 8, letterSpacing: .55,
-                          color: Colors.white.withOpacity(item['status'] == 'running' ? .62 : .42))),
+                        style: theme.textTheme.labelSmall?.copyWith(fontSize: 8, letterSpacing: .55,
+                          color: colors.onSurface.withOpacity(item['status'] == 'running' ? .62 : .42))),
                     ],
                   ),
                 ),
@@ -748,22 +751,29 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     );
   }
 
-  Widget _streamingCursor() => Padding(
-    padding: const EdgeInsets.only(top: 5),
-    child: Row(mainAxisSize: MainAxisSize.min, children: [
-      TweenAnimationBuilder<double>(
-        tween: Tween(begin: .25, end: 1),
-        duration: const Duration(milliseconds: 850),
-        curve: Curves.easeInOut,
-        builder: (context, value, child) => Opacity(opacity: value, child: child),
-        onEnd: () { if (mounted && _running) setState(() {}); },
-        child: Container(width: 6, height: 6, decoration: const BoxDecoration(color: Color(0xFFB8C5D2), shape: BoxShape.circle)),
-      ),
-      const SizedBox(width: 7),
-      Text(_activity.toLowerCase().contains('raciocin') ? 'Pensando' : 'Gerando resposta',
-        style: const TextStyle(fontSize: 9, color: Color(0xFF777F88), letterSpacing: .35)),
-    ]),
-  );
+  Widget _streamingCursor() {
+    final theme = Theme.of(context);
+    final reduceMotion = !VoidDesignSystem.motion.value;
+    return Padding(
+      padding: const EdgeInsets.only(top: 5),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (reduceMotion)
+          Container(width: 6, height: 6, decoration: BoxDecoration(color: theme.colorScheme.primary, shape: BoxShape.circle))
+        else
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: .25, end: 1),
+            duration: const Duration(milliseconds: 850),
+            curve: Curves.easeInOut,
+            builder: (context, value, child) => Opacity(opacity: value, child: child),
+            onEnd: () { if (mounted && _running) setState(() {}); },
+            child: Container(width: 6, height: 6, decoration: BoxDecoration(color: theme.colorScheme.primary, shape: BoxShape.circle)),
+          ),
+        const SizedBox(width: 7),
+        Text(_activity.toLowerCase().contains('raciocin') ? 'Pensando' : 'Gerando resposta',
+          style: theme.textTheme.bodySmall?.copyWith(fontSize: 9, letterSpacing: .35)),
+      ]),
+    );
+  }
 
 
   Future<bool> _confirmDangerous(String command) async {
