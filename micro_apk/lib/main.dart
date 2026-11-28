@@ -1562,9 +1562,9 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
   ));
   @override Widget build(BuildContext context) => _loading ? const Center(child: CircularProgressIndicator()) : Column(children: [
     Padding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 14), child: Row(children: [
-      const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('NET WORK', style: TextStyle(fontSize: 9, color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w700, letterSpacing: 1.7)),
-        SizedBox(height: 5), Text('Personalizar', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 5), const Text('Personalizar', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
       ])),
       IconButton(onPressed: _save, icon: const Icon(Icons.check, size: 18), tooltip: 'Salvar configurações'),
     ])),
