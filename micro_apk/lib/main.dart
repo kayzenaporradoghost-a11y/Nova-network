@@ -235,7 +235,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   String _conversationTitle(List<Map<String, dynamic>> messages) {
     final first = messages.firstWhere((m) => m['role'] == 'user', orElse: () => <String, dynamic>{});
-    final text = (first['content'] ?? '').toString().replaceAll(RegExp(r'\\s+'), ' ').trim();
+    final text = (first['content'] ?? '').toString().replaceAll(RegExp(r'\s+'), ' ').trim();
     if (text.isEmpty) return 'Nova conversa';
     return text.length > 42 ? '${text.substring(0, 42)}…' : text;
   }
