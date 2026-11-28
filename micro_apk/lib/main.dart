@@ -57,6 +57,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   bool _running = false;
   bool _drawerOpen = false;
   String _activity = 'SISTEMA PRONTO';
+  final List<Map<String, dynamic>> _toolActivities = [];
   final TextEditingController _composer = TextEditingController();
   final SpeechToText _speech = SpeechToText();
   final AudioPlayer _voicePlayer = AudioPlayer();
@@ -274,6 +275,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         _messages.add({'role':'assistant','content':''});
       }
       _running = true;
+      _toolActivities.clear();
       _activity = 'RETOMANDO TAREFA SALVA';
     });
     var lastStreamPersist = DateTime.fromMillisecondsSinceEpoch(0);
@@ -291,6 +293,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         onProgress: (value) {
           if (mounted) setState(() => _activity = value.toUpperCase());
         },
+        onToolActivity: _onToolActivity,
+        onToolActivity: _onToolActivity,
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
@@ -584,6 +588,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       _composer.clear();
       _attachments.clear();
       _running = true;
+      _toolActivities.clear();
       _activity = 'PREPARANDO EXECUÇÃO';
     });
     await _persist();
@@ -643,6 +648,121 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   Future<String> _openFeature(String feature) async => 'Ação $feature executada no fluxo do chat; nenhum painel separado será aberto.';
+  void _onToolActivity(String name, String status, String? detail) {
+    if (!mounted) return;
+    setState(() {
+      if (status == 'running') {
+        _toolActivities.add({'name': name, 'status': status, 'detail': '', 'time': DateTime.now().millisecondsSinceEpoch});
+        if (_toolActivities.length > 12) _toolActivities.removeAt(0);
+      } else {
+        final index = _toolActivities.lastIndexWhere((item) => item['name'] == name && item['status'] == 'running');
+        if (index >= 0) {
+          _toolActivities[index]['status'] = status;
+          _toolActivities[index]['detail'] = detail ?? '';
+        } else {
+          _toolActivities.add({'name': name, 'status': status, 'detail': detail ?? '', 'time': DateTime.now().millisecondsSinceEpoch});
+        }
+      }
+    });
+    _scrollToEnd();
+  }
+
+  String _toolActivityLabel(String name) {
+    if (name.startsWith('github_')) return 'GitHub · ' + name.replaceFirst('github_', '').replaceAll('_', ' ');
+    if (name.startsWith('web_')) return name == 'web_search' ? 'Pesquisando na internet' : 'Lendo página da web';
+    if (name.startsWith('ssh_')) return name == 'ssh_exec' ? 'Executando comando na VPS' : 'Consultando servidor';
+    if (name == 'local_shell_exec') return 'Executando comando local';
+    if (name.startsWith('phone_')) return 'Android · ' + name.replaceFirst('phone_', '').replaceAll('_', ' ');
+    if (name.startsWith('memory_')) return 'Memória · ' + name.replaceFirst('memory_', '');
+    if (name == 'agent_consult') return 'Consultando especialistas';
+    if (name == 'agent_performance_report') return 'Analisando desempenho';
+    if (name.startsWith('media_generate_')) return name == 'media_generate_image' ? 'Gerando imagem' : 'Gerando vídeo';
+    if (name.contains('file') || name.contains('read') || name.contains('write')) return 'Trabalhando com arquivos';
+    return name.replaceAll('_', ' ');
+  }
+
+  IconData _toolActivityIcon(String name) {
+    if (name.startsWith('github_')) return Icons.code_rounded;
+    if (name.startsWith('web_')) return Icons.travel_explore_rounded;
+    if (name.startsWith('ssh_') || name == 'local_shell_exec') return Icons.terminal_rounded;
+    if (name.startsWith('phone_')) return Icons.smartphone_rounded;
+    if (name.startsWith('memory_')) return Icons.database_outlined;
+    if (name == 'agent_consult') return Icons.groups_2_outlined;
+    if (name.startsWith('media_generate_')) return Icons.auto_awesome_outlined;
+    if (name.contains('file') || name.contains('read') || name.contains('write')) return Icons.description_outlined;
+    return Icons.extension_outlined;
+  }
+
+  Widget _activityTimeline() {
+    if (_toolActivities.isEmpty) return const SizedBox.shrink();
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 12, bottom: 2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final item in _toolActivities)
+              AnimatedOpacity(
+                duration: const Duration(milliseconds: 320),
+                opacity: item['status'] == 'running' ? 1 : item['status'] == 'failed' ? .82 : .48,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOut,
+                  margin: const EdgeInsets.only(bottom: 5),
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(item['status'] == 'running' ? .055 : .018),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.white.withOpacity(item['status'] == 'running' ? .10 : .035)),
+                  ),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 15, height: 15,
+                        child: item['status'] == 'running'
+                          ? const CircularProgressIndicator(strokeWidth: 1.5, color: Color(0xFFB9C6D2))
+                          : Icon(item['status'] == 'failed' ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded,
+                              size: 14, color: item['status'] == 'failed' ? const Color(0xFFD58B8B) : const Color(0xFF8EAD9B)),
+                      ),
+                      const SizedBox(width: 8),
+                      Icon(_toolActivityIcon(item['name'].toString()), size: 14, color: Colors.white.withOpacity(.72)),
+                      const SizedBox(width: 7),
+                      Expanded(child: Text(_toolActivityLabel(item['name'].toString()),
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 10.5, color: Colors.white.withOpacity(.82)))),
+                      const SizedBox(width: 7),
+                      Text(item['status'] == 'running' ? 'EM ANDAMENTO' : item['status'] == 'failed' ? 'FALHOU' : 'CONCLUÍDO',
+                        style: TextStyle(fontSize: 8, letterSpacing: .55,
+                          color: Colors.white.withOpacity(item['status'] == 'running' ? .62 : .42))),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _streamingCursor() => Padding(
+    padding: const EdgeInsets.only(top: 5),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      TweenAnimationBuilder<double>(
+        tween: Tween(begin: .25, end: 1),
+        duration: const Duration(milliseconds: 850),
+        curve: Curves.easeInOut,
+        builder: (context, value, child) => Opacity(opacity: value, child: child),
+        onEnd: () { if (mounted && _running) setState(() {}); },
+        child: Container(width: 6, height: 6, decoration: const BoxDecoration(color: Color(0xFFB8C5D2), shape: BoxShape.circle)),
+      ),
+      const SizedBox(width: 7),
+      Text(_activity.toLowerCase().contains('raciocin') ? 'Pensando' : 'Gerando resposta',
+        style: const TextStyle(fontSize: 9, color: Color(0xFF777F88), letterSpacing: .35)),
+    ]),
+  );
+
 
   Future<bool> _confirmDangerous(String command) async {
     return await showDialog<bool>(context: context, builder: (c) => AlertDialog(
@@ -863,15 +983,20 @@ Future<void> _deleteConversation(String id) async {
         child: DecoratedBox(decoration: BoxDecoration(color: const Color(0xFF121212), borderRadius: BorderRadius.circular(11)),
           child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: SelectableText(content, style: const TextStyle(fontSize: 12, height: 1.6, color: Color(0xFFE5E5E5))))))));
+    final isLatestAssistant = _messages.isNotEmpty && identical(_messages.last, message);
     return Padding(padding: const EdgeInsets.only(bottom: 18, top: 7), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.circle_outlined, size: 15, color: Color(0xFFD4D4D4))),
+      const Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.auto_awesome_outlined, size: 15, color: Color(0xFFD4D4D4))),
       const SizedBox(width: 10),
-      Expanded(child: SelectionArea(child: GptMarkdown(content.isEmpty ? ' ' : content,
-        styleSheet: const GptMarkdownStyleSheet(
-          inlineCode: InlineCodeStyle(fontFamily: 'monospace'),
-          codeBlock: CodeBlockStyle(borderRadius: Radius.circular(6), showCopyButton: true),
-          table: TableStyle(cellPadding: EdgeInsets.all(7)),
-        )))),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SelectionArea(child: GptMarkdown(content.isEmpty ? ' ' : content,
+          styleSheet: const GptMarkdownStyleSheet(
+            inlineCode: InlineCodeStyle(fontFamily: 'monospace'),
+            codeBlock: CodeBlockStyle(borderRadius: Radius.circular(6), showCopyButton: true),
+            table: TableStyle(cellPadding: EdgeInsets.all(7)),
+          ))),
+        if (isLatestAssistant && _toolActivities.isNotEmpty) _activityTimeline(),
+        if (isLatestAssistant && _running && content.isEmpty) _streamingCursor(),
+      ])),
     ]));
   }
 
