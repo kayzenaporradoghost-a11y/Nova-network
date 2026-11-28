@@ -298,6 +298,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
+          if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
           if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
             lastUiUpdate = now;
@@ -610,6 +611,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
+          if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
           if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
             lastUiUpdate = now;
@@ -995,7 +997,7 @@ Future<void> _deleteConversation(String id) async {
             table: TableStyle(cellPadding: EdgeInsets.all(7)),
           ))),
         if (isLatestAssistant && _toolActivities.isNotEmpty) _activityTimeline(),
-        if (isLatestAssistant && _running && content.isEmpty) _streamingCursor(),
+        if (isLatestAssistant && _running) _streamingCursor(),
       ])),
     ]));
   }
