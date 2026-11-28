@@ -821,7 +821,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   Widget _topBar() => Container(
     height: 52, padding: const EdgeInsets.symmetric(horizontal: 12),
-    decoration: const BoxDecoration(color: Colors.black, border: Border(bottom: BorderSide(color: Color(0xFF181818)))),
+    decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, border: Border(bottom: BorderSide(color: Theme.of(context).colorScheme.outline))),
     child: Row(children: [
       Builder(builder: (context) => _squareControl(Icons.menu, 'Abrir menu', () => Scaffold.of(context).openDrawer())),
       const SizedBox(width: 8),
@@ -843,7 +843,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   );
 
   Widget _navigationDrawer() => Drawer(
-    width: 276, backgroundColor: const Color(0xFF030303),
+    width: 276, backgroundColor: Theme.of(context).colorScheme.surface,
     child: SafeArea(child: Column(children: [
       Padding(padding: const EdgeInsets.fromLTRB(16, 13, 12, 15), child: Row(children: [
         const Expanded(child: Text('NET work', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -.6))),
@@ -853,7 +853,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: SizedBox(width: double.infinity, height: 38,
         child: TextButton.icon(onPressed: () { Navigator.pop(context); _newConversation(); },
           icon: const Icon(Icons.edit_outlined, size: 15), label: const Align(alignment: Alignment.centerLeft, child: Text('Nova conversa', style: TextStyle(fontSize: 12))),
-          style: TextButton.styleFrom(alignment: Alignment.centerLeft, foregroundColor: const Color(0xFFE4E4E4), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)))))),
+          style: TextButton.styleFrom(alignment: Alignment.centerLeft, foregroundColor: Theme.of(context).colorScheme.onSurface, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)))))),
       const Padding(padding: EdgeInsets.fromLTRB(18, 15, 12, 5), child: Align(alignment: Alignment.centerLeft, child: Text('CONVERSAS', style: TextStyle(fontSize: 10, color: Color(0xFF707070), fontWeight: FontWeight.w500)))),
       Expanded(child: ListView.builder(
         padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -866,7 +866,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           return Padding(padding: const EdgeInsets.symmetric(vertical: 1), child: Row(children: [
             Expanded(child: TextButton(
               onPressed: () { Navigator.pop(context); if (id != _activeConversationId) _openConversation(id); },
-              style: TextButton.styleFrom(alignment: Alignment.centerLeft, padding: const EdgeInsets.symmetric(horizontal: 9), backgroundColor: selected ? const Color(0xFF1D1D1D) : Colors.transparent, foregroundColor: selected ? Colors.white : const Color(0xFFBDBDBD), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5))),
+              style: TextButton.styleFrom(alignment: Alignment.centerLeft, padding: const EdgeInsets.symmetric(horizontal: 9), backgroundColor: selected ? const Color(0xFF1D1D1D) : Colors.transparent, foregroundColor: Theme.of(context).colorScheme.onSurface, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5))),
               child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11))),
             ),
             PopupMenuButton<String>(padding: EdgeInsets.zero, iconSize: 16, icon: const Icon(Icons.more_horiz, color: Color(0xFF777777)),
@@ -966,7 +966,7 @@ Future<void> _deleteConversation(String id) async {
 
   Widget _emptyState() => Center(child: SingleChildScrollView(padding: const EdgeInsets.all(24), child: ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 560), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('NET work', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 1.8)),
+      Text('NET work', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 1.8)),
       const SizedBox(height: 18),
       Text('Como posso ajudar?', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontSize: 27, height: 1.12, fontWeight: FontWeight.w600, letterSpacing: -.8)),
       const SizedBox(height: 12),
@@ -1016,10 +1016,10 @@ Future<void> _deleteConversation(String id) async {
     width: double.infinity, padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
     decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFF181818)))),
     child: Row(children: [
-      const SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: VoidDesignSystem.neon)),
+      SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: Theme.of(context).colorScheme.primary)),
       const SizedBox(width: 9),
       Expanded(child: Text(_activity, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9, color: Color(0xFF828282), letterSpacing: .8))),
-      TextButton(onPressed: _stopAgent, child: const Text('PARAR', style: TextStyle(fontSize: 10, color: VoidDesignSystem.neon, letterSpacing: .7))),
+      TextButton(onPressed: _stopAgent, child: Text('PARAR', style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.primary, letterSpacing: .7))),
     ]),
   );
 
