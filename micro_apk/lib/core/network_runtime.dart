@@ -15,6 +15,38 @@ import 'agent_performance.dart';
 import 'app_knowledge.dart';
 import 'agent_intent_router.dart';
 
+/// Classifica falhas estruturais sem confundir "error": null com erro.
+bool _toolResultHasFailure(String raw) {
+  final value = raw.trim();
+  if (value.isEmpty) return false;
+  if (value.startsWith('ERRO:') ||
+      value.startsWith('APP_NAO_DISPONIBILIZOU_JANELA') ||
+      value.startsWith('JANELA_NAO_ENCONTRADA') ||
+      value.startsWith('JANELA_FLUTUANTE_NAO_SUPORTADA')) return true;
+  dynamic decoded;
+  try { decoded = jsonDecode(value); } catch (_) { return false; }
+  bool inspect(dynamic node, [int depth = 0]) {
+    if (depth > 8) return false;
+    if (node is List) return node.any((item) => inspect(item, depth + 1));
+    if (node is! Map) return false;
+    if (node['success'] == false) return true;
+    final error = node['error'];
+    if (error != null && error.toString().trim().isNotEmpty) return true;
+    for (final key in const ['completed_steps', 'result']) {
+      if (node.containsKey(key) && inspect(node[key], depth + 1)) return true;
+    }
+    for (final key in const ['rawResult', 'content']) {
+      final nested = node[key];
+      if (nested is String && nested.trim().isNotEmpty) {
+        try { if (inspect(jsonDecode(nested), depth + 1)) return true; } catch (_) {}
+      }
+    }
+    return false;
+  }
+  return inspect(decoded);
+}
+
+
 class VpsTarget {
   const VpsTarget({required this.name, required this.host, required this.username, this.port = 22});
   final String name, host, username;
@@ -1374,7 +1406,7 @@ class ToolAgentService {
             final item = Map<String,dynamic>.from(batch[i] as Map);
             final fn = Map<String,dynamic>.from(item['function'] as Map);
             final resultText = results[i]['content']?.toString() ?? '';
-            final failed = resultText.contains('"error"');
+            final failed = _toolResultHasFailure(resultText);
             final rawArgs = fn['arguments'];
             dynamic parsedArgs;
             dynamic parsedResult;
@@ -1384,7 +1416,7 @@ class ToolAgentService {
               jsonEncode({'arguments': parsedArgs, 'result': parsedResult, 'rawResult': resultText}));
           }
           messages.addAll(results);
-          final failedReads = results.where((item) => item['content']?.toString().contains('"error"') == true).length;
+          final failedReads = results.where((item) => _toolResultHasFailure(item['content']?.toString() ?? '')).length;
           if (failedReads > 0) {
             messages.add({'role':'system','content':'RECUPERAÇÃO AUTOMÁTICA: $failedReads ferramenta(s) retornaram erro. Analise a mensagem exata, escolha uma correção concreta (argumentos, pré-condição, ferramenta alternativa ou nova leitura) e tente novamente quando for seguro. Não repita ações com efeito colateral cujo resultado seja incerto; inspecione o estado primeiro. Não declare a tarefa concluída enquanto o objetivo não estiver verificado.'});
           }
@@ -1433,13 +1465,13 @@ class ToolAgentService {
         );
         if (_stopped) throw StateError('Execução interrompida pelo usuário');
         final toolResultText = toolResult['content']?.toString() ?? '';
-        final toolFailed = toolResultText.contains('"error"');
+        final toolFailed = _toolResultHasFailure(toolResultText);
         dynamic parsedToolResult;
         try { parsedToolResult = jsonDecode(toolResultText); } catch (_) { parsedToolResult = toolResultText; }
         onToolActivity(toolName, toolFailed ? 'failed' : 'done',
           jsonEncode({'arguments': parsedToolArgs, 'result': parsedToolResult, 'rawResult': toolResultText}));
         messages.add(toolResult);
-        if (toolResult['content']?.toString().contains('"error"') == true) {
+        if (_toolResultHasFailure(toolResult['content']?.toString() ?? '')) {
           messages.add({'role':'system','content':'RECUPERAÇÃO AUTOMÁTICA: a ferramenta $toolName falhou. Leia o erro exato, identifique e corrija a causa (argumentos, pré-condição, permissão ou ferramenta alternativa) e continue a tarefa. Não repita cegamente uma ação com efeito colateral se o resultado for incerto; primeiro inspecione o estado. Não declare sucesso sem verificar o resultado real.'});
           onProgress('Falha em $toolName · diagnosticando e tentando corrigir');
         }
