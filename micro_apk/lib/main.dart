@@ -294,7 +294,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           if (mounted) setState(() => _activity = value.toUpperCase());
         },
         onToolActivity: _onToolActivity,
-        onToolActivity: _onToolActivity,
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
@@ -608,6 +607,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         onProgress: (value) {
           if (mounted) setState(() => _activity = value.toUpperCase());
         },
+        onToolActivity: _onToolActivity,
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
