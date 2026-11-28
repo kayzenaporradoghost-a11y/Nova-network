@@ -727,18 +727,14 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     child: SafeArea(child: Column(children: [
       Padding(padding: const EdgeInsets.fromLTRB(16, 13, 12, 15), child: Row(children: [
         const Expanded(child: Text('NET work', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -.6))),
-        _squareControl(Icons.search, 'Buscar tarefas', _showConversationSearch),
+        _squareControl(Icons.search, 'Buscar conversas', _showConversationSearch),
         _squareControl(Icons.close, 'Fechar menu', () => Navigator.pop(context)),
       ])),
-      Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: SizedBox(width: double.infinity, height: 36,
+      Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: SizedBox(width: double.infinity, height: 38,
         child: TextButton.icon(onPressed: () { Navigator.pop(context); _newConversation(); },
-          icon: const Icon(Icons.edit_outlined, size: 15), label: const Align(alignment: Alignment.centerLeft, child: Text('Nova tarefa', style: TextStyle(fontSize: 12))),
+          icon: const Icon(Icons.edit_outlined, size: 15), label: const Align(alignment: Alignment.centerLeft, child: Text('Nova conversa', style: TextStyle(fontSize: 12))),
           style: TextButton.styleFrom(alignment: Alignment.centerLeft, foregroundColor: const Color(0xFFE4E4E4), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)))))),
-      Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: SizedBox(width: double.infinity, height: 36,
-        child: TextButton.icon(onPressed: () { Navigator.pop(context); _newConversation(); },
-          icon: const Icon(Icons.chat_bubble_outline, size: 15), label: const Align(alignment: Alignment.centerLeft, child: Text('Conversas', style: TextStyle(fontSize: 12))),
-          style: TextButton.styleFrom(alignment: Alignment.centerLeft, foregroundColor: const Color(0xFFE4E4E4), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)))))),
-      const Padding(padding: EdgeInsets.fromLTRB(18, 15, 12, 5), child: Align(alignment: Alignment.centerLeft, child: Text('HISTÓRICO', style: TextStyle(fontSize: 10, color: Color(0xFF707070), fontWeight: FontWeight.w500)))),
+      const Padding(padding: EdgeInsets.fromLTRB(18, 15, 12, 5), child: Align(alignment: Alignment.centerLeft, child: Text('CONVERSAS', style: TextStyle(fontSize: 10, color: Color(0xFF707070), fontWeight: FontWeight.w500)))),
       Expanded(child: ListView.builder(
         padding: const EdgeInsets.symmetric(horizontal: 8),
         itemCount: _conversations.length,
@@ -759,30 +755,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           ]));
         },
       )),
-      _navGroup('Projects', [
-        _navItem(Icons.add, 'Novo projeto', WorkspaceSection.projects),
-      ]),
-      Expanded(child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _navGroup('Agentes e sistema', [
-        _navItem(Icons.hub_outlined, '130 especialistas', WorkspaceSection.agents),
-        _navItem(Icons.smartphone, 'Central Android', WorkspaceSection.android),
-        _navItem(Icons.speed, 'Desempenho e métricas', WorkspaceSection.performance),
-        _navItem(Icons.tune, 'Configuração da IA', WorkspaceSection.aiSettings),
-        _navItem(Icons.terminal, 'Terminal local', WorkspaceSection.localTerminal),
-        _navItem(Icons.pending_actions, 'Tarefas e execução', WorkspaceSection.tasks),
-        _navItem(Icons.timer_outlined, 'Foco e produtividade', WorkspaceSection.focus),
-      ]),
-      _navGroup('Tarefas', [
-        _navItem(Icons.chat_bubble_outline, 'Conversas', WorkspaceSection.chat),
-        _navItem(Icons.memory_outlined, 'Memória', WorkspaceSection.memory),
-        _navItem(Icons.dns_outlined, 'Servidores / VPS', WorkspaceSection.servers),
-        _navItem(Icons.terminal, 'Terminal SSH', WorkspaceSection.terminal),
-        _navItem(Icons.language, 'Navegador', WorkspaceSection.browser),
-        _navItem(Icons.extension_outlined, 'Conectores', WorkspaceSection.connectors),
-      ]),
-      ]))),
-      Container(height: 1, color: const Color(0xFF151515)),
-      _navItem(Icons.tune, 'Personalizar', WorkspaceSection.settings),
+      const Divider(height: 1, color: Color(0xFF151515)),
+      _navItem(Icons.folder_outlined, 'Projetos', WorkspaceSection.projects),
+      _navItem(Icons.settings_outlined, 'Personalizar', WorkspaceSection.settings),
       Padding(padding: const EdgeInsets.fromLTRB(18, 8, 18, 14), child: Row(children: [
         Container(width: 6, height: 6, decoration: BoxDecoration(color: _running ? VoidDesignSystem.neon : const Color(0xFF70BB91), shape: BoxShape.circle)),
         const SizedBox(width: 8),
@@ -792,7 +767,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     ])),
   );
 
-  Future<void> _deleteConversation(String id) async {
+Future<void> _deleteConversation(String id) async {
     final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Excluir conversa?'),
       content: const Text('Esta conversa será removida do histórico deste aparelho.'),
@@ -818,16 +793,21 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   void _showConversationSearch() {
     final controller = TextEditingController();
     showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
-      title: const Text('Buscar tarefas'),
-      content: TextField(controller: controller, autofocus: true, decoration: const InputDecoration(hintText: 'Digite para filtrar o histórico')),
+      title: const Text('Buscar conversas'),
+      content: TextField(controller: controller, autofocus: true, decoration: const InputDecoration(hintText: 'Título ou mensagem no histórico')),
       actions: [
         TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('FECHAR')),
         FilledButton(onPressed: () {
-          final query = controller.text.toLowerCase();
-          final found = _messages.indexWhere((m) => m['role'] == 'user' && (m['content']?.toString().toLowerCase().contains(query) ?? false));
+          final query = controller.text.trim().toLowerCase();
+          if (query.isEmpty) { Navigator.pop(dialogContext); return; }
+          final found = _conversations.where((conv) {
+            final title = conv['title']?.toString().toLowerCase() ?? '';
+            final messages = conv['messages'] as List? ?? const [];
+            return title.contains(query) || messages.any((m) => m is Map && m['role'] == 'user' && (m['content']?.toString().toLowerCase().contains(query) ?? false));
+          }).toList();
           Navigator.pop(dialogContext);
-          if (found >= 0) { _navigate(WorkspaceSection.chat); _scrollToEnd(); }
-          else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Nenhuma tarefa encontrada no histórico carregado.')));
+          if (found.isNotEmpty) _openConversation(found.first['id'].toString());
+          else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Nenhuma conversa corresponde à busca.')));
         }, child: const Text('BUSCAR')),
       ],
     )).whenComplete(controller.dispose);
@@ -993,7 +973,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     await showModalBottomSheet(context: context, backgroundColor: const Color(0xFF101010), builder: (context) => SafeArea(child: Column(
       mainAxisSize: MainAxisSize.min, children: [
         ListTile(leading: const Icon(Icons.add_comment), title: const Text('Nova tarefa'), onTap: () { Navigator.pop(context); _newConversation(); }),
-        ListTile(leading: const Icon(Icons.delete_outline), title: const Text('Apagar conversa atual'), onTap: () { Navigator.pop(context); _newConversation(); }),
+        ListTile(leading: const Icon(Icons.delete_outline), title: const Text('Excluir conversa atual'), onTap: () { Navigator.pop(context); _deleteConversation(_activeConversationId); }),
         ListTile(leading: const Icon(Icons.tune), title: const Text('Personalizar'), onTap: () { Navigator.pop(context); _navigate(WorkspaceSection.settings); }),
       ],
     )));
