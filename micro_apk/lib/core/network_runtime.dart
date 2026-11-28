@@ -15,36 +15,6 @@ import 'agent_performance.dart';
 import 'app_knowledge.dart';
 import 'agent_intent_router.dart';
 
-bool _toolResultHasFailure(String rawResult) {
-  dynamic decoded;
-  try {
-    decoded = jsonDecode(rawResult);
-    if (decoded is String) {
-      final nested = decoded.trim();
-      if (nested.startsWith('{') || nested.startsWith('[')) decoded = jsonDecode(nested);
-    }
-  } catch (_) {
-    return false;
-  }
-
-  bool inspect(dynamic value) {
-    if (value is Map) {
-      if (value['success'] == false) return true;
-      final error = value['error'];
-      if (error != null && error.toString().trim().isNotEmpty) return true;
-      final steps = value['completed_steps'];
-      if (steps is List && steps.any(inspect)) return true;
-      final result = value['result'];
-      if ((result is Map || result is List) && inspect(result)) return true;
-    } else if (value is List) {
-      return value.any(inspect);
-    }
-    return false;
-  }
-
-  return inspect(decoded);
-}
-
 class VpsTarget {
   const VpsTarget({required this.name, required this.host, required this.username, this.port = 22});
   final String name, host, username;
@@ -1404,7 +1374,7 @@ class ToolAgentService {
             final item = Map<String,dynamic>.from(batch[i] as Map);
             final fn = Map<String,dynamic>.from(item['function'] as Map);
             final resultText = results[i]['content']?.toString() ?? '';
-            final failed = _toolResultHasFailure(resultText);
+            final failed = resultText.contains('"error"');
             final rawArgs = fn['arguments'];
             dynamic parsedArgs;
             dynamic parsedResult;
@@ -1414,7 +1384,7 @@ class ToolAgentService {
               jsonEncode({'arguments': parsedArgs, 'result': parsedResult, 'rawResult': resultText}));
           }
           messages.addAll(results);
-          final failedReads = results.where((item) => _toolResultHasFailure(item['content']?.toString() ?? '')).length;
+          final failedReads = results.where((item) => item['content']?.toString().contains('"error"') == true).length;
           if (failedReads > 0) {
             messages.add({'role':'system','content':'RECUPERAÇÃO AUTOMÁTICA: $failedReads ferramenta(s) retornaram erro. Analise a mensagem exata, escolha uma correção concreta (argumentos, pré-condição, ferramenta alternativa ou nova leitura) e tente novamente quando for seguro. Não repita ações com efeito colateral cujo resultado seja incerto; inspecione o estado primeiro. Não declare a tarefa concluída enquanto o objetivo não estiver verificado.'});
           }
@@ -1463,13 +1433,13 @@ class ToolAgentService {
         );
         if (_stopped) throw StateError('Execução interrompida pelo usuário');
         final toolResultText = toolResult['content']?.toString() ?? '';
-        final toolFailed = _toolResultHasFailure(toolResultText);
+        final toolFailed = toolResultText.contains('"error"');
         dynamic parsedToolResult;
         try { parsedToolResult = jsonDecode(toolResultText); } catch (_) { parsedToolResult = toolResultText; }
         onToolActivity(toolName, toolFailed ? 'failed' : 'done',
           jsonEncode({'arguments': parsedToolArgs, 'result': parsedToolResult, 'rawResult': toolResultText}));
         messages.add(toolResult);
-        if (_toolResultHasFailure(toolResult['content']?.toString() ?? '')) {
+        if (toolResult['content']?.toString().contains('"error"') == true) {
           messages.add({'role':'system','content':'RECUPERAÇÃO AUTOMÁTICA: a ferramenta $toolName falhou. Leia o erro exato, identifique e corrija a causa (argumentos, pré-condição, permissão ou ferramenta alternativa) e continue a tarefa. Não repita cegamente uma ação com efeito colateral se o resultado for incerto; primeiro inspecione o estado. Não declare sucesso sem verificar o resultado real.'});
           onProgress('Falha em $toolName · diagnosticando e tentando corrigir');
         }
