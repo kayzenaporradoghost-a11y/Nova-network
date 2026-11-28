@@ -866,7 +866,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           return Padding(padding: const EdgeInsets.symmetric(vertical: 1), child: Row(children: [
             Expanded(child: TextButton(
               onPressed: () { Navigator.pop(context); if (id != _activeConversationId) _openConversation(id); },
-              style: TextButton.styleFrom(alignment: Alignment.centerLeft, padding: const EdgeInsets.symmetric(horizontal: 9), backgroundColor: selected ? const Color(0xFF1D1D1D) : Colors.transparent, foregroundColor: Theme.of(context).colorScheme.onSurface, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5))),
+              style: TextButton.styleFrom(alignment: Alignment.centerLeft, padding: const EdgeInsets.symmetric(horizontal: 9), backgroundColor: selected ? Theme.of(context).colorScheme.surfaceContainerHighest : Colors.transparent, foregroundColor: Theme.of(context).colorScheme.onSurface, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5))),
               child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11))),
             ),
             PopupMenuButton<String>(padding: EdgeInsets.zero, iconSize: 16, icon: const Icon(Icons.more_horiz, color: Color(0xFF777777)),
@@ -1014,11 +1014,11 @@ Future<void> _deleteConversation(String id) async {
 
   Widget _activityStrip() => Container(
     width: double.infinity, padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-    decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFF181818)))),
+    decoration: BoxDecoration(border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outline))),
     child: Row(children: [
       SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.5, color: Theme.of(context).colorScheme.primary)),
       const SizedBox(width: 9),
-      Expanded(child: Text(_activity, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9, color: Color(0xFF828282), letterSpacing: .8))),
+      Expanded(child: Text(_activity, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 9, letterSpacing: .8))),
       TextButton(onPressed: _stopAgent, child: Text('PARAR', style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.primary, letterSpacing: .7))),
     ]),
   );
@@ -1030,9 +1030,9 @@ Future<void> _deleteConversation(String id) async {
       if (_attachments.isNotEmpty) SizedBox(height: 34, child: ListView(scrollDirection: Axis.horizontal, children: _attachments.map((f) =>
         Padding(padding: const EdgeInsets.only(right: 6), child: InputChip(
           label: Text(f.name, style: const TextStyle(fontSize: 10)), onDeleted: () => setState(() => _attachments.remove(f)),
-          backgroundColor: const Color(0xFF171717), side: const BorderSide(color: Color(0xFF292929)),
+          backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest, side: BorderSide(color: Theme.of(context).colorScheme.outline),
         ))).toList())),
-      Container(decoration: BoxDecoration(color: const Color(0xFF0C0C0E), borderRadius: BorderRadius.circular(15), border: Border.all(color: const Color(0xFF202020))),
+      Container(decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(15), border: Border.all(color: Theme.of(context).colorScheme.outline)),
         child: Column(children: [
           TextField(controller: _composer, enabled: !_running, minLines: 1, maxLines: 5,
             style: TextStyle(fontSize: 12, height: 1.5, color: Theme.of(context).colorScheme.onSurface),
@@ -1544,7 +1544,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
   Widget _sectionTitle(String title, String number) => Padding(
     padding: const EdgeInsets.only(bottom: 13),
     child: Row(children: [
-      Text(title, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFECECEC))),
+      Text(title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface)), 
       const Spacer(), Text(number, style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurfaceVariant, fontFamily: 'monospace')),
     ]),
   );
