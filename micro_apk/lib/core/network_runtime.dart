@@ -1098,6 +1098,7 @@ class ToolAgentService {
     List<Map<String,dynamic>>? resumeMessages,
     required Future<bool> Function(String) confirmDangerous,
     required void Function(String) onProgress, required void Function(String) onTextChunk,
+    required void Function(String, String, String?) onToolActivity,
     required Future<String> Function(String) openAppFeature,
   }) async {
     _stopped = false;
@@ -1263,6 +1264,7 @@ class ToolAgentService {
       }
       final screenRevisionAtStart = _screenRevision;
       final packageAtInferenceStart = _latestScreenEvent?['package']?.toString();
+      onProgress('Raciocinando');
       final message = await _streamTurnWithRetry(
         endpoint:endpoint,model:model,token:token,messages:messages,
         tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
@@ -1352,6 +1354,11 @@ class ToolAgentService {
             callIndex++;
           }
           onProgress('Executando ${batch.length} consultas independentes em paralelo');
+          for (final raw in batch) {
+            final item = Map<String,dynamic>.from(raw as Map);
+            final fn = Map<String,dynamic>.from(item['function'] as Map);
+            onToolActivity(fn['name']?.toString() ?? 'tool', 'running', null);
+          }
           final results = await Future.wait(batch.map((raw) => _runToolCall(
             raw,
             accessMode: accessMode,
@@ -1360,6 +1367,13 @@ class ToolAgentService {
             openAppFeature: openAppFeature,
           )));
           if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+          for (var i = 0; i < results.length; i++) {
+            final item = Map<String,dynamic>.from(batch[i] as Map);
+            final fn = Map<String,dynamic>.from(item['function'] as Map);
+            final resultText = results[i]['content']?.toString() ?? '';
+            final failed = resultText.contains('"error"');
+            onToolActivity(fn['name']?.toString() ?? 'tool', failed ? 'failed' : 'done', failed ? resultText : null);
+          }
           messages.addAll(results);
           final failedReads = results.where((item) => item['content']?.toString().contains('"error"') == true).length;
           if (failedReads > 0) {
@@ -1397,7 +1411,8 @@ class ToolAgentService {
           await _saveCheckpoint(prompt, messages);
           continue;
         }
-        onProgress('IA decidiu executar: '+toolName);
+        onProgress('Executando: '+toolName);
+        onToolActivity(toolName, 'running', null);
         final toolResult = await _runToolCall(
           raw,
           accessMode:accessMode,
@@ -1406,6 +1421,9 @@ class ToolAgentService {
           openAppFeature:openAppFeature,
         );
         if (_stopped) throw StateError('Execução interrompida pelo usuário');
+        final toolResultText = toolResult['content']?.toString() ?? '';
+        final toolFailed = toolResultText.contains('"error"');
+        onToolActivity(toolName, toolFailed ? 'failed' : 'done', toolFailed ? toolResultText : null);
         messages.add(toolResult);
         if (toolResult['content']?.toString().contains('"error"') == true) {
           messages.add({'role':'system','content':'RECUPERAÇÃO AUTOMÁTICA: a ferramenta $toolName falhou. Leia o erro exato, identifique e corrija a causa (argumentos, pré-condição, permissão ou ferramenta alternativa) e continue a tarefa. Não repita cegamente uma ação com efeito colateral se o resultado for incerto; primeiro inspecione o estado. Não declare sucesso sem verificar o resultado real.'});
