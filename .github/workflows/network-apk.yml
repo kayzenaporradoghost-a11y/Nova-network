@@ -3,6 +3,8 @@ name: NETWORK Android APK
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
       - 'micro_apk/**'
       - '.github/workflows/network-apk.yml'
