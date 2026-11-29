@@ -3,6 +3,8 @@ name: NETWORK Android APK
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
       - 'micro_apk/**'
       - '.github/workflows/network-apk.yml'
@@ -214,6 +216,7 @@ jobs:
           retention-days: 30
 
       - name: Publish installable APK on GitHub Releases
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: network-apk-${{ github.run_number }}
