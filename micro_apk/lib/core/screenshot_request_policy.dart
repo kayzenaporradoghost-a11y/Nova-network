@@ -2,7 +2,7 @@
 /// Keep this narrow: normal automation must rely on Accessibility, not screenshots.
 bool userExplicitlyRequestedScreenshot(String prompt) {
   return RegExp(
-    r'\\b(print|screenshot|captura(?:r)? de tela|foto da tela)\\b',
+    r'\b(print|screenshot|captura(?:r)? de tela|foto da tela)\b',
     caseSensitive: false,
   ).hasMatch(prompt);
 }
