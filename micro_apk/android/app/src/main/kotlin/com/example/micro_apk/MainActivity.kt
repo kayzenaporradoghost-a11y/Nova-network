@@ -517,12 +517,29 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun createScreenCaptureReceiver(): ResultReceiver =
+        object : ResultReceiver(Handler(Looper.getMainLooper())) {
+            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                val callback = screenCaptureResult
+                screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
+                screenCaptureTimeout = null
+                screenCaptureResult = null
+                if (callback == null) return
+                if (resultCode == Activity.RESULT_OK) {
+                    val path = resultData?.getString("path")
+                    if (path.isNullOrBlank()) callback.error("CAPTURE_FAILED", "O serviço OCR não retornou a imagem.", null)
+                    else callback.success(path)
+                } else {
+                    callback.error("CAPTURE_FAILED", resultData?.getString("error") ?: "Falha ao capturar a tela.", null)
+                }
+            }
+        }
+
     private fun startMediaProjectionCapture(result: MethodChannel.Result) {
         if (screenCaptureResult != null) {
             result.error("CAPTURE_BUSY", "Já existe uma captura de tela em andamento.", null)
             return
         }
-        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         screenCaptureResult = result
         screenCaptureTimeout = Runnable {
             screenCaptureResult?.error("CAPTURE_TIMEOUT", "O Android não concluiu a autorização/captura em 15 segundos. Tente novamente.", null)
@@ -531,6 +548,9 @@ class MainActivity : FlutterActivity() {
             stopService(Intent(this, ScreenOcrCaptureService::class.java))
         }
         screenCaptureHandler.postDelayed(screenCaptureTimeout!!, 15000)
+        val receiver = createScreenCaptureReceiver()
+        if (ScreenOcrCaptureService.requestCapture(receiver)) return
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         try {
             startActivityForResult(manager.createScreenCaptureIntent(), 4199)
         } catch (e: Exception) {
@@ -554,22 +574,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         try {
-            val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
-                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                    val callback = screenCaptureResult
-                    screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-                    screenCaptureTimeout = null
-                    screenCaptureResult = null
-                    if (callback == null) return
-                    if (resultCode == Activity.RESULT_OK) {
-                        val path = resultData?.getString("path")
-                        if (path.isNullOrBlank()) callback.error("CAPTURE_FAILED", "O serviço OCR não retornou a imagem.", null)
-                        else callback.success(path)
-                    } else {
-                        callback.error("CAPTURE_FAILED", resultData?.getString("error") ?: "Falha ao capturar a tela.", null)
-                    }
-                }
-            }
+            val receiver = createScreenCaptureReceiver()
             val service = Intent(this, ScreenOcrCaptureService::class.java)
                 .putExtra(ScreenOcrCaptureService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(ScreenOcrCaptureService.EXTRA_DATA, data)
