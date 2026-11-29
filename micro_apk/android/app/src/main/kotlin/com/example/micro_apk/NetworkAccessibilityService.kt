@@ -417,9 +417,10 @@ class NetworkAccessibilityService : AccessibilityService() {
             ))
         }
         screenEventPending = task
-        // Coalesce events already queued on the main thread, but do not add a fixed 16ms wait.
-        // The first useful accessibility snapshot is forwarded on the next main-loop turn.
-        mainHandler.post(task)
+        // Debounce bursts across frames. Accessibility content events can arrive in rapid
+        // succession; wait briefly for the UI to settle before traversing the full tree.
+        // This does not capture screenshots and pending action resolvers above remain event-driven.
+        mainHandler.postDelayed(task, 120L)
     }
 
     private fun readScreen(): String {
