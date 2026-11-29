@@ -14,6 +14,7 @@ import 'agent_orchestrator.dart';
 import 'agent_performance.dart';
 import 'app_knowledge.dart';
 import 'agent_intent_router.dart';
+import 'screenshot_request_policy.dart';
 
 class VpsTarget {
   const VpsTarget({required this.name, required this.host, required this.username, this.port = 22});
@@ -790,7 +791,7 @@ class ToolAgentService {
             result = await _channel.invokeMethod<dynamic>('phone_${name}', const {});
             break;
           case 'take_screenshot':
-            final explicitCapture = RegExp(r'\b(print|screenshot|captura(?:r)? de tela|foto da tela)\b',caseSensitive:false).hasMatch(_activeUserPrompt);
+            final explicitCapture = userExplicitlyRequestedScreenshot(_activeUserPrompt);
             if (!explicitCapture) {
               throw StateError('Captura bloqueada: só faça screenshot quando o usuário pedir explicitamente. Use Acessibilidade para observar a tela.');
             }
