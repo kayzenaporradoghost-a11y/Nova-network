@@ -341,23 +341,11 @@ class MainActivity : FlutterActivity() {
                     if (screenCaptureResult != null) {
                         result.error("CAPTURE_BUSY", "Já existe uma captura de tela em andamento.", null)
                     } else {
-                        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                        screenCaptureResult = result
-                        screenCaptureTimeout = Runnable {
-                            screenCaptureResult?.error("CAPTURE_TIMEOUT", "O Android não concluiu a autorização/captura em 15 segundos. Tente novamente.", null)
-                            screenCaptureResult = null
-                            screenCaptureTimeout = null
-                            stopService(Intent(this, ScreenOcrCaptureService::class.java))
+                        val nativeStarted = NetworkAccessibilityService.captureScreenshot { path ->
+                            if (!path.isNullOrBlank()) result.success(path)
+                            else startMediaProjectionCapture(result)
                         }
-                        screenCaptureHandler.postDelayed(screenCaptureTimeout!!, 15000)
-                        try {
-                            startActivityForResult(manager.createScreenCaptureIntent(), 4199)
-                        } catch (e: Exception) {
-                            screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-                            screenCaptureTimeout = null
-                            screenCaptureResult = null
-                            result.error("CAPTURE_PERMISSION", "Não foi possível solicitar permissão de captura: ${e.message}", null)
-                        }
+                        if (!nativeStarted) startMediaProjectionCapture(result)
                     }
                 }
                 "local_shell_exec" -> {
@@ -526,6 +514,30 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private fun startMediaProjectionCapture(result: MethodChannel.Result) {
+        if (screenCaptureResult != null) {
+            result.error("CAPTURE_BUSY", "Já existe uma captura de tela em andamento.", null)
+            return
+        }
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        screenCaptureResult = result
+        screenCaptureTimeout = Runnable {
+            screenCaptureResult?.error("CAPTURE_TIMEOUT", "O Android não concluiu a autorização/captura em 15 segundos. Tente novamente.", null)
+            screenCaptureResult = null
+            screenCaptureTimeout = null
+            stopService(Intent(this, ScreenOcrCaptureService::class.java))
+        }
+        screenCaptureHandler.postDelayed(screenCaptureTimeout!!, 15000)
+        try {
+            startActivityForResult(manager.createScreenCaptureIntent(), 4199)
+        } catch (e: Exception) {
+            screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
+            screenCaptureTimeout = null
+            screenCaptureResult = null
+            result.error("CAPTURE_PERMISSION", "Não foi possível solicitar permissão de captura: ${e.message}", null)
         }
     }
 
