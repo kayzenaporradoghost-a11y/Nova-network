@@ -269,6 +269,23 @@ class MainActivity : FlutterActivity() {
                     val packageId = resolved["package"]?.toString().orEmpty()
                     if (resolved["success"] != true || packageId.isBlank()) {
                         result.success(resolved)
+                    } else if (call.argument<Boolean>("windowMode") == true) {
+                        try {
+                            val status = NetworkAccessibilityService.execute("phone_open_app_window", mapOf("package" to packageId)).toString()
+                            val limited = status.startsWith("LIMITE_JANELAS_ATINGIDO")
+                            val failed = status.startsWith("ERRO:") || limited
+                            result.success(mapOf(
+                                "success" to !failed,
+                                "dispatched" to !limited,
+                                "windowMode" to true,
+                                "name" to resolved["name"],
+                                "package" to packageId,
+                                "result" to status,
+                                "error" to if (failed) status else null
+                            ))
+                        } catch (e: Exception) {
+                            result.success(mapOf("success" to false, "windowMode" to true, "name" to resolved["name"], "package" to packageId, "error" to (e.message ?: "Falha ao abrir em janela.")))
+                        }
                     } else {
                         // Do not report success merely because startActivity was dispatched.
                         // Wait until Accessibility sees the requested app's real window.
@@ -341,23 +358,11 @@ class MainActivity : FlutterActivity() {
                     if (screenCaptureResult != null) {
                         result.error("CAPTURE_BUSY", "Já existe uma captura de tela em andamento.", null)
                     } else {
-                        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                        screenCaptureResult = result
-                        screenCaptureTimeout = Runnable {
-                            screenCaptureResult?.error("CAPTURE_TIMEOUT", "O Android não concluiu a autorização/captura em 15 segundos. Tente novamente.", null)
-                            screenCaptureResult = null
-                            screenCaptureTimeout = null
-                            stopService(Intent(this, ScreenOcrCaptureService::class.java))
+                        val nativeStarted = NetworkAccessibilityService.captureScreenshot { path ->
+                            if (!path.isNullOrBlank()) result.success(path)
+                            else startMediaProjectionCapture(result)
                         }
-                        screenCaptureHandler.postDelayed(screenCaptureTimeout!!, 15000)
-                        try {
-                            startActivityForResult(manager.createScreenCaptureIntent(), 4199)
-                        } catch (e: Exception) {
-                            screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-                            screenCaptureTimeout = null
-                            screenCaptureResult = null
-                            result.error("CAPTURE_PERMISSION", "Não foi possível solicitar permissão de captura: ${e.message}", null)
-                        }
+                        if (!nativeStarted) startMediaProjectionCapture(result)
                     }
                 }
                 "local_shell_exec" -> {
@@ -529,6 +534,50 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun createScreenCaptureReceiver(): ResultReceiver =
+        object : ResultReceiver(Handler(Looper.getMainLooper())) {
+            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                val callback = screenCaptureResult
+                screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
+                screenCaptureTimeout = null
+                screenCaptureResult = null
+                if (callback == null) return
+                if (resultCode == Activity.RESULT_OK) {
+                    val path = resultData?.getString("path")
+                    if (path.isNullOrBlank()) callback.error("CAPTURE_FAILED", "O serviço OCR não retornou a imagem.", null)
+                    else callback.success(path)
+                } else {
+                    callback.error("CAPTURE_FAILED", resultData?.getString("error") ?: "Falha ao capturar a tela.", null)
+                }
+            }
+        }
+
+    private fun startMediaProjectionCapture(result: MethodChannel.Result) {
+        if (screenCaptureResult != null) {
+            result.error("CAPTURE_BUSY", "Já existe uma captura de tela em andamento.", null)
+            return
+        }
+        screenCaptureResult = result
+        screenCaptureTimeout = Runnable {
+            screenCaptureResult?.error("CAPTURE_TIMEOUT", "O Android não concluiu a autorização/captura em 15 segundos. Tente novamente.", null)
+            screenCaptureResult = null
+            screenCaptureTimeout = null
+            stopService(Intent(this, ScreenOcrCaptureService::class.java))
+        }
+        screenCaptureHandler.postDelayed(screenCaptureTimeout!!, 15000)
+        val receiver = createScreenCaptureReceiver()
+        if (ScreenOcrCaptureService.requestCapture(receiver)) return
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        try {
+            startActivityForResult(manager.createScreenCaptureIntent(), 4199)
+        } catch (e: Exception) {
+            screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
+            screenCaptureTimeout = null
+            screenCaptureResult = null
+            result.error("CAPTURE_PERMISSION", "Não foi possível solicitar permissão de captura: ${e.message}", null)
+        }
+    }
+
     @Deprecated("Deprecated in Android API; retained for Android 10 compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -542,22 +591,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         try {
-            val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
-                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                    val callback = screenCaptureResult
-                    screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-                    screenCaptureTimeout = null
-                    screenCaptureResult = null
-                    if (callback == null) return
-                    if (resultCode == Activity.RESULT_OK) {
-                        val path = resultData?.getString("path")
-                        if (path.isNullOrBlank()) callback.error("CAPTURE_FAILED", "O serviço OCR não retornou a imagem.", null)
-                        else callback.success(path)
-                    } else {
-                        callback.error("CAPTURE_FAILED", resultData?.getString("error") ?: "Falha ao capturar a tela.", null)
-                    }
-                }
-            }
+            val receiver = createScreenCaptureReceiver()
             val service = Intent(this, ScreenOcrCaptureService::class.java)
                 .putExtra(ScreenOcrCaptureService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(ScreenOcrCaptureService.EXTRA_DATA, data)

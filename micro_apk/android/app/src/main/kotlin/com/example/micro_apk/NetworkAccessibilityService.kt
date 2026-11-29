@@ -9,6 +9,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import android.graphics.Path
+import android.graphics.Bitmap
+import android.view.Display
+import java.io.File
 import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
@@ -23,6 +26,67 @@ class NetworkAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile private var active: NetworkAccessibilityService? = null
         fun isConnected(): Boolean = active != null
+
+        @Volatile private var screenshotInProgress = false
+
+        fun captureScreenshot(callback: (String?) -> Unit): Boolean {
+            val service = active ?: return false
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+            synchronized(this) {
+                if (screenshotInProgress) { callback(null); return true }
+                screenshotInProgress = true
+            }
+            try {
+                service.takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    service.mainExecutor,
+                    object : AccessibilityService.TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                            Thread {
+                                var hardwareBitmap: Bitmap? = null
+                                var outputBitmap: Bitmap? = null
+                                var path: String? = null
+                                try {
+                                    val buffer = screenshot.hardwareBuffer
+                                    try {
+                                        hardwareBitmap = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                                        outputBitmap = hardwareBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                                            ?: throw IllegalStateException("O Android não forneceu pixels utilizáveis.")
+                                    } finally {
+                                        buffer.close()
+                                    }
+                                    val file = File(service.cacheDir, "network_accessibility_screen_${System.currentTimeMillis()}.png")
+                                    file.outputStream().use { stream ->
+                                        if (!outputBitmap!!.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
+                                            throw IllegalStateException("Falha ao salvar a captura nativa.")
+                                        }
+                                    }
+                                    path = file.absolutePath
+                                } catch (_: Exception) {
+                                    path = null
+                                } finally {
+                                    try { outputBitmap?.recycle() } catch (_: Exception) {}
+                                    try { hardwareBitmap?.recycle() } catch (_: Exception) {}
+                                }
+                                service.mainHandler.post {
+                                    screenshotInProgress = false
+                                    callback(path)
+                                }
+                            }.start()
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            screenshotInProgress = false
+                            callback(null)
+                        }
+                    }
+                )
+            } catch (_: Exception) {
+                screenshotInProgress = false
+                callback(null)
+            }
+            return true
+        }
         @Volatile private var screenEventSink: EventChannel.EventSink? = null
         fun setScreenEventSink(sink: EventChannel.EventSink?) {
             screenEventSink = sink
@@ -97,6 +161,8 @@ class NetworkAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
             event.eventType == AccessibilityEvent.TYPE_VIEW_SELECTED ||
             event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED ||
+            event.eventType == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED ||
             event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT) {
             scheduleScreenStateEvent(event.eventType, event.eventTime, event.packageName?.toString())
@@ -954,9 +1020,35 @@ class NetworkAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun independentAppWindows(): List<Pair<String, Int>> {
+        val display = resources.displayMetrics
+        val found = mutableListOf<Pair<String, Int>>()
+        val candidates = try { windows } catch (_: Exception) { emptyList() }
+        for (window in candidates) {
+            if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val root = try { window.root } catch (_: Exception) { null } ?: continue
+            val pkg = root.packageName?.toString() ?: continue
+            if (pkg == packageName) continue
+            val bounds = Rect()
+            try { window.getBoundsInScreen(bounds) } catch (_: Exception) {}
+            if (bounds.isEmpty) continue
+            val fullScreen = bounds.width() >= display.widthPixels * 0.96f &&
+                bounds.height() >= display.heightPixels * 0.96f
+            if (!fullScreen) found += pkg to window.id
+        }
+        return found.distinct()
+    }
+
     private fun openAppWindow(packageName: String): String {
         if (packageName.isBlank() || packageName.length > 200) {
             throw IllegalArgumentException("Pacote inválido.")
+        }
+        val openWindows = independentAppWindows()
+        if (openWindows.any { it.first == packageName }) {
+            return "JANELA_JA_ABERTA: $packageName já possui uma janela independente acessível. Reutilize phone_window_list e phone_window_read."
+        }
+        if (openWindows.size >= 5) {
+            return "LIMITE_JANELAS_ATINGIDO: já existem 5 janelas independentes abertas. Não abri $packageName; feche uma janela antes de abrir outra."
         }
         val launch = packageManager.getLaunchIntentForPackage(packageName)
             ?: return "ERRO: aplicativo não instalado ou sem atividade inicializável: $packageName"

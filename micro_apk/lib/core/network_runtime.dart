@@ -332,11 +332,11 @@ class ToolAgentService {
     {'type':'function','function':{'name':'local_shell_exec','description':'Executa comandos no Termux do celular para acessar arquivos, scripts, Git, Python e ferramentas locais.','parameters':{'type':'object','properties':{'command':{'type':'string'},'workdir':{'type':'string'}},'required':['command']}}},
 
     {'type':'function','function':{'name':'github_repositories','description':'Lista repositórios GitHub da conta conectada.','parameters':{'type':'object','properties':{}}}},
-    {'type':'function','function':{'name':'phone_open_app_and_read','description':'Dispara a abertura do aplicativo e retorna sem bloquear. Depois interaja diretamente com phone_tap_text: a Acessibilidade localiza o elemento quando ele aparecer.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
+    {'type':'function','function':{'name':'phone_open_app_and_read','description':'Abre o aplicativo e retorna sem bloquear. Se a opção Janelas flutuantes estiver ativada em Personalizar, o NETWORK solicita uma janela independente (limite de 5); caso contrário mantém a abertura normal.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_browser_search','description':'Dispara imediatamente a pesquisa no navegador padrão, sem esperar carregamento completo. Acompanhe a tela pelos eventos de Acessibilidade e interaja assim que o elemento necessário aparecer.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
     {'type':'function','function':{'name':'phone_batch','description':'Executa de 1 a 10 ações Android sequenciais dentro de UMA chamada, evitando uma nova inferência do modelo entre cada toque/digitação. PREFIRA esta ferramenta para sequências previsíveis (ex.: abrir app, aguardar um rótulo, tocar, focar e digitar). Ações aceitas: tap_text, tap, long_press, swipe, wait_for_text, type_text, focus_input, scroll, press_back, home, recents, notifications, quick_settings, power_dialog, lock_screen, take_screenshot, split_screen, read_screen, open_app, browser_search e ferramentas de janela. Prefira rótulos acessíveis; use coordenadas apenas se a tela/OCR atual mostrar claramente a posição e nunca para ações sensíveis sem autorização. Use wait_for_text somente quando o elemento ainda não estiver presente. Agrupe ações com dependências claras usando os rótulos observados; não faça uma chamada separada do modelo para cada passo mecânico. A execução para no primeiro erro e retorna a tela atual ao final. Envio/publicação é permitido quando o usuário solicitou explicitamente e destinatário/conteúdo estão claros; não peça confirmação redundante. Pagamentos, transferências, compras, exclusões e concessões de permissões exigem autorização específica e nunca entram no lote.','parameters':{'type':'object','properties':{'actions':{'type':'array','minItems':1,'maxItems':10,'items':{'type':'object','properties':{'tool':{'type':'string','enum':['tap_text','tap','long_press','swipe','type_text','focus_input','scroll','press_back','home','recents','notifications','quick_settings','power_dialog','lock_screen','take_screenshot','split_screen','read_screen','open_app','browser_search','open_app_window','list_windows','window_read','window_tap_text','window_type_text','window_scroll']},'args':{'type':'object'}},'required':['tool','args']}}},'required':['actions']}}},
-    {'type':'function','function':{'name':'phone_open_app','description':'Abre um aplicativo Android pelo pacote. WhatsApp: com.whatsapp; WhatsApp Business: com.whatsapp.w4b.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
-    {'type':'function','function':{'name':'phone_open_app_window','description':'Abre um app em janela independente quando o sistema permitir. COMPATIBILIDADE ANDROID 10/SAMSUNG: inicia o app e abre Recentes; em seguida, continue autonomamente com phone_batch: leia a tela, localize o cartão do app solicitado, abra o menu pelo ícone/controle acessível (não toque no cartão errado), selecione \'Abrir na exibição pop-up\' ou variante visível e confirme com phone_window_list. Se o menu/controle não estiver exposto pela Acessibilidade, não invente sucesso: abra o app em tela normal com phone_open_app e continue controlando a janela ativa por AccessibilityService. No Android 10, a automação da janela ativa funciona sem VirtualDisplay; janela independente depende do suporte One UI/multijanela. Nunca confunda execução com tela ativa com execução visual em segundo plano.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
+    {'type':'function','function':{'name':'phone_open_app','description':'Abre um aplicativo Android pelo pacote. Se Janelas flutuantes estiver ativada em Personalizar, solicita uma janela independente (até 5); caso contrário abre normalmente. WhatsApp: com.whatsapp; WhatsApp Business: com.whatsapp.w4b.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
+    {'type':'function','function':{'name':'phone_open_app_window','description':'Abre um app em janela independente quando o sistema permitir. O gerenciador limita a no máximo 5 janelas independentes abertas. COMPATIBILIDADE ANDROID 10/SAMSUNG: inicia o app e abre Recentes; em seguida, continue autonomamente com phone_batch: leia a tela, localize o cartão do app solicitado, abra o menu pelo ícone/controle acessível (não toque no cartão errado), selecione \'Abrir na exibição pop-up\' ou variante visível e confirme com phone_window_list. Se o menu/controle não estiver exposto pela Acessibilidade, não invente sucesso: abra o app em tela normal com phone_open_app e continue controlando a janela ativa por AccessibilityService. No Android 10, a automação da janela ativa funciona sem VirtualDisplay; janela independente depende do suporte One UI/multijanela. Nunca confunda execução com tela ativa com execução visual em segundo plano.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_list_apps','description':'Inventário de aplicativos instalados: nome humano, pacote e se possui lançador. Use para resolver nomes antes de abrir apps; não adivinhe pacotes.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_android_sensitivity','description':'Auditoria de permissões e capacidades do Android: permissões runtime do NETWORK, acessibilidade, sobreposição, notificações, acesso de uso, captura de tela temporária, versão Android e limitações. Consulta somente; não concede permissões.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual do Android por Acessibilidade, incluindo textos, campos e controles.','parameters':{'type':'object','properties':{}}}},
@@ -727,6 +727,11 @@ class ToolAgentService {
     }
   }
 
+  Future<bool> _multiWindowModeEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('network_multi_window_mode_v1') ?? false;
+  }
+
   Future<Map<String,dynamic>> _executePhoneBatch(List<dynamic> actions) async {
     if (actions.isEmpty) {
       throw ArgumentError('phone_batch precisa conter ao menos uma ação.');
@@ -818,7 +823,8 @@ class ToolAgentService {
             break;
           case 'open_app':
             final app = (args['app'] ?? args['package'] ?? '').toString();
-            result = await _channel.invokeMethod<dynamic>('open_app_resolved',{'app':app});
+            final windowMode = await _multiWindowModeEnabled();
+            result = await _channel.invokeMethod<dynamic>('open_app_resolved',{'app':app,'windowMode':windowMode});
             break;
           case 'browser_search':
             result = await _channel.invokeMethod<dynamic>('phone_browser_search',{'query':args['query']?.toString() ?? ''});
@@ -994,9 +1000,17 @@ class ToolAgentService {
     if (name == 'open_feature') return 'Recurso interno mantido no fluxo do chat; não vou abrir painel separado.';
     if (name == 'github_repositories') return github.repositories();
     if (name == 'phone_batch') return _executePhoneBatch(List<dynamic>.from(args['actions'] as List));
-    if (name == 'phone_open_app_and_read') return _channel.invokeMethod<dynamic>('phone_open_app_and_read',{'package':args['package']});
+    if (name == 'phone_open_app_and_read') {
+      if (await _multiWindowModeEnabled()) {
+        return _channel.invokeMethod<dynamic>('phone_open_app_window',{'package':args['package']});
+      }
+      return _channel.invokeMethod<dynamic>('phone_open_app_and_read',{'package':args['package']});
+    }
     if (name == 'phone_browser_search') return _channel.invokeMethod<dynamic>('phone_browser_search',{'query':args['query']});
     if (name == 'phone_open_app') {
+      if (await _multiWindowModeEnabled()) {
+        return _channel.invokeMethod<dynamic>('phone_open_app_window',{'package':args['package']});
+      }
       final opened = await _channel.invokeMethod<bool>('launch_app',{'package':args['package']}) ?? false;
       return opened ? 'Aplicativo aberto.' : 'Aplicativo não instalado ou não foi possível abri-lo.';
     }

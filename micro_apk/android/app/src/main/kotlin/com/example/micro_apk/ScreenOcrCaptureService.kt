@@ -29,6 +29,14 @@ class ScreenOcrCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "result_data"
         const val EXTRA_RECEIVER = "result_receiver"
+        const val ACTION_CAPTURE_AGAIN = "com.example.micro_apk.CAPTURE_AGAIN"
+        @Volatile private var active: ScreenOcrCaptureService? = null
+
+        fun requestCapture(receiver: ResultReceiver): Boolean {
+            val service = active ?: return false
+            return service.queueCapture(receiver)
+        }
+
         private const val CHANNEL_ID = "network_screen_ocr"
         private const val NOTIFICATION_ID = 4199
     }
@@ -40,9 +48,11 @@ class ScreenOcrCaptureService : Service() {
     private var receiver: ResultReceiver? = null
     private var startedAt = 0L
     private var finished = false
+    private var capturePending = false
 
     override fun onCreate() {
         super.onCreate()
+        active = this
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
@@ -54,7 +64,17 @@ class ScreenOcrCaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        receiver = intent?.getParcelableExtra(EXTRA_RECEIVER)
+        @Suppress("DEPRECATION")
+        val incomingReceiver = intent?.getParcelableExtra<ResultReceiver>(EXTRA_RECEIVER)
+        if (intent?.action == ACTION_CAPTURE_AGAIN) {
+            if (incomingReceiver == null || !queueCapture(incomingReceiver)) {
+                incomingReceiver?.send(Activity.RESULT_CANCELED, Bundle().apply {
+                    putString("error", "A sessão de captura não está pronta ou já existe uma captura em andamento.")
+                })
+            }
+            return START_NOT_STICKY
+        }
+        receiver = incomingReceiver
         try {
             val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
             @Suppress("DEPRECATION")
@@ -87,6 +107,13 @@ class ScreenOcrCaptureService : Service() {
             val width = metrics.widthPixels.coerceAtLeast(1)
             val height = metrics.heightPixels.coerceAtLeast(1)
             reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            // Drain idle frames so ImageReader never stalls at maxImages; when a request
+            // arrives, captureFrame owns the next latest frame and writes it to disk.
+            reader?.setOnImageAvailableListener({ source ->
+                if (!capturePending || finished) {
+                    try { source.acquireLatestImage()?.close() } catch (_: Exception) {}
+                }
+            }, handler)
             display = projection?.createVirtualDisplay(
                 "NETWORK-screen-ocr",
                 width,
@@ -99,6 +126,7 @@ class ScreenOcrCaptureService : Service() {
             ) ?: throw IllegalStateException("Não foi possível criar a tela virtual para OCR.")
 
             startedAt = System.currentTimeMillis()
+            capturePending = true
             handler.postDelayed(::captureFrame, 350)
         } catch (error: Exception) {
             finishWithError(error.message ?: "Falha ao iniciar a captura OCR.")
@@ -106,8 +134,17 @@ class ScreenOcrCaptureService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun queueCapture(nextReceiver: ResultReceiver): Boolean {
+        if (finished || projection == null || capturePending) return false
+        receiver = nextReceiver
+        capturePending = true
+        startedAt = System.currentTimeMillis()
+        handler.postDelayed(::captureFrame, 100)
+        return true
+    }
+
     private fun captureFrame() {
-        if (finished) return
+        if (finished || !capturePending) return
         val image = try { reader?.acquireLatestImage() } catch (_: Exception) { null }
         if (image == null && System.currentTimeMillis() - startedAt < 2500) {
             handler.postDelayed(::captureFrame, 150)
@@ -120,7 +157,8 @@ class ScreenOcrCaptureService : Service() {
         try {
             val path = saveImage(image)
             receiver?.send(Activity.RESULT_OK, Bundle().apply { putString("path", path) })
-            finish()
+            receiver = null
+            capturePending = false
         } catch (error: Exception) {
             finishWithError(error.message ?: "Falha ao salvar a imagem para OCR.")
         } finally {
@@ -183,6 +221,8 @@ class ScreenOcrCaptureService : Service() {
         try { projection?.stop() } catch (_: Exception) {}
         projection = null
         receiver = null
+        capturePending = false
+        if (active === this) active = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE)
         else {
             @Suppress("DEPRECATION")
