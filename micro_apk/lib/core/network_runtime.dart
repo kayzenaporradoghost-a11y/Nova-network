@@ -790,7 +790,7 @@ class ToolAgentService {
             result = await _channel.invokeMethod<dynamic>('phone_${name}', const {});
             break;
           case 'take_screenshot':
-            final explicitCapture = RegExp(r'\\b(print|screenshot|captura(?:r)? de tela|foto da tela)\\b',caseSensitive:false).hasMatch(_activeUserPrompt);
+            final explicitCapture = RegExp(r'\b(print|screenshot|captura(?:r)? de tela|foto da tela)\b',caseSensitive:false).hasMatch(_activeUserPrompt);
             if (!explicitCapture) {
               throw StateError('Captura bloqueada: só faça screenshot quando o usuário pedir explicitamente. Use Acessibilidade para observar a tela.');
             }
