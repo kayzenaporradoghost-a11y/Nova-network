@@ -867,8 +867,15 @@ class ToolAgentService {
       if (failed) { success = false; break; }
     }
     dynamic screen;
-    try { screen = await _channel.invokeMethod<dynamic>('phone_screen_read'); }
-    catch (error) { screen = {'error':error.toString()}; }
+    // Se a última ação já foi uma leitura explícita, reutilize seu resultado.
+    // Fazer outra chamada idêntica aqui atrasava o retorno sem acrescentar informação.
+    final lastStep = completed.isEmpty ? null : completed.last;
+    if (lastStep != null && lastStep['tool'] == 'read_screen' && lastStep['success'] == true) {
+      screen = lastStep['result'];
+    } else {
+      try { screen = await _channel.invokeMethod<dynamic>('phone_screen_read'); }
+      catch (error) { screen = {'error':error.toString()}; }
+    }
     return {'success':success && completed.length == actions.length,'completed_steps':completed,'screen':screen};
   }
   
@@ -1170,16 +1177,28 @@ class ToolAgentService {
         if (signal != null && !signal.isCompleted) signal.complete(_screenRevision);
       }
     }, onError: (_) {});
-    // Capture the foreground app synchronously at the start of EVERY user request.
-    // The accessibility service keeps receiving Android screen events between requests;
-    // this fresh read prevents short commands such as "send this here" from losing their referent.
+    // A leitura inicial só é necessária quando o pedido Android depende da tela
+    // atual (referências como "isso/aqui/essa conversa") ou não identifica o app.
+    // Pedidos explícitos com app e ação começam sem a espera síncrona de até 1,8 s.
+    final isAndroidRequest = AgentIntentRouter.isAndroidExecutionTask(prompt);
+    final hasExplicitApp = RegExp(
+      r'\b(whatsapp|telegram|instagram|facebook|messenger|chrome|youtube|gmail|outlook|configura[cç][oõ]es|telefone|mensagens)\b',
+      caseSensitive:false,
+    ).hasMatch(prompt) || AgentIntentRouter.simpleOpenApp(prompt) != null;
+    final needsForegroundSnapshot = isAndroidRequest && (
+      resumeMessages != null ||
+      !hasExplicitApp ||
+      RegExp(r'\b(aqui|isso|esse|essa|esta|este|ele|ela|dele|dela|conversa atual|mensagem atual|tela atual|esse erro)\b',caseSensitive:false).hasMatch(prompt)
+    );
     String initialScreenContext = '';
-    try {
-      final currentScreen = await _channel.invokeMethod<dynamic>('phone_screen_read')
-          .timeout(const Duration(milliseconds:1800));
-      initialScreenContext = currentScreen?.toString() ?? '';
-    } catch (_) {
-      initialScreenContext = '';
+    if (needsForegroundSnapshot) {
+      try {
+        final currentScreen = await _channel.invokeMethod<dynamic>('phone_screen_read')
+            .timeout(const Duration(milliseconds:900));
+        initialScreenContext = currentScreen?.toString() ?? '';
+      } catch (_) {
+        initialScreenContext = '';
+      }
     }
     // Fast-path only a clear, standalone app-open request: no model call, no memory scan.
     // It is disabled for read-only, resumed, contextual, or multi-action requests.
@@ -1224,7 +1243,7 @@ class ToolAgentService {
       '\nPERCEPÇÃO CONTEXTUAL CONTÍNUA: trate a tela atual como parte do pedido, mesmo quando o usuário não mencionar o nome do aplicativo. Resolva referências como "aqui", "isso", "esse erro", "essa conversa", "responde ele" e "manda pra cá" usando o aplicativo/janela e conteúdo observados. Antes de decidir, use o snapshot atualizado da tela fornecido nesta solicitação; combine-o com o histórico recente. Se o usuário disser "seus erros" enquanto estiver no ChatGPT, identifique a conversa visível e prepare/envie ali o conteúdo solicitado, sem confundir com outro app. Não invente conteúdo que não esteja visível; atualize a tela se o snapshot estiver vazio, desatualizado ou incompleto. A observação usa Accessibility e só conteúdo que o Android expõe; telas seguras/protegidas podem ocultar dados.'+
       '\nDecida a próxima ação usando o objetivo, o contexto e os resultados reais. Não repita ações concluídas. Para tarefas simples, execute diretamente; em tarefas complexas, consulte até 2 especialistas quando isso ajudar e reavalie decisões após resultados relevantes.'+
       '\nPERCEPÇÃO ANDROID: comece pela ação solicitada usando phone_batch e a resolução de nome/pacote já disponível. NÃO faça auditoria de permissões nem inventário completo em toda tarefa. Consulte phone_list_apps somente se o nome do app for desconhecido/ambíguo ou se o usuário pedir a lista; consulte phone_android_sensitivity na primeira configuração, quando uma ação falhar por permissão ou quando o usuário pedir auditoria. Use a tela que phone_batch já retorna; só chame phone_screen_read novamente se o resultado não trouxer tela útil ou houver ambiguidade. Use OCR autorizado apenas quando a Acessibilidade não expuser o conteúdo necessário. Observe eventos e aja sobre os elementos atuais. Se faltar permissão, explique qual capacidade falta e peça ao usuário para habilitar; nunca tente conceder automaticamente. Nunca diga que viu conteúdo protegido ou inacessível.'+
-      '\nAPRENDIZADO DE APLICATIVOS: use app_knowledge_search somente quando o fluxo atual for desconhecido, uma tentativa falhar, houver ambiguidade real ou o usuário pedir explicitamente os fluxos aprendidos. NÃO atrase a primeira ação Android para buscar conhecimento. Ao concluir com sucesso, confira a tela final e grave somente etapas que você realmente observou usando app_knowledge_save com verified=true. Nunca transforme um palpite em habilidade; não guarde mensagens, contatos, senhas ou códigos. As habilidades são dicas: sempre revalide cada alvo na tela atual.'+
+      '\nAPRENDIZADO DE APLICATIVOS: use app_knowledge_search somente quando o fluxo atual for desconhecido, uma tentativa falhar, houver ambiguidade real ou o usuário pedir explicitamente os fluxos aprendidos. NÃO atrase a primeira ação Android para buscar conhecimento. NÃO grave automaticamente cada tarefa concluída: use app_knowledge_save apenas se o usuário pedir para aprender/salvar o fluxo ou se você descobriu um fluxo novo, reutilizável e de várias etapas que ainda não existe. Se o resultado da última ação e a tela retornada pelo phone_batch já confirmarem o objetivo, responda imediatamente e encerre; não faça outra leitura, verificação ou chamada de salvamento por rotina. Nunca transforme um palpite em habilidade; não guarde mensagens, contatos, senhas ou códigos. As habilidades são dicas: sempre revalide cada alvo na tela atual.'+
       '\nAndroid: use exclusivamente phone_batch para ações que alteram a interface. NÃO espere o aplicativo terminar de carregar. Abra e tente imediatamente os elementos que já estiverem visíveis. Prefira toque por texto usando a árvore de Acessibilidade. Se o controle não tiver rótulo acessível, use tap/swipe/long_press por coordenadas somente quando a tela atual/OCR fornecer posição clara; nunca adivinhe coordenadas. Não use toque por coordenadas para enviar mensagens, pagar, comprar, excluir ou conceder permissões sem autorização específica. Se o alvo ainda não existir, aguarde o evento desse elemento por até 4,5 segundos e então releia a tela. Campo de entrada: tente foco imediato; se ainda não existir, não fique esperando vários segundos — releia o estado e continue quando aparecer. Agrupe passos mecânicos em uma chamada, sem uma nova inferência entre cada toque. A tela pode continuar carregando enquanto você trabalha; use o primeiro estado útil. Ações explicitamente solicitadas pelo usuário, como enviar uma mensagem com destinatário e texto claros, estão autorizadas e não devem gerar pedido de confirmação redundante. Nunca envie mensagem não solicitada. Para pagamentos, transferências, compras, exclusões e concessões de permissões, pare e peça autorização específica. Nunca opere um app em segundo plano com toques globais.'+
       '\nSamsung pop-up: confirme a janela independente com phone_window_list e opere somente pelas ferramentas phone_window_*; não use gestos globais para janela em segundo plano.'+
       '\nDESEMPENHO: quando precisar de várias consultas independentes e somente de leitura, solicite-as no mesmo turno para o executor paralelizar. Não paralelize ações que alterem estado, navegação Android, comandos SSH/shell ou operações com dependência entre si. Evite repetir buscas, inventários e leituras que já estejam válidos no contexto.'+
