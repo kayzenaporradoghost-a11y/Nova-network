@@ -107,6 +107,13 @@ class ScreenOcrCaptureService : Service() {
             val width = metrics.widthPixels.coerceAtLeast(1)
             val height = metrics.heightPixels.coerceAtLeast(1)
             reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            // Drain idle frames so ImageReader never stalls at maxImages; when a request
+            // arrives, captureFrame owns the next latest frame and writes it to disk.
+            reader?.setOnImageAvailableListener({ source ->
+                if (!capturePending || finished) {
+                    try { source.acquireLatestImage()?.close() } catch (_: Exception) {}
+                }
+            }, handler)
             display = projection?.createVirtualDisplay(
                 "NETWORK-screen-ocr",
                 width,
