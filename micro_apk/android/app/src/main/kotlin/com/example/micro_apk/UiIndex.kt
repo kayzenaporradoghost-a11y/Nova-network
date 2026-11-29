@@ -56,15 +56,15 @@ internal class UiIndex(private val root: AccessibilityNodeInfo?) {
     init {
         packageName = root?.packageName?.toString()
         var raw = 0
-        val output = ArrayList<UiElement>(60)
+        val output = ArrayList<UiElement>(150)
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 6) return
+            if (node == null || depth > 18) return
             raw++
             val text = node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             val description = node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             val bounds = Rect().also { node.getBoundsInScreen(it) }
             val useful = text != null || description != null || node.isClickable || node.isEditable || node.isScrollable
-            if (useful && !bounds.isEmpty && output.size < 60) {
+            if (useful && !bounds.isEmpty && output.size < 150) {
                 val rid = node.viewIdResourceName?.substringAfterLast('/')
                 output += UiElement(
                     node.className?.toString().orEmpty(), rid, text, description, bounds,
