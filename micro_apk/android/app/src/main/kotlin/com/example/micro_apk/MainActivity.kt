@@ -269,6 +269,23 @@ class MainActivity : FlutterActivity() {
                     val packageId = resolved["package"]?.toString().orEmpty()
                     if (resolved["success"] != true || packageId.isBlank()) {
                         result.success(resolved)
+                    } else if (call.argument<Boolean>("windowMode") == true) {
+                        try {
+                            val status = NetworkAccessibilityService.execute("phone_open_app_window", mapOf("package" to packageId)).toString()
+                            val limited = status.startsWith("LIMITE_JANELAS_ATINGIDO")
+                            val failed = status.startsWith("ERRO:") || limited
+                            result.success(mapOf(
+                                "success" to !failed,
+                                "dispatched" to !limited,
+                                "windowMode" to true,
+                                "name" to resolved["name"],
+                                "package" to packageId,
+                                "result" to status,
+                                "error" to if (failed) status else null
+                            ))
+                        } catch (e: Exception) {
+                            result.success(mapOf("success" to false, "windowMode" to true, "name" to resolved["name"], "package" to packageId, "error" to (e.message ?: "Falha ao abrir em janela.")))
+                        }
                     } else {
                         // Do not report success merely because startActivity was dispatched.
                         // Wait until Accessibility sees the requested app's real window.

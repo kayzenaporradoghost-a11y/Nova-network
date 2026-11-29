@@ -1564,12 +1564,14 @@ class SettingsWorkspace extends StatefulWidget {
 }
 class _SettingsWorkspaceState extends State<SettingsWorkspace> {
   late final TextEditingController _appName = TextEditingController(text: 'NET work');
-  bool _loading = true, _saving = false;
+  bool _loading = true, _saving = false, _multiWindowEnabled = false;
   static const _appearanceKey = 'network_void_appearance_v1';
+  static const _multiWindowKey = 'network_multi_window_mode_v1';
   static const _colors = [VoidDesignSystem.neon, Color(0xFFE4E4E4), Color(0xFF8790A0), Color(0xFFC5A779)];
   @override void initState() { super.initState(); _load(); }
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
+    _multiWindowEnabled = prefs.getBool(_multiWindowKey) ?? false;
     final raw = prefs.getString(_appearanceKey);
     if (raw != null) {
       try {
@@ -1594,6 +1596,11 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       'skin': VoidDesignSystem.skin.value,
       'motion': VoidDesignSystem.motion.value,
     }));
+  }
+  Future<void> _setMultiWindowEnabled(bool enabled) async {
+    setState(() => _multiWindowEnabled = enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_multiWindowKey, enabled);
   }
   Future<void> _save() async {
     setState(() => _saving = true);
@@ -1678,6 +1685,17 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
           value: e.key, groupValue: widget.mode, onChanged: (v) { if (v != null) widget.onModeChanged(v); },
           title: Text(e.value, style: const TextStyle(fontSize: 11)), activeColor: VoidDesignSystem.accent.value, contentPadding: EdgeInsets.zero,
         )),
+      ])),
+      const Divider(height: 1),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _sectionTitle('Janelas de aplicativos', '05'),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Abrir em janelas flutuantes', style: TextStyle(fontSize: 11)),
+          subtitle: const Text('Quando ativado, tenta abrir os apps em janelas independentes. Limite de até 5; depende do suporte do Android e do fabricante. Desativado, mantém a abertura normal.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
+          value: _multiWindowEnabled,
+          onChanged: _setMultiWindowEnabled,
+        ),
       ])),
       SizedBox(width: double.infinity, child: FilledButton(onPressed: _saving ? null : _save,
         child: Text(_saving ? 'SALVANDO…' : 'SALVAR ALTERAÇÕES', style: const TextStyle(fontSize: 10, letterSpacing: .8)))),

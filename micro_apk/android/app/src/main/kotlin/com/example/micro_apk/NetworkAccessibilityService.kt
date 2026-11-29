@@ -1020,9 +1020,35 @@ class NetworkAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun independentAppWindows(): List<Pair<String, Int>> {
+        val display = resources.displayMetrics
+        val found = mutableListOf<Pair<String, Int>>()
+        val candidates = try { windows } catch (_: Exception) { emptyList() }
+        for (window in candidates) {
+            if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val root = try { window.root } catch (_: Exception) { null } ?: continue
+            val pkg = root.packageName?.toString() ?: continue
+            if (pkg == packageName) continue
+            val bounds = Rect()
+            try { window.getBoundsInScreen(bounds) } catch (_: Exception) {}
+            if (bounds.isEmpty) continue
+            val fullScreen = bounds.width() >= display.widthPixels * 0.96f &&
+                bounds.height() >= display.heightPixels * 0.96f
+            if (!fullScreen) found += pkg to window.id
+        }
+        return found.distinct()
+    }
+
     private fun openAppWindow(packageName: String): String {
         if (packageName.isBlank() || packageName.length > 200) {
             throw IllegalArgumentException("Pacote inválido.")
+        }
+        val openWindows = independentAppWindows()
+        if (openWindows.any { it.first == packageName }) {
+            return "JANELA_JA_ABERTA: $packageName já possui uma janela independente acessível. Reutilize phone_window_list e phone_window_read."
+        }
+        if (openWindows.size >= 5) {
+            return "LIMITE_JANELAS_ATINGIDO: já existem 5 janelas independentes abertas. Não abri $packageName; feche uma janela antes de abrir outra."
         }
         val launch = packageManager.getLaunchIntentForPackage(packageName)
             ?: return "ERRO: aplicativo não instalado ou sem atividade inicializável: $packageName"
