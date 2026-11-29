@@ -58,7 +58,7 @@ internal class UiIndex(private val root: AccessibilityNodeInfo?) {
         var raw = 0
         val output = ArrayList<UiElement>(150)
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 18) return
+            if (node == null || depth > 18 || raw >= 3000) return
             raw++
             val text = node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             val description = node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
@@ -111,7 +111,7 @@ internal class UiIndex(private val root: AccessibilityNodeInfo?) {
                 .append(" editável=").append(e.editable).append('\n')
         }
         if (elements.isEmpty()) append("Nenhum elemento acessível exposto pelo app atual.")
-    }.take(16000)
+    }.take(24000)
 
     companion object {
         fun digest(value: String): String = MessageDigest.getInstance("SHA-1")
