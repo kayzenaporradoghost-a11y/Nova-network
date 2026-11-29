@@ -14,6 +14,9 @@ void main() {
     test('does not treat ordinary automation as screenshot permission', () {
       expect(userExplicitlyRequestedScreenshot('abre o WhatsApp'), isFalse);
       expect(userExplicitlyRequestedScreenshot('confere se a mensagem chegou'), isFalse);
+      expect(userExplicitlyRequestedScreenshot('não tire print à toa'), isFalse);
+      expect(userExplicitlyRequestedScreenshot('não quero screenshot'), isFalse);
+      expect(userExplicitlyRequestedScreenshot('nunca faça captura de tela'), isFalse);
       expect(userExplicitlyRequestedScreenshot('clica no botão e continua'), isFalse);
     });
   });
