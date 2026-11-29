@@ -330,7 +330,10 @@ class NetworkAccessibilityService : AccessibilityService() {
             if (depth > 24) return false
             val label = listOf(node.text?.toString(), node.contentDescription?.toString())
                 .filterNotNull().joinToString(" ").trim()
-            if (node.isVisibleToUser && targets.any { label.contains(it, ignoreCase = true) }) return true
+            // A query echoed inside an editable field is not proof that a result,
+            // destination, or post-action screen is present.
+            if (node.isVisibleToUser && !node.isEditable &&
+                targets.any { label.contains(it, ignoreCase = true) }) return true
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
                 if (find(child, depth + 1)) return true
@@ -664,13 +667,19 @@ class NetworkAccessibilityService : AccessibilityService() {
             }
         }
         collect(root, 0)
-        // Prefere o contêiner rolável mais específico (ex.: lista interna em vez da página inteira).
-        for ((node, bounds) in candidates.sortedBy { it.second.width() * it.second.height() }) {
+        // Para comandos cima/baixo, não selecione carrosséis/faixas horizontais
+        // (ex.: filtros do WhatsApp). Prefira a lista vertical principal.
+        val verticalCandidates = candidates.filter { (_, bounds) ->
+            bounds.height() > bounds.width() * 0.35f
+        }.sortedByDescending { it.second.height().toLong() * it.second.width().toLong() }
+        for ((node, _) in verticalCandidates) {
             val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
                 else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-            if (node.performAction(action)) return true
+            if (node.refresh() && node.isVisibleToUser && node.isEnabled &&
+                node.performAction(action)) return true
         }
-        val bounds = candidates.firstOrNull()?.second ?: Rect().also { root.getBoundsInScreen(it) }
+        val bounds = verticalCandidates.firstOrNull()?.second
+            ?: Rect().also { root.getBoundsInScreen(it) }
         if (bounds.isEmpty) return false
         val x = bounds.exactCenterX()
         val startY = if (forward) bounds.bottom - bounds.height() * 0.2f else bounds.top + bounds.height() * 0.2f
@@ -726,7 +735,9 @@ class NetworkAccessibilityService : AccessibilityService() {
             if (depth > 24) return
             val label = listOf(node.text?.toString(), node.contentDescription?.toString())
                 .filterNotNull().joinToString(" ").trim()
-            if (node.isVisibleToUser && node.isEnabled && label.isNotEmpty()) {
+            // Editable search/input fields may contain the requested text without
+            // representing a result. Never treat their value as a tap target.
+            if (node.isVisibleToUser && node.isEnabled && !node.isEditable && label.isNotEmpty()) {
                 val exact = targets.any { label.equals(it, ignoreCase = true) }
                 val partial = !exact && targets.any { label.contains(it, ignoreCase = true) }
                 if (exact || partial) {
