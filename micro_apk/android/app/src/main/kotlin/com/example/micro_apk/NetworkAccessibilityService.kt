@@ -161,6 +161,8 @@ class NetworkAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
             event.eventType == AccessibilityEvent.TYPE_VIEW_SELECTED ||
             event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED ||
+            event.eventType == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED ||
             event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT) {
             scheduleScreenStateEvent(event.eventType, event.eventTime, event.packageName?.toString())
