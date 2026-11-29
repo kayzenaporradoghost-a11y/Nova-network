@@ -73,7 +73,7 @@ internal class UiIndex(private val root: AccessibilityNodeInfo?) {
                 )
             }
             for (i in 0 until node.childCount) {
-                // Continua contando a árvore inteira até maxDepth; só a lista emitida é limitada a 60.
+                // Continua contando a árvore inteira até maxDepth; só a lista emitida é limitada a 150.
                 walk(node.getChild(i), depth + 1)
             }
         }
