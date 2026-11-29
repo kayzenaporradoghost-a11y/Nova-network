@@ -6,9 +6,7 @@ bool userExplicitlyRequestedScreenshot(String prompt) {
     caseSensitive: false,
   );
   final negatedBeforeRequest = RegExp(
-    r'\b(não|nao|nunca|jamais|sem)\b(?:\W+\w+){0,3}\W*
-}
-,
+    r'\b(não|nao|nunca|jamais|sem)\b(?:\W+\w+){0,3}\W*$',
     caseSensitive: false,
   );
   return requestPattern.allMatches(prompt).any((match) {
