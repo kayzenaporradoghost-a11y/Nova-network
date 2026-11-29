@@ -35,7 +35,10 @@ internal data class UiElement(
     val editable: Boolean,
     val scrollable: Boolean,
     val volatile: Boolean,
-    val depth: Int
+    val depth: Int,
+    val actionClass: String?,
+    val actionLabel: String?,
+    val actionBounds: Rect?
 ) {
     val label: String? get() = text ?: description
     fun selector() = UiSelector(cls, rid, label, Rect(bounds))
@@ -66,10 +69,25 @@ internal class UiIndex(private val root: AccessibilityNodeInfo?) {
             val useful = text != null || description != null || node.isClickable || node.isEditable || node.isScrollable
             if (useful && !bounds.isEmpty && output.size < 150) {
                 val rid = node.viewIdResourceName?.substringAfterLast('/')
+                // Exponha o ancestral que realmente recebe o toque. Muitos apps,
+                // inclusive listas de conversa, deixam o texto em um TextView
+                // não clicável dentro de um item clicável sem rótulo próprio.
+                var actionNode: AccessibilityNodeInfo? = if (node.isClickable && node.isEnabled && node.isVisibleToUser) node else node.parent
+                var actionDepth = 0
+                while (actionNode != null && actionDepth++ < 24 &&
+                    !(actionNode.isClickable && actionNode.isEnabled && actionNode.isVisibleToUser)) {
+                    actionNode = actionNode.parent
+                }
+                val actionBounds = actionNode?.let { Rect().also { rect -> it.getBoundsInScreen(rect) } }
+                val actionLabel = actionNode?.let {
+                    it.text?.toString()?.trim()?.takeIf { value -> value.isNotEmpty() }
+                        ?: it.contentDescription?.toString()?.trim()?.takeIf { value -> value.isNotEmpty() }
+                }
                 output += UiElement(
                     node.className?.toString().orEmpty(), rid, text, description, bounds,
                     node.isClickable, node.isEditable, node.isScrollable,
-                    UiVolatile.matches(rid, text), depth
+                    UiVolatile.matches(rid, text), depth,
+                    actionNode?.className?.toString(), actionLabel, actionBounds
                 )
             }
             for (i in 0 until node.childCount) {
@@ -108,7 +126,11 @@ internal class UiIndex(private val root: AccessibilityNodeInfo?) {
                 .append(" bounds=").append(e.bounds.flattenToString())
                 .append(" clicável=").append(e.clickable)
                 .append(" rolável=").append(e.scrollable)
-                .append(" editável=").append(e.editable).append('\n')
+                .append(" editável=").append(e.editable)
+                .append(" ancestral_clicável=").append(e.actionClass ?: "nenhum")
+                .append(" ancestral_texto=").append(e.actionLabel.orEmpty().take(120))
+                .append(" ancestral_bounds=").append(e.actionBounds?.flattenToString().orEmpty())
+                .append('\n')
         }
         if (elements.isEmpty()) append("Nenhum elemento acessível exposto pelo app atual.")
     }.take(24000)
