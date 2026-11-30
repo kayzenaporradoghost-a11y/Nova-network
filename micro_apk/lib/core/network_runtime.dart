@@ -802,8 +802,8 @@ class ToolAgentService {
             result = await _channel.invokeMethod<dynamic>('phone_type_text',{'text':args['text']?.toString() ?? ''});
             break;
           case 'focus_input':
-            result = await _channel.invokeMethod<dynamic>('phone_focus_input',{'timeoutMs':1200})
-                .timeout(const Duration(milliseconds:1800));
+            result = await _channel.invokeMethod<dynamic>('phone_focus_input',{'timeoutMs':4000})
+                .timeout(const Duration(milliseconds:4700));
             break;
           case 'scroll':
             result = await _channel.invokeMethod<dynamic>('phone_scroll',{'direction':args['direction']?.toString() ?? 'down'});
@@ -1040,7 +1040,7 @@ class ToolAgentService {
     if (name == 'phone_tap') return _channel.invokeMethod<dynamic>('phone_tap',{'x':args['x'],'y':args['y']});
     if (name == 'phone_long_press') return _channel.invokeMethod<dynamic>('phone_long_press',{'x':args['x'],'y':args['y'],'duration':args['duration'] ?? 900});
     if (name == 'phone_swipe') return _channel.invokeMethod<dynamic>('phone_swipe',{'x1':args['x1'],'y1':args['y1'],'x2':args['x2'],'y2':args['y2'],'duration':args['duration'] ?? 350});
-    if (name == 'phone_wait_for_text') return _channel.invokeMethod<dynamic>('phone_wait_for_text',{'text':args['text'],'timeoutMs':args['timeoutMs'] ?? 8000}).timeout(const Duration(seconds:10));
+    if (name == 'phone_wait_for_text') { final waitMs = ((args['timeout_ms'] ?? args['timeoutMs']) as num?)?.toInt() ?? 8000; final bounded = waitMs.clamp(250,12000).toInt(); return _channel.invokeMethod<dynamic>('phone_wait_for_text',{'text':args['text'],'timeoutMs':bounded}).timeout(Duration(milliseconds:bounded+1000)); }
     if (name == 'phone_focus_input') return _channel.invokeMethod<dynamic>('phone_focus_input',{'timeoutMs':args['timeoutMs'] ?? 4000}).timeout(const Duration(seconds:6));
     if (name == 'phone_type_text') return _channel.invokeMethod<dynamic>('phone_type_text',{'text':args['text']});
     if (name == 'phone_scroll') return _channel.invokeMethod<dynamic>('phone_scroll',{'direction':args['direction']});
