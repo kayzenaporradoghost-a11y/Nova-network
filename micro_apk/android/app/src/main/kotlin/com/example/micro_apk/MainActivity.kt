@@ -188,7 +188,7 @@ class MainActivity : FlutterActivity() {
             "permissions" to permissions,
             "specialAccess" to mapOf("accessibility" to accessibilityEnabled, "accessibilityServiceConnected" to NetworkAccessibilityService.isConnected(), "overlay" to overlayGranted,
                 "usageAccess" to usageAccess, "batteryOptimizationExemption" to batteryOptimizationsIgnored,
-                "screenCapture" to "consent_required_each_session; no persistent permission"),
+                "screenCapture" to if (ScreenOcrCaptureService.isActive()) "active_user_approved_session" else "user_consent_required_to_start; session_can_be_reused_until_stopped"),
             "capabilities" to mapOf("appInventory" to "QUERY_ALL_PACKAGES; installed package metadata only, no app private data",
                 "screenUnderstanding" to "Accessibility snapshots and OCR via user-approved MediaProjection",
                 "privacyLimitations" to "Protected content, secure windows, private app databases and denied permissions are not accessible")
@@ -352,6 +352,18 @@ class MainActivity : FlutterActivity() {
                 }
                 "stopFloatingBubble" -> {
                     stopService(Intent(this, NetworkBubbleService::class.java))
+                    result.success(true)
+                }
+                "screen_capture_active" -> result.success(ScreenOcrCaptureService.isActive())
+                "request_screen_capture_permission" -> {
+                    if (screenCaptureResult != null) {
+                        result.error("CAPTURE_BUSY", "Já existe uma captura de tela em andamento.", null)
+                    } else {
+                        startMediaProjectionCapture(result)
+                    }
+                }
+                "stop_screen_capture" -> {
+                    stopService(Intent(this, ScreenOcrCaptureService::class.java))
                     result.success(true)
                 }
                 "phone_screen_ocr_capture" -> {
