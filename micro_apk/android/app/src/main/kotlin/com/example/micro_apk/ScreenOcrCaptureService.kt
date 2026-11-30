@@ -202,7 +202,7 @@ class ScreenOcrCaptureService : Service() {
         }
         return builder
             .setContentTitle("NETWORK")
-            .setContentText("Lendo a tela para reconhecer texto")
+            .setContentText("Leitura de tela ativada")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
             .build()
