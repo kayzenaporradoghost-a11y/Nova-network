@@ -794,7 +794,7 @@ class ToolAgentService {
             break;
           case 'wait_for_text':
             final waitMs = ((args['timeout_ms'] ?? args['timeoutMs']) as num?)?.toInt() ?? 5000;
-            final boundedWaitMs = waitMs.clamp(250,8000);
+            final boundedWaitMs = waitMs.clamp(250,8000).toInt();
             result = await _channel.invokeMethod<dynamic>('phone_wait_for_text',{'text':args['text']?.toString() ?? '', 'timeoutMs':boundedWaitMs})
                 .timeout(Duration(milliseconds:boundedWaitMs+700));
             break;
