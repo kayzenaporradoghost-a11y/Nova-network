@@ -356,7 +356,11 @@ class MainActivity : FlutterActivity() {
                 }
                 "screen_capture_active" -> result.success(ScreenOcrCaptureService.isActive())
                 "request_screen_capture_permission" -> {
-                    if (screenCaptureResult != null) {
+                    val enabled = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
+                        .getBoolean("flutter.network_screen_reading_enabled_v1", true)
+                    if (!enabled) {
+                        result.error("SCREEN_READING_DISABLED", "A leitura de tela está desativada nas personalizações do NETWORK.", null)
+                    } else if (screenCaptureResult != null) {
                         result.error("CAPTURE_BUSY", "Já existe uma captura de tela em andamento.", null)
                     } else {
                         startMediaProjectionCapture(result)
@@ -367,7 +371,11 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "phone_screen_ocr_capture" -> {
-                    if (screenCaptureResult != null) {
+                    val enabled = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
+                        .getBoolean("flutter.network_screen_reading_enabled_v1", true)
+                    if (!enabled) {
+                        result.error("SCREEN_READING_DISABLED", "A leitura de tela está desativada nas personalizações do NETWORK.", null)
+                    } else if (screenCaptureResult != null) {
                         result.error("CAPTURE_BUSY", "Já existe uma captura de tela em andamento.", null)
                     } else {
                         val nativeStarted = NetworkAccessibilityService.captureScreenshot { path ->
