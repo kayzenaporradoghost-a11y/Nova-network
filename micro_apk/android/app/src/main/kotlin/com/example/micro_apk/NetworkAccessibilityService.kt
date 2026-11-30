@@ -12,6 +12,7 @@ import android.graphics.Path
 import android.graphics.Bitmap
 import android.view.Display
 import java.io.File
+import java.text.Normalizer
 import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
@@ -251,7 +252,7 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun waitForVisibleText(query: String, tap: Boolean, callback: (Boolean) -> Unit, timeoutMs: Long = 20000L) {
         // Never allow zero/negative timeouts to create an immortal pending action.
-        val boundedTimeoutMs = timeoutMs.coerceIn(250L, 8000L)
+        val boundedTimeoutMs = timeoutMs.coerceIn(250L, 12000L)
         val target = query.trim()
         if (target.isEmpty() || target.length > 300 || pendingTextTap != null) {
             callback(false)
@@ -327,16 +328,44 @@ class NetworkAccessibilityService : AccessibilityService() {
         return root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isEditable == true
     }
 
+    private fun normalizedUiText(value: String): String =
+        Normalizer.normalize(value, Normalizer.Form.NFD)
+            .replace("\\p{Mn}+".toRegex(), "")
+            .lowercase()
+            .replace(Regex("[^a-z0-9@]+"), " ")
+            .trim()
+
+    private fun matchesWaitTarget(node: AccessibilityNodeInfo, targets: List<String>): Boolean {
+        val text = node.text?.toString().orEmpty()
+        val description = node.contentDescription?.toString().orEmpty()
+        val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString().orEmpty() else ""
+        val label = normalizedUiText(listOf(text, description, hint).filter { it.isNotBlank() }.joinToString(" "))
+        if (label.isBlank()) return false
+        if (targets.any { target ->
+                val normalized = normalizedUiText(target)
+                normalized.isNotBlank() && label.contains(normalized)
+            }) return true
+
+        // Apps often change placeholder wording between versions/languages.
+        // Match the *kind of control* for generic search/message waits instead
+        // of timing out because the exact placeholder changed.
+        val query = normalizedUiText(targets.joinToString(" "))
+        if (node.isEditable && (hint.isNotBlank() || text.isBlank() ||
+                Regex("\\b(nome|telefone|numero|pesquisar|buscar|search|digite|escreva|mensagem|message)\\b").containsMatchIn(label))) {
+            val searchIntent = Regex("\\b(pesquisar|buscar|search|nome|telefone|numero)\\b").containsMatchIn(query)
+            val messageIntent = Regex("\\b(mensagem|message|escreva)\\b").containsMatchIn(query)
+            if (searchIntent && Regex("\\b(pesquisar|buscar|search|nome|telefone|numero|email)\\b|@").containsMatchIn(label)) return true
+            if (messageIntent && Regex("\\b(mensagem|message|digite|escreva)\\b").containsMatchIn(label)) return true
+        }
+        return false
+    }
+
     private fun hasVisibleTextInRoot(root: AccessibilityNodeInfo, query: String): Boolean {
         val targets = query.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+        if (targets.isEmpty()) return false
         fun find(node: AccessibilityNodeInfo, depth: Int): Boolean {
             if (depth > 24) return false
-            val label = listOf(node.text?.toString(), node.contentDescription?.toString())
-                .filterNotNull().joinToString(" ").trim()
-            // A query echoed inside an editable field is not proof that a result,
-            // destination, or post-action screen is present.
-            if (node.isVisibleToUser && !node.isEditable &&
-                targets.any { label.contains(it, ignoreCase = true) }) return true
+            if (node.isVisibleToUser && matchesWaitTarget(node, targets)) return true
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
                 if (find(child, depth + 1)) return true
