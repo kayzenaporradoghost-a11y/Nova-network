@@ -94,6 +94,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (state == AppLifecycleState.resumed) {
       _verifyAccessibilitySetup();
       _ensureFloatingBubble();
+      _ensureScreenReading(askIfNeeded: false);
     }
   }
 
@@ -136,11 +137,63 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
     await _verifyAccessibilitySetup(showPrompt: true);
     await _ensureFloatingBubble();
+    await _ensureScreenReading(askIfNeeded: true);
     // Inicializa o reconhecedor uma única vez, depois da permissão do microfone.
     await _ensureSpeechInitialized();
   }
 
   static const _floatingBubblePreferenceKey = 'network_floating_bubble_enabled_v1';
+
+  static const _screenReadingPreferenceKey = 'network_screen_reading_enabled_v1';
+
+  Future<void> _ensureScreenReading({required bool askIfNeeded}) async {
+    if (!mounted) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!(prefs.getBool(_screenReadingPreferenceKey) ?? true)) return;
+    const channel = MethodChannel('micro/runtime');
+    try {
+      final active = await channel.invokeMethod<bool>('screen_capture_active') ?? false;
+      if (active || !askIfNeeded) return;
+      final accepted = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Permitir leitura da tela'),
+          content: const Text('O NETWORK pode usar a captura de tela do Android para reconhecer textos quando a Acessibilidade não consegue ler algum conteúdo. O Android mostrará uma confirmação própria. Enquanto a leitura estiver ativada, o serviço de captura poderá aparecer nas notificações.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('DESATIVAR')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('CONTINUAR')),
+          ],
+        ),
+      ) ?? false;
+      if (!accepted) {
+        await prefs.setBool(_screenReadingPreferenceKey, false);
+        return;
+      }
+      await channel.invokeMethod<String>('request_screen_capture_permission');
+    } catch (e) {
+      await prefs.setBool(_screenReadingPreferenceKey, false);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Leitura de tela não autorizada: $e')));
+    }
+  }
+
+  Future<void> _setScreenReadingEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    const channel = MethodChannel('micro/runtime');
+    if (!enabled) {
+      await prefs.setBool(_screenReadingPreferenceKey, false);
+      await channel.invokeMethod<bool>('stop_screen_capture');
+      return;
+    }
+    await prefs.setBool(_screenReadingPreferenceKey, true);
+    try {
+      await channel.invokeMethod<String>('request_screen_capture_permission');
+    } catch (e) {
+      await prefs.setBool(_screenReadingPreferenceKey, false);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível ativar a leitura da tela: $e')));
+      rethrow;
+    }
+  }
 
   Future<void> _ensureFloatingBubble() async {
     if (!mounted) return;
@@ -1211,7 +1264,7 @@ Future<void> _deleteConversation(String id) async {
       case WorkspaceSection.terminal: return TerminalWorkspace(manager: _ssh);
       case WorkspaceSection.browser: return const BrowserWorkspace();
       case WorkspaceSection.memory: return const MemoryWorkspace();
-      case WorkspaceSection.settings: return SettingsWorkspace(onModeChanged: (v) => setState(() => _executionMode = v), mode: _executionMode, onFloatingBubbleChanged: _setFloatingBubbleEnabled);
+      case WorkspaceSection.settings: return SettingsWorkspace(onModeChanged: (v) => setState(() => _executionMode = v), mode: _executionMode, onFloatingBubbleChanged: _setFloatingBubbleEnabled, onScreenReadingChanged: _setScreenReadingEnabled);
       case WorkspaceSection.connectors: return ConnectorsWorkspace(github: _github);
       case WorkspaceSection.agents: return const AgentsWorkspace();
       case WorkspaceSection.android: return const AndroidControlWorkspace();
@@ -1590,24 +1643,27 @@ class _MemoryWorkspaceState extends State<MemoryWorkspace> {
 }
 
 class SettingsWorkspace extends StatefulWidget {
-  const SettingsWorkspace({super.key, required this.mode, required this.onModeChanged, required this.onFloatingBubbleChanged});
+  const SettingsWorkspace({super.key, required this.mode, required this.onModeChanged, required this.onFloatingBubbleChanged, required this.onScreenReadingChanged});
   final String mode;
   final ValueChanged<String> onModeChanged;
   final Future<void> Function(bool) onFloatingBubbleChanged;
+  final Future<void> Function(bool) onScreenReadingChanged;
   @override State<SettingsWorkspace> createState() => _SettingsWorkspaceState();
 }
 class _SettingsWorkspaceState extends State<SettingsWorkspace> {
   late final TextEditingController _appName = TextEditingController(text: 'NET work');
-  bool _loading = true, _saving = false, _multiWindowEnabled = false, _floatingBubbleEnabled = true;
+  bool _loading = true, _saving = false, _multiWindowEnabled = false, _floatingBubbleEnabled = true, _screenReadingEnabled = true;
   static const _appearanceKey = 'network_void_appearance_v1';
   static const _multiWindowKey = 'network_multi_window_mode_v1';
   static const _floatingBubbleKey = 'network_floating_bubble_enabled_v1';
+  static const _screenReadingKey = 'network_screen_reading_enabled_v1';
   static const _colors = [VoidDesignSystem.neon, Color(0xFFE4E4E4), Color(0xFF8790A0), Color(0xFFC5A779)];
   @override void initState() { super.initState(); _load(); }
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
     _multiWindowEnabled = prefs.getBool(_multiWindowKey) ?? false;
     _floatingBubbleEnabled = prefs.getBool(_floatingBubbleKey) ?? true;
+    _screenReadingEnabled = prefs.getBool(_screenReadingKey) ?? true;
     final raw = prefs.getString(_appearanceKey);
     if (raw != null) {
       try {
@@ -1644,6 +1700,14 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       await widget.onFloatingBubbleChanged(enabled);
     } catch (_) {
       if (mounted) setState(() => _floatingBubbleEnabled = false);
+    }
+  }
+  Future<void> _setScreenReadingEnabled(bool enabled) async {
+    setState(() => _screenReadingEnabled = enabled);
+    try {
+      await widget.onScreenReadingChanged(enabled);
+    } catch (_) {
+      if (mounted) setState(() => _screenReadingEnabled = false);
     }
   }
   Future<void> _save() async {
@@ -1743,7 +1807,18 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       ])),
       const Divider(height: 1),
       Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _sectionTitle('Janelas de aplicativos', '06'),
+        _sectionTitle('Leitura da tela', '06'),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Permitir leitura de tela (OCR)', style: TextStyle(fontSize: 11)),
+          subtitle: const Text('Autoriza a captura do Android para reconhecer textos quando a Acessibilidade não consegue ler. O indicador/notificação do Android fica visível enquanto a sessão estiver ativa.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
+          value: _screenReadingEnabled,
+          onChanged: _setScreenReadingEnabled,
+        ),
+      ])),
+      const Divider(height: 1),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _sectionTitle('Janelas de aplicativos', '07'),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text('Abrir em janelas flutuantes', style: TextStyle(fontSize: 11)),
