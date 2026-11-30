@@ -1593,7 +1593,7 @@ class SettingsWorkspace extends StatefulWidget {
   const SettingsWorkspace({super.key, required this.mode, required this.onModeChanged, required this.onFloatingBubbleChanged});
   final String mode;
   final ValueChanged<String> onModeChanged;
-  final ValueChanged<bool> onFloatingBubbleChanged;
+  final Future<void> Function(bool) onFloatingBubbleChanged;
   @override State<SettingsWorkspace> createState() => _SettingsWorkspaceState();
 }
 class _SettingsWorkspaceState extends State<SettingsWorkspace> {
