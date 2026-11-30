@@ -37,6 +37,8 @@ class ScreenOcrCaptureService : Service() {
             return service.queueCapture(receiver)
         }
 
+        fun isActive(): Boolean = active != null
+
         private const val CHANNEL_ID = "network_screen_ocr"
         private const val NOTIFICATION_ID = 4199
     }
@@ -158,6 +160,8 @@ class ScreenOcrCaptureService : Service() {
             val path = saveImage(image)
             receiver?.send(Activity.RESULT_OK, Bundle().apply { putString("path", path) })
             receiver = null
+            // Keep the user-approved MediaProjection session alive while the
+            // screen-reading feature is enabled. Later OCR requests reuse it.
             capturePending = false
         } catch (error: Exception) {
             finishWithError(error.message ?: "Falha ao salvar a imagem para OCR.")
