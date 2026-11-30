@@ -339,7 +339,12 @@ class NetworkAccessibilityService : AccessibilityService() {
         val text = node.text?.toString().orEmpty()
         val description = node.contentDescription?.toString().orEmpty()
         val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString().orEmpty() else ""
-        val label = normalizedUiText(listOf(text, description, hint).filter { it.isNotBlank() }.joinToString(" "))
+        val placeholderText = if (node.isEditable &&
+            Regex("\\b(nome|telefone|numero|pesquisar|buscar|search|digite|escreva|mensagem|message)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) text else ""
+        // Never match text the user already typed into an editable control.
+        val label = normalizedUiText(listOf(
+            if (node.isEditable) placeholderText else text, description, hint
+        ).filter { it.isNotBlank() }.joinToString(" "))
         if (label.isBlank()) return false
         if (targets.any { target ->
                 val normalized = normalizedUiText(target)
@@ -551,6 +556,8 @@ class NetworkAccessibilityService : AccessibilityService() {
                     .append(" texto=").append(text.take(240))
                     .append(" descrição=").append(description.take(160))
                     .append(" classe=").append(node.className ?: "")
+                    .append(" hint=").append(if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString()?.take(120).orEmpty() else "")
+                    .append(" id=").append(node.viewIdResourceName?.take(120).orEmpty())
                     .append(" bounds=").append(bounds.left).append(',').append(bounds.top)
                     .append(',').append(bounds.right).append(',').append(bounds.bottom)
                      .append(" clicável=").append(node.isClickable)
@@ -765,21 +772,33 @@ class NetworkAccessibilityService : AccessibilityService() {
         val candidatesByAction = linkedMapOf<String, TapCandidate>()
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
             if (depth > 24) return
-            val label = listOf(node.text?.toString(), node.contentDescription?.toString())
-                .filterNotNull().joinToString(" ").trim()
-            // Editable search/input fields may contain the requested text without
-            // representing a result. Never treat their value as a tap target.
-            if (node.isVisibleToUser && node.isEnabled && !node.isEditable && label.isNotEmpty()) {
-                val exact = targets.any { label.equals(it, ignoreCase = true) }
+            val rawText = node.text?.toString().orEmpty()
+            val description = node.contentDescription?.toString().orEmpty()
+            val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString().orEmpty() else ""
+            val placeholderText = if (node.isEditable &&
+                Regex("\\b(nome|telefone|numero|pesquisar|buscar|search|digite|escreva|mensagem|message)\\b", RegexOption.IGNORE_CASE).containsMatchIn(rawText)) rawText else ""
+            val label = listOf(
+                if (node.isEditable) placeholderText else rawText, description, hint
+            ).filter { it.isNotBlank() }.joinToString(" ").trim()
+            val resourceId = node.viewIdResourceName.orEmpty().lowercase()
+            val wantsSend = targets.any { normalizedUiText(it) in setOf("enviar", "send") }
+            val wantsSearch = targets.any { normalizedUiText(it) in setOf("pesquisar", "buscar", "search") }
+            val iconSemanticMatch = node.isClickable && (
+                (wantsSend && Regex("(^|[/_])send([/_]|$)|message_send|send_button").containsMatchIn(resourceId)) ||
+                (wantsSearch && Regex("(^|[/_])search([/_]|$)|search_button").containsMatchIn(resourceId))
+            )
+            if (node.isVisibleToUser && node.isEnabled && label.isNotEmpty()) {
+                val exact = targets.any { label.equals(it, ignoreCase = true) } || iconSemanticMatch
                 val partial = !exact && targets.any { label.contains(it, ignoreCase = true) }
                 if (exact || partial) {
                     val actionNode = nearestClickable(node)
-                    val identityNode = actionNode ?: node
+                    val resolvedAction = actionNode ?: node.takeIf { iconSemanticMatch }
+                    val identityNode = resolvedAction ?: node
                     val confidence = (if (exact) 100 else 70) +
-                        (if (actionNode != null) 15 else 0) +
+                        (if (resolvedAction != null) 15 else 0) +
                         (if (!node.viewIdResourceName.isNullOrBlank()) 5 else 0) + 5
                     val key = identity(identityNode)
-                    val candidate = TapCandidate(node, actionNode, exact, confidence)
+                    val candidate = TapCandidate(node, resolvedAction, exact, confidence)
                     val previous = candidatesByAction[key]
                     if (previous == null || candidate.confidence > previous.confidence) {
                         candidatesByAction[key] = candidate
