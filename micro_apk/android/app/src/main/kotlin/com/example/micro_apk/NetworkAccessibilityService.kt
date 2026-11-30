@@ -787,7 +787,7 @@ class NetworkAccessibilityService : AccessibilityService() {
                 (wantsSend && Regex("(^|[/_])send([/_]|$)|message_send|send_button").containsMatchIn(resourceId)) ||
                 (wantsSearch && Regex("(^|[/_])search([/_]|$)|search_button").containsMatchIn(resourceId))
             )
-            if (node.isVisibleToUser && node.isEnabled && label.isNotEmpty()) {
+            if (node.isVisibleToUser && node.isEnabled && (label.isNotEmpty() || iconSemanticMatch)) {
                 val exact = targets.any { label.equals(it, ignoreCase = true) } || iconSemanticMatch
                 val partial = !exact && targets.any { label.contains(it, ignoreCase = true) }
                 if (exact || partial) {
