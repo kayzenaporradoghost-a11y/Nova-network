@@ -150,6 +150,8 @@ class NetworkAccessibilityService : AccessibilityService() {
     @Volatile private var pendingTextTap: PendingTextTap? = null
     private data class PendingInputFocus(val callback: (Boolean) -> Unit, val timeout: Runnable)
     @Volatile private var pendingInputFocus: PendingInputFocus? = null
+    private data class PendingSamsungPopup(val packageName: String, val appLabel: String, var stage: Int, val timeout: Runnable)
+    @Volatile private var pendingSamsungPopup: PendingSamsungPopup? = null
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
@@ -169,6 +171,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         }
         if (pendingWindowRead != null) resolvePendingWindowRead(event)
         if (pendingInputFocus != null) resolvePendingInputFocus()
+        if (pendingSamsungPopup != null) advanceSamsungPopupAutomation()
         if (pendingTextTap == null) return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
@@ -1050,6 +1053,38 @@ class NetworkAccessibilityService : AccessibilityService() {
         return found.distinct()
     }
 
+    private fun advanceSamsungPopupAutomation() {
+        val pending = pendingSamsungPopup ?: return
+        val opened = independentAppWindows().any { it.first == pending.packageName }
+        if (opened) {
+            pendingSamsungPopup = null
+            mainHandler.removeCallbacks(pending.timeout)
+            return
+        }
+        val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return
+        val currentPackage = root.packageName?.toString().orEmpty()
+        when (pending.stage) {
+            0 -> {
+                // Recent Apps must be visible before tapping the app icon; never tap the
+                // foreground app itself as a fallback if One UI did not open Recents.
+                if (currentPackage == pending.packageName || currentPackage.isBlank()) return
+                if (tapTextInRoot(root, pending.appLabel, allowScreenGesture = false)) {
+                    pending.stage = 1
+                }
+            }
+            1 -> {
+                val popupLabels = "Abrir na exibição pop-up|Abrir em exibição pop-up|Abrir em pop-up|Abrir na exibição pop-up|Open in pop-up view|Open in pop-up"
+                if (tapTextInRoot(root, popupLabels, allowScreenGesture = false)) {
+                    pending.stage = 2
+                }
+            }
+            2 -> {
+                // Wait for One UI to create the independent window; the timeout below
+                // clears the state without reporting a false success.
+            }
+        }
+    }
+
     private fun openAppWindow(packageName: String): String {
         if (packageName.isBlank() || packageName.length > 200) {
             throw IllegalArgumentException("Pacote inválido.")
@@ -1068,11 +1103,21 @@ class NetworkAccessibilityService : AccessibilityService() {
             // One UI exposes pop-up view through the app card's Recentes menu.
             // launchBounds/freeform flags do not reliably invoke Samsung's native pop-up UI.
             if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
+                val appLabel = packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
+                pendingSamsungPopup?.let { mainHandler.removeCallbacks(it.timeout) }
+                lateinit var timeout: Runnable
+                timeout = Runnable {
+                    if (pendingSamsungPopup?.packageName == packageName) pendingSamsungPopup = null
+                }
+                pendingSamsungPopup = PendingSamsungPopup(packageName, appLabel, 0, timeout)
+                mainHandler.postDelayed(timeout, 10000L)
                 startActivity(launch)
                 mainHandler.postDelayed({
-                    if (active === this) performGlobalAction(GLOBAL_ACTION_RECENTS)
-                }, 450L)
-                return "SAMSUNG_RECENTS_ABERTO: o aplicativo $packageName foi iniciado e a tela Recentes será aberta. Leia a tela com phone_screen_read, localize o cartão/ícone desse aplicativo, toque no ícone para abrir o menu e selecione 'Abrir na exibição pop-up' (também pode aparecer como 'Abrir em exibição pop-up' ou 'Abrir em pop-up'). Depois leia novamente a tela e confirme a janela com phone_window_list. Não use toques por coordenadas."
+                    if (active === this && pendingSamsungPopup?.packageName == packageName) {
+                        performGlobalAction(GLOBAL_ACTION_RECENTS)
+                    }
+                }, 600L)
+                return "SAMSUNG_POPUP_AUTOMATION_STARTED: iniciei a abertura automática da janela pop-up de $appLabel pelo menu do One UI. Confirme com phone_window_list; se a janela não aparecer, informe que a opção do menu não ficou acessível."
             }
             launch.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
             val options = ActivityOptions.makeBasic()
