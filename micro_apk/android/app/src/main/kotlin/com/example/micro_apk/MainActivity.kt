@@ -265,40 +265,64 @@ class MainActivity : FlutterActivity() {
                 "phone_android_sensitivity" -> result.success(androidSensitivitySnapshot())
                 "phone_list_apps" -> result.success(installedAppsInventory())
                 "open_app_resolved" -> {
-                    val resolved = resolveAppByName(call.argument<String>("app")?.trim().orEmpty())
+                    // Compatibilidade com os formatos de argumentos usados pelos agentes.
+                    val appQuery = sequenceOf("app", "app_name", "appName", "name", "package", "package_name", "packageName")
+                        .mapNotNull { key -> call.argument<String>(key)?.trim()?.takeIf { it.isNotEmpty() } }
+                        .firstOrNull().orEmpty()
+                    val resolved = resolveAppByName(appQuery)
                     val packageId = resolved["package"]?.toString().orEmpty()
                     if (resolved["success"] != true || packageId.isBlank()) {
                         result.success(resolved)
-                    } else if (call.argument<Boolean>("windowMode") == true) {
-                        try {
-                            val status = NetworkAccessibilityService.execute("phone_open_app_window", mapOf("package" to packageId)).toString()
-                            val limited = status.startsWith("LIMITE_JANELAS_ATINGIDO")
-                            val failed = status.startsWith("ERRO:") || limited
-                            result.success(mapOf(
-                                "success" to !failed,
-                                "dispatched" to !limited,
-                                "windowMode" to true,
-                                "name" to resolved["name"],
-                                "package" to packageId,
-                                "result" to status,
-                                "error" to if (failed) status else null
-                            ))
-                        } catch (e: Exception) {
-                            result.success(mapOf("success" to false, "windowMode" to true, "name" to resolved["name"], "package" to packageId, "error" to (e.message ?: "Falha ao abrir em janela.")))
-                        }
                     } else {
-                        // Do not report success merely because startActivity was dispatched.
-                        // Wait until Accessibility sees the requested app's real window.
-                        NetworkAccessibilityService.openAppAndRead(packageId) { screen ->
-                            val opened = screen.startsWith("APP_ABERTO_TELA_DETECTADA") ||
-                                screen.startsWith("APP_JA_ATIVO")
+                        try {
+                            // Antes de iniciar outro processo, reutilize uma janela pop-up
+                            // que já exista para qualquer aplicativo, não apenas um específico.
+                            val windows = NetworkAccessibilityService.execute("phone_window_list", emptyMap()).toString()
+                            val existingWindow = windows.lineSequence().any { line ->
+                                line.trim().startsWith("APP=$packageId ")
+                            }
+                            if (existingWindow) {
+                                val currentWindow = NetworkAccessibilityService.execute(
+                                    "phone_window_read", mapOf("package" to packageId)
+                                ).toString()
+                                result.success(mapOf(
+                                    "success" to true, "alreadyOpen" to true,
+                                    "windowMode" to true, "name" to resolved["name"],
+                                    "package" to packageId, "screen" to currentWindow
+                                ))
+                            } else if (call.argument<Boolean>("windowMode") == true) {
+                                val status = NetworkAccessibilityService.execute(
+                                    "phone_open_app_window", mapOf("package" to packageId)
+                                ).toString()
+                                val alreadyOpen = status.startsWith("JANELA_JA_ABERTA")
+                                val limited = status.startsWith("LIMITE_JANELAS_ATINGIDO")
+                                val failed = status.startsWith("ERRO:") || limited ||
+                                    status.startsWith("JANELA_FLUTUANTE_NAO_CONFIRMADA")
+                                result.success(mapOf(
+                                    "success" to (!failed || alreadyOpen),
+                                    "alreadyOpen" to alreadyOpen,
+                                    "dispatched" to (!limited && !alreadyOpen),
+                                    "windowMode" to true,
+                                    "name" to resolved["name"], "package" to packageId,
+                                    "result" to status, "error" to if (failed) status else null
+                                ))
+                            } else {
+                                // Não considerar sucesso só porque startActivity foi disparado.
+                                NetworkAccessibilityService.openAppAndRead(packageId) { screen ->
+                                    val opened = screen.startsWith("APP_ABERTO_TELA_DETECTADA") ||
+                                        screen.startsWith("APP_JA_ATIVO")
+                                    result.success(mapOf(
+                                        "success" to opened, "dispatched" to true,
+                                        "name" to resolved["name"], "package" to packageId,
+                                        "screen" to screen, "error" to if (opened) null else screen
+                                    ))
+                                }
+                            }
+                        } catch (e: Exception) {
                             result.success(mapOf(
-                                "success" to opened,
-                                "dispatched" to true,
-                                "name" to resolved["name"],
+                                "success" to false, "name" to resolved["name"],
                                 "package" to packageId,
-                                "screen" to screen,
-                                "error" to if (opened) null else screen
+                                "error" to (e.message ?: "Falha ao abrir ou reutilizar a janela do aplicativo.")
                             ))
                         }
                     }
