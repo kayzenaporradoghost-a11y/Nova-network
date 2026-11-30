@@ -140,13 +140,46 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     await _ensureSpeechInitialized();
   }
 
+  static const _floatingBubblePreferenceKey = 'network_floating_bubble_enabled_v1';
+
   Future<void> _ensureFloatingBubble() async {
-    if (!mounted || await Permission.microphone.status != PermissionStatus.granted) return;
+    if (!mounted) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!(prefs.getBool(_floatingBubblePreferenceKey) ?? true)) return;
+    if (await Permission.microphone.status != PermissionStatus.granted) return;
     const channel = MethodChannel('micro/runtime');
     try {
       final hasOverlay = await channel.invokeMethod<bool>('hasOverlayPermission') ?? false;
       if (hasOverlay) await channel.invokeMethod<bool>('startFloatingBubble');
     } catch (_) {}
+  }
+
+  Future<void> _setFloatingBubbleEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_floatingBubblePreferenceKey, enabled);
+    const channel = MethodChannel('micro/runtime');
+    try {
+      if (!enabled) {
+        await channel.invokeMethod<bool>('stopFloatingBubble');
+        return;
+      }
+      if (await Permission.microphone.status != PermissionStatus.granted) {
+        final status = await Permission.microphone.request();
+        if (status != PermissionStatus.granted) throw StateError('Permissão do microfone não concedida.');
+      }
+      final hasOverlay = await channel.invokeMethod<bool>('hasOverlayPermission') ?? false;
+      if (!hasOverlay) {
+        await channel.invokeMethod<bool>('requestOverlayPermission');
+        throw StateError('Autorize a sobreposição do NETWORK nas configurações do Android e volte ao app.');
+      }
+      await channel.invokeMethod<bool>('startFloatingBubble');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível ${enabled ? 'ativar' : 'desativar'} a bolinha: $e')));
+      if (enabled) {
+        await prefs.setBool(_floatingBubblePreferenceKey, false);
+      }
+      rethrow;
+    }
   }
 
   void _handleVoiceCommand(dynamic event) {
@@ -1178,7 +1211,7 @@ Future<void> _deleteConversation(String id) async {
       case WorkspaceSection.terminal: return TerminalWorkspace(manager: _ssh);
       case WorkspaceSection.browser: return const BrowserWorkspace();
       case WorkspaceSection.memory: return const MemoryWorkspace();
-      case WorkspaceSection.settings: return SettingsWorkspace(onModeChanged: (v) => setState(() => _executionMode = v), mode: _executionMode);
+      case WorkspaceSection.settings: return SettingsWorkspace(onModeChanged: (v) => setState(() => _executionMode = v), mode: _executionMode, onFloatingBubbleChanged: _setFloatingBubbleEnabled);
       case WorkspaceSection.connectors: return ConnectorsWorkspace(github: _github);
       case WorkspaceSection.agents: return const AgentsWorkspace();
       case WorkspaceSection.android: return const AndroidControlWorkspace();
@@ -1557,21 +1590,24 @@ class _MemoryWorkspaceState extends State<MemoryWorkspace> {
 }
 
 class SettingsWorkspace extends StatefulWidget {
-  const SettingsWorkspace({super.key, required this.mode, required this.onModeChanged});
+  const SettingsWorkspace({super.key, required this.mode, required this.onModeChanged, required this.onFloatingBubbleChanged});
   final String mode;
   final ValueChanged<String> onModeChanged;
+  final ValueChanged<bool> onFloatingBubbleChanged;
   @override State<SettingsWorkspace> createState() => _SettingsWorkspaceState();
 }
 class _SettingsWorkspaceState extends State<SettingsWorkspace> {
   late final TextEditingController _appName = TextEditingController(text: 'NET work');
-  bool _loading = true, _saving = false, _multiWindowEnabled = false;
+  bool _loading = true, _saving = false, _multiWindowEnabled = false, _floatingBubbleEnabled = true;
   static const _appearanceKey = 'network_void_appearance_v1';
   static const _multiWindowKey = 'network_multi_window_mode_v1';
+  static const _floatingBubbleKey = 'network_floating_bubble_enabled_v1';
   static const _colors = [VoidDesignSystem.neon, Color(0xFFE4E4E4), Color(0xFF8790A0), Color(0xFFC5A779)];
   @override void initState() { super.initState(); _load(); }
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
     _multiWindowEnabled = prefs.getBool(_multiWindowKey) ?? false;
+    _floatingBubbleEnabled = prefs.getBool(_floatingBubbleKey) ?? true;
     final raw = prefs.getString(_appearanceKey);
     if (raw != null) {
       try {
@@ -1601,6 +1637,14 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
     setState(() => _multiWindowEnabled = enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_multiWindowKey, enabled);
+  }
+  Future<void> _setFloatingBubbleEnabled(bool enabled) async {
+    setState(() => _floatingBubbleEnabled = enabled);
+    try {
+      await widget.onFloatingBubbleChanged(enabled);
+    } catch (_) {
+      if (mounted) setState(() => _floatingBubbleEnabled = false);
+    }
   }
   Future<void> _save() async {
     setState(() => _saving = true);
@@ -1688,7 +1732,18 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       ])),
       const Divider(height: 1),
       Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _sectionTitle('Janelas de aplicativos', '05'),
+        _sectionTitle('Assistente flutuante', '05'),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Exibir bolinha flutuante', style: TextStyle(fontSize: 11)),
+          subtitle: const Text('Mostra ou oculta a bolinha do NETWORK sobre outros aplicativos. Não altera a abertura de apps em janelas flutuantes.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
+          value: _floatingBubbleEnabled,
+          onChanged: _setFloatingBubbleEnabled,
+        ),
+      ])),
+      const Divider(height: 1),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _sectionTitle('Janelas de aplicativos', '06'),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text('Abrir em janelas flutuantes', style: TextStyle(fontSize: 11)),
