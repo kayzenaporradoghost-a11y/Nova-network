@@ -823,7 +823,14 @@ class ToolAgentService {
             result = await _channel.invokeMethod<dynamic>('phone_screen_read');
             break;
           case 'open_app':
-            final app = (args['app'] ?? args['package'] ?? '').toString();
+            // Os agentes podem enviar o identificador com nomes diferentes.
+            // Aceite todos os aliases comuns para não transformar app_name em string vazia.
+            final app = (args['app'] ?? args['app_name'] ?? args['appName'] ??
+                args['name'] ?? args['package'] ?? args['package_name'] ??
+                args['packageName'] ?? '').toString().trim();
+            if (app.isEmpty) {
+              throw ArgumentError('Nome/pacote do aplicativo ausente. Informe app, app_name ou package.');
+            }
             final windowMode = await _multiWindowModeEnabled();
             result = await _channel.invokeMethod<dynamic>('open_app_resolved',{'app':app,'windowMode':windowMode});
             break;
