@@ -788,8 +788,12 @@ class NetworkAccessibilityService : AccessibilityService() {
                 (wantsSearch && Regex("(^|[/_])search([/_]|$)|search_button").containsMatchIn(resourceId))
             )
             if (node.isVisibleToUser && node.isEnabled && (label.isNotEmpty() || iconSemanticMatch)) {
-                val exact = targets.any { label.equals(it, ignoreCase = true) } || iconSemanticMatch
-                val partial = !exact && targets.any { label.contains(it, ignoreCase = true) }
+                val normalizedLabel = normalizedUiText(label)
+                val exact = targets.any { normalizedLabel == normalizedUiText(it) } || iconSemanticMatch
+                val partial = !exact && targets.any {
+                    val normalizedTarget = normalizedUiText(it)
+                    normalizedTarget.isNotBlank() && normalizedLabel.contains(normalizedTarget)
+                }
                 if (exact || partial) {
                     val actionNode = nearestClickable(node)
                     val resolvedAction = actionNode ?: node.takeIf { iconSemanticMatch }
@@ -814,11 +818,31 @@ class NetworkAccessibilityService : AccessibilityService() {
         collect(root, 0)
         val exactMatches = candidatesByAction.values.filter { it.exact }
         val matches = if (exactMatches.isNotEmpty()) exactMatches else candidatesByAction.values.toList()
-        // Never guess between distinct controls with the same visible label.
-        if (matches.size != 1) return false
+        if (matches.isEmpty()) return false
 
-        val selected = matches.single()
-        if (selected.confidence < 85) return false
+        // When labels repeat (for example a contact name in search results and
+        // in a filter chip), prefer the strongest clickable row, not the first
+        // text node. Keep ambiguity protection if two distinct controls score
+        // equally and both are equally actionable.
+        val ranked = matches.sortedByDescending { candidate ->
+            candidate.confidence +
+                (if (candidate.actionNode != null) 30 else 0) +
+                (if (candidate.actionNode?.viewIdResourceName?.contains("row", true) == true) 20 else 0) +
+                (if (candidate.matchNode.isEditable) -40 else 0)
+        }
+        val selected = ranked.first()
+        val selectedScore = selected.confidence +
+            (if (selected.actionNode != null) 30 else 0) +
+            (if (selected.actionNode?.viewIdResourceName?.contains("row", true) == true) 20 else 0) +
+            (if (selected.matchNode.isEditable) -40 else 0)
+        val tied = ranked.drop(1).any { candidate ->
+            candidate.confidence +
+                (if (candidate.actionNode != null) 30 else 0) +
+                (if (candidate.actionNode?.viewIdResourceName?.contains("row", true) == true) 20 else 0) +
+                (if (candidate.matchNode.isEditable) -40 else 0) == selectedScore
+        }
+        if (tied && matches.size > 1) return false
+        if (selected.confidence < 85 || selected.actionNode == null) return false
         if (selected.actionNode != null) {
             val actionNode = selected.actionNode
             if (actionNode.windowId != root.windowId ||
