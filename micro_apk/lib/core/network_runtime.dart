@@ -324,7 +324,7 @@ class ToolAgentService {
     final tools = [
     {'type':'function','function':{'name':'media_generate_video','description':'Abre o estúdio de geração de vídeo integrado ao NETWORK com o prompt já preenchido e inicia a geração usando Puter.js. Não exige chave de desenvolvedor; Puter pode solicitar autenticação e usa a cota/cobrança da conta do usuário. Use para pedidos de vídeo ou animação.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição completa do vídeo e movimentos desejados.'}},'required':['prompt']}}},
     {'type':'function','function':{'name':'media_generate_image','description':'Gera uma imagem real a partir de texto. Tenta primeiro AI Horde anônimo; se falhar, alterna para Vexa AI (gateway público de imagem). Baixa e salva o arquivo no armazenamento local do NETWORK. Nenhum dos dois exige chave pessoal; disponibilidade e limites variam. Use quando o usuário pedir para criar/desenhar/gerar uma imagem.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição detalhada da imagem.'},'width':{'type':'integer','enum':[256,384,512]},'height':{'type':'integer','enum':[256,384,512]}},'required':['prompt']}}},
-    {'type':'function','function':{'name':'agent_consult','description':'Consulta em paralelo especialistas relevantes do catálogo de 130, sem teto artificial de consultas. Use somente quando a tarefa for complexa e opiniões técnicas independentes melhorarem a resposta. Os especialistas analisam e recomendam; não executam ações. Você continua responsável pela decisão final. Escolha os IDs exibidos no catálogo contextual.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':130,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
+    {'type':'function','function':{'name':'agent_consult','description':'Consulta em paralelo até 2 especialistas do catálogo de 130. Use somente quando a tarefa for complexa e opiniões técnicas independentes melhorarem a resposta. Use somente quando a tarefa for complexa e opiniões técnicas independentes melhorarem a resposta. Os especialistas analisam e recomendam; não executam ações. Você continua responsável pela decisão final. Escolha os IDs exibidos no catálogo contextual.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':2,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
     {'type':'function','function':{'name':'agent_performance_report','description':'Retorna métricas de latência p50/p95 coletadas neste processo: eventos de Acessibilidade, inferência, especialistas e ferramentas.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'memory_list','description':'Lista as notas persistentes do usuário no NETWORK. Consulte antes de repetir decisões ou iniciar trabalhos em andamento.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'memory_search','description':'Busca contexto, decisões e histórico nas notas persistentes do NETWORK.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
@@ -1313,14 +1313,14 @@ class ToolAgentService {
 
   Future<Map<String,dynamic>> _consultSpecialists(Map<String,dynamic> args, void Function(String) onProgress) async {
     final ids = (args['specialists'] as List? ?? const []).map((value) => value.toString()).toSet().toList();
-    if (ids.isEmpty || ids.length > AgentOrchestrator.all.length) throw ArgumentError('Lista de especialistas inválida.');
+    if (ids.isEmpty || ids.length > 2) throw ArgumentError('Escolha de 1 a 2 especialistas distintos.');
     final profiles = ids.map(AgentOrchestrator.find).toList();
     if (profiles.any((profile) => profile == null)) {
       final invalid = ids.where((id) => AgentOrchestrator.find(id) == null).join(', ');
       throw ArgumentError('Especialista não encontrado no catálogo: $invalid');
     }
     final task = args['task']?.toString().trim() ?? '';
-    if (task.isEmpty) throw ArgumentError('Tarefa do especialista vazia.');
+    if (task.isEmpty || task.length > 12000) throw ArgumentError('Tarefa do especialista vazia ou muito longa.');
     final context = args['context']?.toString() ?? '';
     final endpoint = await ai.endpoint, model = await ai.model, token = await ai.apiKey;
     onProgress('Consultando ${profiles.length} especialistas em paralelo');
@@ -1536,9 +1536,9 @@ class ToolAgentService {
     }
     if (taskNeedsSpecialists) {
       final specialistRoutingLatency = Stopwatch()..start();
-      final specialistDirectory = AgentOrchestrator.directoryFor(prompt, limit:AgentOrchestrator.all.length);
+      final specialistDirectory = AgentOrchestrator.directoryFor(prompt, limit:5);
       AgentPerformanceMetrics.record('agents.local_routing', specialistRoutingLatency.elapsed);
-      messages.add({'role':'system','content':'CATÁLOGO DE ESPECIALISTAS (use todos os especialistas relevantes quando isso melhorar a tarefa; sem teto artificial de consultas):\n$specialistDirectory\nEspecialistas apenas aconselham; você continua coordenando e executando. Para tarefa simples/urgente não delegue. Em tarefas complexas, consulte quantos especialistas forem realmente úteis, em paralelo, incorpore suas análises e resolva divergências antes de agir. Não trate o catálogo de perfis como se fossem 130 modelos independentes. Se métricas forem solicitadas, use agent_performance_report e apresente medições reais.'});
+      messages.add({'role':'system','content':'CATÁLOGO DE ESPECIALISTAS (catálogo amplo de 130 perfis; apresente somente os 5 mais relevantes para esta tarefa e consulte no máximo 2 em paralelo):\n$specialistDirectory\nEspecialistas apenas aconselham; você continua coordenando e executando. Para tarefa simples/urgente não delegue. Em tarefas complexas, consulte 1 ou 2 especialistas adequados somente se isso reduzir risco ou melhorar significativamente o resultado. Não convoque todos nem faça consultas em cascata. Não trate os 130 perfis como 130 modelos independentes. Se métricas forem solicitadas, use agent_performance_report e apresente medições reais.'});
     } else {
       messages.add({'role':'system','content':'Especialistas estão disponíveis via agent_consult, mas não consulte em tarefa simples ou urgente. Delegue apenas se reduzir risco ou melhorar significativamente o resultado.'});
     }
