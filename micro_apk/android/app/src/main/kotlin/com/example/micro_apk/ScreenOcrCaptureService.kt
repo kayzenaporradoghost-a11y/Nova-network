@@ -129,6 +129,7 @@ class ScreenOcrCaptureService : Service() {
             if (reader == null) attachCaptureSurface()
         } catch (error: Exception) {
             receiver = null
+            detachCaptureSurface()
             nextReceiver.send(Activity.RESULT_CANCELED, Bundle().apply {
                 putString("error", error.message ?: "Não foi possível reativar a captura.")
             })

@@ -104,12 +104,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (prefs.getBool(runtimePermissionKey) != true) {
       // Solicita as permissões comuns declaradas no manifesto no primeiro acesso.
       await <Permission>[
-        Permission.camera,
         Permission.microphone,
-        Permission.contacts,
-        Permission.storage,
-        Permission.photos,
-        Permission.videos,
         Permission.notification,
       ].request();
       await prefs.setBool(runtimePermissionKey, true);
