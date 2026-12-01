@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.app.AppOpsManager
+import android.app.AlertDialog
 import java.text.Normalizer
 import java.util.Locale
 import android.content.Intent
@@ -29,6 +30,32 @@ import io.flutter.plugin.common.EventChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            window.decorView.post {
+                val prefs = getSharedPreferences("network_first_run_permissions", Context.MODE_PRIVATE)
+                if (!prefs.getBoolean("keyboard_prompt_shown", false)) {
+                    val component = ComponentName(this, NetworkEnterImeService::class.java).flattenToString()
+                    val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_INPUT_METHODS).orEmpty()
+                    val selected = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty()
+                    if (!enabled.split(':').any { it.equals(component, true) } || !selected.equals(component, true)) {
+                        prefs.edit().putBoolean("keyboard_prompt_shown", true).apply()
+                        AlertDialog.Builder(this)
+                            .setTitle("Ativar teclado do NETWORK")
+                            .setMessage("Ative e selecione o teclado NETWORK agora. Isso é necessário para digitar e enviar teclas em outros aplicativos. O aviso será mostrado apenas uma vez.")
+                            .setPositiveButton("Configurar") { _, _ ->
+                                try { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) } catch (_: Exception) {}
+                            }
+                            .setNegativeButton("Agora não", null)
+                            .show()
+                    } else {
+                        prefs.edit().putBoolean("keyboard_prompt_shown", true).apply()
+                    }
+                }
+            }
+        }
+    }
     private val channel = "micro/runtime"
     @Volatile private var cachedInstalledApps: List<Map<String, Any>>? = null
     @Volatile private var installedAppsCacheAtMs = 0L
