@@ -336,7 +336,7 @@ class ToolAgentService {
     {'type':'function','function':{'name':'github_repositories','description':'Lista repositórios GitHub da conta conectada.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_open_app_and_read','description':'Abre o aplicativo e retorna sem bloquear. Se a opção Janelas flutuantes estiver ativada em Personalizar, o NETWORK solicita uma janela independente (limite de 5); caso contrário mantém a abertura normal.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_browser_search','description':'Dispara imediatamente a pesquisa no navegador padrão, sem esperar carregamento completo. Acompanhe a tela pelos eventos de Acessibilidade e interaja assim que o elemento necessário aparecer.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
-    {'type':'function','function':{'name':'phone_batch','description':'Executa ações Android sequenciais em UMA chamada. REGRA PRINCIPAL: se o alvo já estiver visível na tela atual, toque nele diretamente; não pesquise, não abra foto/perfil e não explore menus antes do toque. Para contato visível, toque na linha da conversa, confira o cabeçalho e siga ao campo de mensagem. Só use busca se uma leitura atualizada confirmar que o alvo não está visível. Não faça leituras ou verificações redundantes. PREFIRA esta ferramenta para sequências previsíveis sem nova inferência entre cada toque/digitação. Ações aceitas: tap_text, tap, long_press, swipe, wait_for_text, type_text, focus_input, scroll, press_back, home, recents, notifications, quick_settings, power_dialog, lock_screen, take_screenshot, split_screen, read_screen, open_app, browser_search e ferramentas de janela. Prefira rótulos acessíveis; use coordenadas apenas se a tela/OCR atual mostrar claramente a posição e nunca para ações sensíveis sem autorização. Use wait_for_text somente quando o elemento ainda não estiver presente. Agrupe ações com dependências claras usando os rótulos observados; não faça uma chamada separada do modelo para cada passo mecânico. A execução para no primeiro erro e retorna a tela atual ao final. Envio/publicação é permitido quando o usuário solicitou explicitamente e destinatário/conteúdo estão claros; não peça confirmação redundante. Pagamentos, transferências, compras, exclusões e concessões de permissões exigem autorização específica e nunca entram no lote.','parameters':{'type':'object','properties':{'actions':{'type':'array','minItems':1,'items':{'type':'object','properties':{'tool':{'type':'string','enum':['tap_text','tap','long_press','swipe','type_text','focus_input','scroll','press_back','home','recents','notifications','quick_settings','power_dialog','lock_screen','take_screenshot','split_screen','read_screen','open_app','browser_search','open_app_window','list_windows','window_read','window_tap_text','window_type_text','window_scroll']},'args':{'type':'object'}},'required':['tool','args']}}},'required':['actions']}}},
+    {'type':'function','function':{'name':'phone_batch','description':'Executa ações Android sequenciais em UMA chamada. REGRA PRINCIPAL: se o alvo já estiver visível na tela atual, toque nele diretamente; não pesquise, não abra foto/perfil e não explore menus antes do toque. Para contato visível, toque na linha da conversa, confira o cabeçalho e siga ao campo de mensagem. Só use busca se uma leitura atualizada confirmar que o alvo não está visível. Não faça leituras ou verificações redundantes. PREFIRA esta ferramenta para sequências previsíveis sem nova inferência entre cada toque/digitação. Ações aceitas: tap_text, tap, long_press, swipe, wait_for_text, type_text, focus_input, scroll, press_back, home, recents, notifications, quick_settings, power_dialog, lock_screen, take_screenshot, split_screen, read_screen, open_app, browser_search e ferramentas de janela. Prefira rótulos acessíveis; use coordenadas apenas se a tela/OCR atual mostrar claramente a posição e nunca para ações sensíveis sem autorização. Use wait_for_text somente quando o elemento ainda não estiver presente. Agrupe ações com dependências claras usando os rótulos observados; não faça uma chamada separada do modelo para cada passo mecânico. A execução para no primeiro erro e retorna a tela atual ao final. Envio/publicação é permitido quando o usuário solicitou explicitamente e destinatário/conteúdo estão claros; não peça confirmação redundante. Pagamentos, transferências, compras, exclusões e concessões de permissões exigem autorização específica e nunca entram no lote.','parameters':{'type':'object','properties':{'actions':{'type':'array','minItems':1,'items':{'type':'object','properties':{'tool':{'type':'string','enum':['tap_text','tap','long_press','swipe','type_text','focus_input','press_enter','scroll','press_back','home','recents','notifications','quick_settings','power_dialog','lock_screen','take_screenshot','split_screen','read_screen','open_app','browser_search','open_app_window','list_windows','window_read','window_tap_text','window_type_text','window_scroll']},'args':{'type':'object'}},'required':['tool','args']}}},'required':['actions']}}},
     {'type':'function','function':{'name':'phone_open_app','description':'Abre um aplicativo Android pelo pacote. Se Janelas flutuantes estiver ativada em Personalizar, solicita uma janela independente (até 5); caso contrário abre normalmente. WhatsApp: com.whatsapp; WhatsApp Business: com.whatsapp.w4b.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_open_app_window','description':'Abre um app em janela independente quando o sistema permitir. O gerenciador limita a no máximo 5 janelas independentes abertas. COMPATIBILIDADE ANDROID 10/SAMSUNG: o serviço de Acessibilidade tenta automaticamente abrir Recentes, tocar semanticamente no ícone do app e selecionar \'Abrir na exibição pop-up\' no menu One UI, sem coordenadas cegas. Depois confirme com phone_window_list. Se o menu não estiver exposto ou a janela não surgir, informe a falha claramente; não declare sucesso nem substitua silenciosamente por abertura em tela cheia. O usuário pode abrir manualmente o menu pop-up como alternativa. No Android 10, a automação da janela ativa funciona sem VirtualDisplay; janela independente depende do suporte One UI/multijanela. Nunca confunda execução com tela ativa com execução visual em segundo plano.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_list_apps','description':'Inventário de aplicativos instalados: nome humano, pacote e se possui lançador. Use para resolver nomes antes de abrir apps; não adivinhe pacotes.','parameters':{'type':'object','properties':{}}}},
@@ -350,6 +350,7 @@ class ToolAgentService {
     {'type':'function','function':{'name':'phone_swipe','description':'Desliza a tela de x1,y1 até x2,y2.','parameters':{'type':'object','properties':{'x1':{'type':'number'},'y1':{'type':'number'},'x2':{'type':'number'},'y2':{'type':'number'},'duration':{'type':'integer'}},'required':['x1','y1','x2','y2']}}},
     {'type':'function','function':{'name':'phone_focus_input','description':'Foca imediatamente o campo editável visível; se ainda não existir, aguarda eventos até aparecer. Sem prazo artificial; interrompível pelo usuário.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_type_text','description':'Digita texto no campo atualmente focado no Android.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
+    {'type':'function','function':{'name':'phone_press_enter','description':'Pressiona a ação do teclado Android: Enter, Pesquisar, Ir, Enviar ou Concluído.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_scroll','description':'Rola a tela para cima ou para baixo.','parameters':{'type':'object','properties':{'direction':{'type':'string','enum':['up','down']}},'required':['direction']}}},
     {'type':'function','function':{'name':'phone_press_back','description':'Executa a ação Voltar do Android.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_window_list','description':'Lista todas as janelas de aplicativos que o serviço de Acessibilidade consegue enxergar, incluindo pacote, ID, foco e limites. Use para confirmar quais apps realmente estão em janelas independentes.','parameters':{'type':'object','properties':{}}}},
@@ -741,8 +742,13 @@ class ToolAgentService {
       final raw = actions[index];
       if (raw is! Map) throw FormatException('Ação ${index + 1} inválida.');
       final step = Map<String,dynamic>.from(raw);
-      final name = step['tool']?.toString() ?? '';
-      final args = Map<String,dynamic>.from((step['args'] as Map?) ?? const {});
+      // Compatibilidade com agentes antigos e novos: {action:'open_app', app:'Chrome'}
+      // e {tool:'open_app', args:{app:'Chrome'}} passam pelo mesmo executor.
+      final name = (step['tool'] ?? step['action'] ?? step['name'] ?? '').toString();
+      final rawArgs = step['args'];
+      final args = rawArgs is Map
+          ? Map<String,dynamic>.from(rawArgs)
+          : <String,dynamic>{...step}..remove('tool')..remove('action')..remove('name')..remove('args');
       dynamic result;
       try {
         switch (name) {
@@ -793,6 +799,9 @@ class ToolAgentService {
             break;
           case 'focus_input':
             result = await _channel.invokeMethod<dynamic>('phone_focus_input',{'timeoutMs':0});
+            break;
+          case 'press_enter':
+            result = await _channel.invokeMethod<dynamic>('phone_press_enter');
             break;
           case 'scroll':
             result = await _channel.invokeMethod<dynamic>('phone_scroll',{'direction':args['direction']?.toString() ?? 'down'});
@@ -1007,7 +1016,12 @@ class ToolAgentService {
     }
     if (name == 'open_feature') return 'Recurso interno mantido no fluxo do chat; não vou abrir painel separado.';
     if (name == 'github_repositories') return github.repositories();
-    if (name == 'phone_batch') return _executePhoneBatch(List<dynamic>.from(args['actions'] as List));
+    if (name == 'phone_batch') {
+      final rawActions = args['actions'];
+      if (rawActions is! List) throw FormatException('phone_batch recebeu actions fora do formato de lista.');
+      return _executePhoneBatch(List<dynamic>.from(rawActions));
+    }
+    if (name == 'phone_press_enter') return _channel.invokeMethod<dynamic>('phone_press_enter');
     if (name == 'phone_open_app_and_read') {
       if (await _multiWindowModeEnabled()) {
         return _channel.invokeMethod<dynamic>('phone_open_app_window',{'package':args['package']});
