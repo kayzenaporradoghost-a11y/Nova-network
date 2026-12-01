@@ -1111,7 +1111,7 @@ class ToolAgentService {
       Uri.parse('https://vexa-ai.pages.dev/image'),
       headers: {'Content-Type':'application/json','Accept':'application/json'},
       body: jsonEncode({'prompt':prompt.trim(),'model':model}),
-    ).timeout(const Duration(seconds:90));
+    );
     if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw HttpException('Vexa AI imagem HTTP ${response.statusCode}: ${response.body}');
