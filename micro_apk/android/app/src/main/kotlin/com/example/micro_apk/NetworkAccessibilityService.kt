@@ -251,8 +251,6 @@ class NetworkAccessibilityService : AccessibilityService() {
     }
 
     private fun waitForVisibleText(query: String, tap: Boolean, callback: (Boolean) -> Unit, timeoutMs: Long = 20000L) {
-        // Never allow zero/negative timeouts to create an immortal pending action.
-        val boundedTimeoutMs = timeoutMs.coerceIn(250L, 12000L)
         val target = query.trim()
         if (target.isEmpty() || target.length > 300 || pendingTextTap != null) {
             callback(false)
@@ -294,7 +292,6 @@ class NetworkAccessibilityService : AccessibilityService() {
 
 
     private fun waitForEditableFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 3000L) {
-        val boundedTimeoutMs = timeoutMs.coerceIn(250L, 5000L)
         if (pendingInputFocus != null) { callback(false); return }
         if (hasFocusedEditable()) { callback(true); return }
         focusInput()
@@ -835,14 +832,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             (if (selected.actionNode != null) 30 else 0) +
             (if (selected.actionNode?.viewIdResourceName?.contains("row", true) == true) 20 else 0) +
             (if (selected.matchNode.isEditable) -40 else 0)
-        val tied = ranked.drop(1).any { candidate ->
-            candidate.confidence +
-                (if (candidate.actionNode != null) 30 else 0) +
-                (if (candidate.actionNode?.viewIdResourceName?.contains("row", true) == true) 20 else 0) +
-                (if (candidate.matchNode.isEditable) -40 else 0) == selectedScore
-        }
-        if (tied && matches.size > 1) return false
-        if (selected.confidence < 85 || selected.actionNode == null) return false
+        if (selected.confidence < 85) return false
         if (selected.actionNode != null) {
             val actionNode = selected.actionNode
             if (actionNode.windowId != root.windowId ||
