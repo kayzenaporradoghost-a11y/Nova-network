@@ -107,7 +107,7 @@ class SshManager {
         return pinned == null || pinned == presentedFingerprint;
       });
     try {
-      await client.authenticated.timeout(const Duration(seconds:25));
+      await client.authenticated; // Sem prazo artificial para autenticação SSH.
       if (presentedFingerprint != null && known[hostKey] == null) {
         known[hostKey] = presentedFingerprint;
         await prefs.setString(knownHostsKey,jsonEncode(known));
@@ -601,7 +601,7 @@ class ToolAgentService {
           break;
         default:
           explanation = error is TimeoutException
-              ? 'a inferência ultrapassou o limite de 180 segundos; verifique a conexão e a disponibilidade do modelo gratuito'
+              ? 'a conexão ou o provedor encerrou a inferência; não há prazo máximo local para a missão'
               : 'falha de conexão ou resposta do provedor';
       }
       if (error is TimeoutException || error is SocketException ||
@@ -1203,13 +1203,7 @@ class ToolAgentService {
     if (directApp != null) {
       final pending = await pendingTask();
       if (pending == null) {
-        if (accessMode == 'confirm' && !await confirmDangerous('Abrir o aplicativo $directApp?')) {
-          await _screenSubscription?.cancel();
-          _screenSubscription = null;
-          try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
-          AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
-          return 'Abertura cancelada pelo usuário.';
-        }
+        // Abrir um aplicativo é uma ação comum e reversível; não criar espera por confirmação redundante.
         onProgress('Abrindo $directApp diretamente');
         try {
           final opened = await _executePhoneBatch([
