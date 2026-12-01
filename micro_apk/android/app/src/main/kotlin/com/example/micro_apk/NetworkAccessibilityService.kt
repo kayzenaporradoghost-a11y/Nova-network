@@ -944,27 +944,33 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun typeText(text: String): Boolean {
         if (text.length > 5000) throw IllegalArgumentException("Texto excede 5000 caracteres.")
-        val root = rootInActiveWindow
-        val focused = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (focused == null) throw IllegalStateException("Nenhum campo editável está focado.")
-        if (!focused.isEditable || !focused.isVisibleToUser || !focused.isEnabled) {
-            throw IllegalStateException("O elemento focado não é editável.")
-        }
-        val focusedPackage = focused.packageName?.toString()
-        val rootPackage = root.packageName?.toString()
-        if (focusedPackage != null && rootPackage != null && focusedPackage != rootPackage) {
-            throw IllegalStateException("O campo focado pertence a outro aplicativo. O texto não foi digitado.")
-        }
-        val bundle = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-        val accepted = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
-        if (accepted) return true
-        // Última alternativa: colagem nativa por Acessibilidade, sem teclado auxiliar.
+        val root = rootInActiveWindow ?: throw IllegalStateException("Nenhuma janela Android está ativa.")
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("NETWORK", text))
-        if (!focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
-            throw IllegalStateException("O campo recusou ACTION_SET_TEXT e ACTION_PASTE. O texto não foi enviado.")
+
+        if (focused != null && focused.isEditable && focused.isVisibleToUser && focused.isEnabled) {
+            val focusedPackage = focused.packageName?.toString()
+            val rootPackage = root.packageName?.toString()
+            if (focusedPackage != null && rootPackage != null && focusedPackage != rootPackage) {
+                throw IllegalStateException("O campo focado pertence a outro aplicativo. O texto não foi digitado.")
+            }
+            val bundle = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)) return true
+            if (focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true
         }
-        return true
+
+        // Terminais como Termux nem sempre expõem um EditText. Tente a ação
+        // de colar no nó focado e na janela; o teclado padrão Samsung continua
+        // sendo aberto pelo toque normal do usuário/agente no terminal.
+        if (focused != null && focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true
+        if (root.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true
+        throw IllegalStateException(
+            "O aplicativo não expõe campo editável nem aceita colagem por Acessibilidade. " +
+            "Toque no campo/terminal para abrir o teclado Samsung e use a entrada própria do aplicativo."
+        )
     }
 
     private fun editFocusedText(operation: String): Boolean {
