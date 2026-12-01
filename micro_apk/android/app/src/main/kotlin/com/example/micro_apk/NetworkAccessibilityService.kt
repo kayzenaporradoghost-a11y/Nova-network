@@ -957,10 +957,7 @@ class NetworkAccessibilityService : AccessibilityService() {
 
         // Fallback for Android 10 and editors that do not expose ACTION_IME_ENTER.
         if (NetworkEnterImeService.sendKey("enter")) return true
-        val settingsIntent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        startActivity(settingsIntent)
-        throw IllegalStateException("Ative e selecione o teclado NETWORK nas configurações do Android para enviar teclas reais.")
+        throw IllegalStateException("Teclado NETWORK não está ativo/selecionado. Configure-o uma única vez na inicialização do app; esta execução não será redirecionada para as configurações.")
     }
 
     private fun typeText(text: String): Boolean {
