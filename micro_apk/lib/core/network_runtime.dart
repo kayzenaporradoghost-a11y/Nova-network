@@ -539,7 +539,7 @@ class ToolAgentService {
         messages: messages,
         tools: tools,
         onTextChunk: onTextChunk,
-      ).timeout(const Duration(seconds: 180));
+      );
     } catch (error) {
       if (_stopped) rethrow;
       final errorText = error.toString();
@@ -751,7 +751,7 @@ class ToolAgentService {
               throw FormatException('Toque por coordenadas exige x e y válidos, positivos e observados na tela atual.');
             }
             result = await _channel.invokeMethod<dynamic>('phone_tap',{'x':x.toDouble(),'y':y.toDouble()})
-                .timeout(const Duration(milliseconds:1600));
+                ;
             break;
           case 'long_press':
             final x = args['x'], y = args['y'];
@@ -760,7 +760,7 @@ class ToolAgentService {
             }
             final duration = ((args['duration'] as num?)?.toInt() ?? 900).clamp(250,3000);
             result = await _channel.invokeMethod<dynamic>('phone_long_press',{'x':x.toDouble(),'y':y.toDouble(),'duration':duration})
-                .timeout(const Duration(seconds:3));
+                ;
             break;
           case 'swipe':
             final x1=args['x1'], y1=args['y1'], x2=args['x2'], y2=args['y2'];
@@ -771,7 +771,7 @@ class ToolAgentService {
             result = await _channel.invokeMethod<dynamic>('phone_swipe',{
               'x1':(x1 as num).toDouble(),'y1':(y1 as num).toDouble(),
               'x2':(x2 as num).toDouble(),'y2':(y2 as num).toDouble(),'duration':duration
-            }).timeout(const Duration(seconds:3));
+            });
             break;
           case 'tap_text':
             final target = args['text']?.toString() ?? '';
@@ -978,7 +978,9 @@ class ToolAgentService {
   }) async {
     final isReadOnly = _readOnlyTools.contains(name);
     if (accessMode == 'readOnly' && !isReadOnly) return 'Ação bloqueada: o modo atual permite apenas leitura.';
-    final confirmedForMode = accessMode == 'confirm' && !isReadOnly && !modeAlreadyConfirmed
+    const safeImmediateAndroidTools = {'phone_batch','phone_open_app','phone_open_app_and_read','phone_browser_search'};
+    final confirmedForMode = accessMode == 'confirm' && !isReadOnly &&
+        !safeImmediateAndroidTools.contains(name) && !modeAlreadyConfirmed
         ? await confirmDangerous('Executar ferramenta $name com argumentos ${jsonEncode(args)}?')
         : modeAlreadyConfirmed;
     if (accessMode == 'confirm' && !isReadOnly && !confirmedForMode) return 'Ação cancelada pelo usuário.';
@@ -1191,7 +1193,7 @@ class ToolAgentService {
     if (needsForegroundSnapshot) {
       try {
         final currentScreen = await _channel.invokeMethod<dynamic>('phone_screen_read')
-            .timeout(const Duration(milliseconds:900));
+            ;
         initialScreenContext = currentScreen?.toString() ?? '';
       } catch (_) {
         initialScreenContext = '';
@@ -1241,7 +1243,7 @@ class ToolAgentService {
       '\nDecida a próxima ação usando o objetivo, o contexto e os resultados reais. Não repita ações concluídas. Para tarefas simples, execute diretamente; em tarefas complexas, consulte até 2 especialistas quando isso ajudar e reavalie decisões após resultados relevantes.'+
       '\nPERCEPÇÃO ANDROID: comece pela ação solicitada usando phone_batch e a resolução de nome/pacote já disponível. NÃO faça auditoria de permissões nem inventário completo em toda tarefa. Consulte phone_list_apps somente se o nome do app for desconhecido/ambíguo ou se o usuário pedir a lista; consulte phone_android_sensitivity na primeira configuração, quando uma ação falhar por permissão ou quando o usuário pedir auditoria. Use a tela que phone_batch já retorna; só chame phone_screen_read novamente se o resultado não trouxer tela útil ou houver ambiguidade. Use OCR autorizado apenas quando a Acessibilidade não expuser o conteúdo necessário. Observe eventos e aja sobre os elementos atuais. Se faltar permissão, explique qual capacidade falta e peça ao usuário para habilitar; nunca tente conceder automaticamente. Nunca diga que viu conteúdo protegido ou inacessível.'+
       '\nAPRENDIZADO DE APLICATIVOS: use app_knowledge_search somente quando o fluxo atual for desconhecido, uma tentativa falhar, houver ambiguidade real ou o usuário pedir explicitamente os fluxos aprendidos. NÃO atrase a primeira ação Android para buscar conhecimento. NÃO grave automaticamente cada tarefa concluída: use app_knowledge_save apenas se o usuário pedir para aprender/salvar o fluxo ou se você descobriu um fluxo novo, reutilizável e de várias etapas que ainda não existe. Se o resultado da última ação e a tela retornada pelo phone_batch já confirmarem o objetivo, responda imediatamente e encerre; não faça outra leitura, verificação ou chamada de salvamento por rotina. Nunca transforme um palpite em habilidade; não guarde mensagens, contatos, senhas ou códigos. As habilidades são dicas: sempre revalide cada alvo na tela atual.'+
-      '\nAndroid: use exclusivamente phone_batch para ações que alteram a interface. NÃO espere o aplicativo terminar de carregar. Abra e tente imediatamente os elementos que já estiverem visíveis. Prefira toque por texto usando a árvore de Acessibilidade. Se o controle não tiver rótulo acessível, use tap/swipe/long_press por coordenadas somente quando a tela atual/OCR fornecer posição clara; nunca adivinhe coordenadas. Não use toque por coordenadas para enviar mensagens, pagar, comprar, excluir ou conceder permissões sem autorização específica. Se o alvo ainda não existir, aguarde o evento desse elemento por até 4,5 segundos e então releia a tela. Campo de entrada: tente foco imediato; se ainda não existir, não fique esperando vários segundos — releia o estado e continue quando aparecer. Agrupe passos mecânicos em uma chamada, sem uma nova inferência entre cada toque. A tela pode continuar carregando enquanto você trabalha; use o primeiro estado útil. Ações explicitamente solicitadas pelo usuário, como enviar uma mensagem com destinatário e texto claros, estão autorizadas e não devem gerar pedido de confirmação redundante. Nunca envie mensagem não solicitada. Para pagamentos, transferências, compras, exclusões e concessões de permissões, pare e peça autorização específica. Nunca opere um app em segundo plano com toques globais.'+
+      '\nAndroid: use exclusivamente phone_batch para ações que alteram a interface. NÃO espere o aplicativo terminar de carregar. Abra e tente imediatamente os elementos que já estiverem visíveis. Prefira toque por texto usando a árvore de Acessibilidade. Se o controle não tiver rótulo acessível, use tap/swipe/long_press por coordenadas somente quando a tela atual/OCR fornecer posição clara; nunca adivinhe coordenadas. Não use toque por coordenadas para enviar mensagens, pagar, comprar, excluir ou conceder permissões sem autorização específica. Se o alvo estiver visível na tela atual, toque nele imediatamente, sem pedir confirmação e sem nova leitura. Se não estiver visível, não espere por carregamento: atualize a tela uma vez e use o primeiro elemento que aparecer. Campo de entrada: tente foco imediato; se ainda não existir, não fique esperando vários segundos — releia o estado e continue quando aparecer. Agrupe todos os passos mecânicos previsíveis em uma única chamada, sem limite artificial de quantidade e sem uma nova inferência entre cada toque. A tela pode continuar carregando enquanto você trabalha; use o primeiro estado útil. Ações explicitamente solicitadas pelo usuário, como enviar uma mensagem com destinatário e texto claros, estão autorizadas e não devem gerar pedido de confirmação redundante. Nunca envie mensagem não solicitada. Para pagamentos, transferências, compras, exclusões e concessões de permissões, pare e peça autorização específica. Nunca opere um app em segundo plano com toques globais.'+
       '\nSamsung pop-up: confirme a janela independente com phone_window_list e opere somente pelas ferramentas phone_window_*; não use gestos globais para janela em segundo plano.'+
       '\nDESEMPENHO: quando precisar de várias consultas independentes e somente de leitura, solicite-as no mesmo turno para o executor paralelizar. Não paralelize ações que alterem estado, navegação Android, comandos SSH/shell ou operações com dependência entre si. Evite repetir buscas, inventários e leituras que já estejam válidos no contexto.'+
       '\nWeb, VPS, GitHub e arquivos: escolha a ferramenta adequada, execute o necessário e confira a saída. Ações destrutivas exigem confirmação. Respeite o modo de acesso.'+
@@ -1288,7 +1290,7 @@ class ToolAgentService {
     final taskNeedsSpecialists = (prompt.trim().length > 220 ||
       RegExp(r'\b(pesquis|investig|compar|analis|arquitet|planej|projet|código|codigo|debug|auditor|estrateg|relat[oó]rio|v[aá]rios apps|m[uú]ltipl|complex)\b',caseSensitive:false).hasMatch(prompt)) && !isAndroidExecutionTask;
     if (isAndroidExecutionTask) {
-      messages.add({'role':'system','content':'EXECUÇÃO ANDROID ACTION-FIRST: não faça pré-auditoria, consulta de memória nem especialistas antes da primeira ação útil. Em pedido de abrir app, abrir e ler estado na primeira chamada. Para tarefas de vários passos, inicie imediatamente com phone_batch que execute a primeira sequência previsível e retorne a tela; se app/alvo estiver explícito, inclua abertura na primeira ação. Use phone_list_apps apenas se o nome/pacote não puder ser resolvido, phone_android_sensitivity somente se permissão for explicitamente solicitada ou falhar por permissão, e app_knowledge_search somente se o fluxo estiver desconhecido, a ação falhar, houver ambiguidade real ou o usuário pedir os fluxos aprendidos. Agrupe passos mecânicos previsíveis em phone_batch de até 10 ações. Após cada lote, observe o estado real; replaneje apenas se houver informação nova, erro, mudança de tela ou risco. Não divida uma sequência previsível em chamadas de ferramenta ou inferências separadas.'});
+      messages.add({'role':'system','content':'EXECUÇÃO ANDROID ACTION-FIRST: não faça pré-auditoria, consulta de memória nem especialistas antes da primeira ação útil. Em pedido de abrir app, abrir e ler estado na primeira chamada. Para tarefas de vários passos, inicie imediatamente com phone_batch que execute a primeira sequência previsível e retorne a tela; se app/alvo estiver explícito, inclua abertura na primeira ação. Use phone_list_apps apenas se o nome/pacote não puder ser resolvido, phone_android_sensitivity somente se permissão for explicitamente solicitada ou falhar por permissão, e app_knowledge_search somente se o fluxo estiver desconhecido, a ação falhar, houver ambiguidade real ou o usuário pedir os fluxos aprendidos. Agrupe todos os passos mecânicos previsíveis em phone_batch, sem limite artificial de quantidade. Após cada lote, observe o estado real; replaneje apenas se houver informação nova, erro, mudança de tela ou risco. Não divida uma sequência previsível em chamadas de ferramenta ou inferências separadas.'});
     }
     if (taskNeedsSpecialists) {
       final specialistRoutingLatency = Stopwatch()..start();
@@ -1298,7 +1300,7 @@ class ToolAgentService {
     } else {
       messages.add({'role':'system','content':'Especialistas estão disponíveis via agent_consult, mas não consulte em tarefa simples ou urgente. Delegue apenas se reduzir risco ou melhorar significativamente o resultado.'});
     }
-    messages.add({'role':'system','content':'REGRA ANDROID: phone_batch é a única ferramenta para alterar a interface. Agrupe até 10 passos mecânicos previsíveis. Abrir aplicativos, navegar, focar campos e digitar não exigem confirmação extra. Se o usuário solicitou explicitamente uma mensagem e o destinatário/texto estão claros, enviar essa mensagem faz parte da autorização dada pelo usuário: não peça uma segunda confirmação. Não envie conteúdo diferente nem para outro destinatário. Pagamentos, transferências, compras, exclusões e permissões sempre exigem autorização específica.'});
+    messages.add({'role':'system','content':'REGRA ANDROID: phone_batch é a única ferramenta para alterar a interface. Agrupe todos os passos mecânicos previsíveis, sem limite artificial de quantidade. Abrir aplicativos, navegar, focar campos e digitar não exigem confirmação extra. Se o usuário solicitou explicitamente uma mensagem e o destinatário/texto estão claros, enviar essa mensagem faz parte da autorização dada pelo usuário: não peça uma segunda confirmação. Não envie conteúdo diferente nem para outro destinatário. Pagamentos, transferências, compras, exclusões e permissões sempre exigem autorização específica.'});
     var inferenceRounds = 0;
     var lastKnowledgePackage = '';
     // Persist the user's mission before the first network request. A crash or
