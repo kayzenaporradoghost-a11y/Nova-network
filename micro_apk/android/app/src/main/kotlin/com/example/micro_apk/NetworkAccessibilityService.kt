@@ -174,6 +174,16 @@ class NetworkAccessibilityService : AccessibilityService() {
         if (pendingInputFocus != null) resolvePendingInputFocus()
     }
 
+    override fun onInterrupt() {
+        cancelPendingActions()
+    }
+
+    override fun onDestroy() {
+        cancelPendingActions()
+        if (active === this) active = null
+        super.onDestroy()
+    }
+
     private fun openAppAndReadWindow(packageName: String, callback: (String) -> Unit) {
         if (packageName.isBlank() || packageName.length > 200) { callback("ERRO: pacote inválido."); return }
         if (rootInActiveWindow?.packageName?.toString() == packageName) {
