@@ -939,6 +939,17 @@ class ToolAgentService {
               'x2':(x2 as num).toDouble(),'y2':(y2 as num).toDouble(),'duration':duration
             });
             break;
+          case 'drag':
+            final x1=args['x1'], y1=args['y1'], x2=args['x2'], y2=args['y2'];
+            if ([x1,y1,x2,y2].any((v) => v is! num || !v.isFinite || v < 0)) {
+              throw FormatException('Arrastar exige x1, y1, x2 e y2 válidos, positivos e observados na tela atual.');
+            }
+            final duration = ((args['duration'] as num?)?.toInt() ?? 700).clamp(150,5000);
+            result = await _channel.invokeMethod<dynamic>('phone_drag',{
+              'x1':(x1 as num).toDouble(),'y1':(y1 as num).toDouble(),
+              'x2':(x2 as num).toDouble(),'y2':(y2 as num).toDouble(),'duration':duration
+            });
+            break;
           case 'tap_text':
             final target = args['text']?.toString() ?? '';
             if (_isSendActionLabel(target) && !_userExplicitlyRequestedSend) {
