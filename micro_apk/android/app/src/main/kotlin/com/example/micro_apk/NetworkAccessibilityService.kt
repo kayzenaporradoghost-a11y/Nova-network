@@ -924,10 +924,12 @@ class NetworkAccessibilityService : AccessibilityService() {
         val selectedIme = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty()
         if (selectedIme.contains(NetworkEnterImeService::class.java.name)) return true
 
-        // IME setup is a one-time Android user choice; never switch keyboards silently.
-        val inputMethodManager = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-        inputMethodManager.showInputMethodPicker()
-        throw IllegalStateException("Enter real requer ativar e selecionar o teclado NETWORK uma vez nas configurações do Android.")
+        // Enabling an IME is a protected user choice. Open Android's keyboard
+        // settings so the user can enable NETWORK, then select it from the picker.
+        val settingsIntent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(settingsIntent)
+        throw IllegalStateException("Ative o teclado NETWORK nas configurações de teclado do Android e selecione-o para enviar Enter real no Android 10.")
     }
 
     private fun typeText(text: String): Boolean {
