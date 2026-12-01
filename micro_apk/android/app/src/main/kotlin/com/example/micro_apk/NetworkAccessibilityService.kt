@@ -445,7 +445,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             if (points.distinct().size == 1) lineTo(points.first().first + 0.1f, points.first().second + 0.1f)
         }
         val stroke = GestureDescription.StrokeDescription(path, 0, duration.coerceIn(50, 10000))
-        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureDescription.GestureResultCallback() {
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : AccessibilityService.GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) { super.onCompleted(gestureDescription) }
             override fun onCancelled(gestureDescription: GestureDescription?) { super.onCancelled(gestureDescription) }
         }, mainHandler)
