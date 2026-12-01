@@ -176,10 +176,16 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         cancelPendingActions()
+        pendingSamsungPopup?.let { mainHandler.removeCallbacks(it.timeout) }
+        pendingSamsungPopup = null
     }
 
     override fun onDestroy() {
         cancelPendingActions()
+        pendingSamsungPopup?.let { mainHandler.removeCallbacks(it.timeout) }
+        pendingSamsungPopup = null
+        screenEventPending?.let { mainHandler.removeCallbacks(it) }
+        screenEventPending = null
         if (active === this) active = null
         super.onDestroy()
     }
@@ -342,19 +348,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         return find(root, 0)
     }
 
-    override fun onInterrupt() {
-        pendingSamsungPopup?.let { mainHandler.removeCallbacks(it.timeout) }
-        pendingSamsungPopup = null
-    }
 
-    override fun onDestroy() {
-        pendingSamsungPopup?.let { mainHandler.removeCallbacks(it.timeout) }
-        pendingSamsungPopup = null
-        screenEventPending?.let { mainHandler.removeCallbacks(it) }
-        screenEventPending = null
-        if (active === this) active = null
-        super.onDestroy()
-    }
 
     private fun number(args: Map<String, Any?>, key: String, fallback: Float = 0f): Float =
         (args[key] as? Number)?.toFloat() ?: fallback
