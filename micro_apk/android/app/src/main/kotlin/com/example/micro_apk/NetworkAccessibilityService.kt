@@ -3,6 +3,8 @@ package com.example.micro_apk
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.app.ActivityOptions
 import android.net.Uri
 import android.content.pm.PackageManager
@@ -451,11 +453,13 @@ class NetworkAccessibilityService : AccessibilityService() {
                 val y = number(args, "y")
                 gesture(x, y, x, y, (args["duration"] as? Number)?.toLong() ?: 900L)
             }
-            "phone_swipe" -> gesture(
+            "phone_swipe", "phone_drag" -> gesture(
                 number(args, "x1"), number(args, "y1"),
                 number(args, "x2"), number(args, "y2"),
-                (args["duration"] as? Number)?.toLong() ?: 350L
+                (args["duration"] as? Number)?.toLong() ?: if (action == "phone_drag") 700L else 350L
             )
+            "phone_edit_action" -> editFocusedText(args["operation"]?.toString() ?: "")
+            "phone_key" -> pressKey(args["key"]?.toString() ?: "")
             "phone_focus_input" -> focusInput()
             "phone_type_text" -> typeText(args["text"]?.toString() ?: "")
             "phone_press_enter" -> pressEnter()
@@ -948,10 +952,58 @@ class NetworkAccessibilityService : AccessibilityService() {
         }
         val bundle = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         val accepted = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
-        if (!accepted) throw IllegalStateException("O Android recusou a inserção no campo focado. O texto não foi digitado.")
+        if (accepted) return true
+        // Fallback para terminais e editores sem ACTION_SET_TEXT: usa a colagem nativa.
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("NETWORK", text))
+        if (!focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
+            throw IllegalStateException("O campo recusou ACTION_SET_TEXT e ACTION_PASTE. O texto não foi enviado.")
+        }
         return true
     }
 
+    private fun editFocusedText(operation: String): Boolean {
+        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: throw IllegalStateException("Nenhum campo está focado.")
+        if (!focused.isEditable || !focused.isEnabled || !focused.isVisibleToUser) throw IllegalStateException("O elemento focado não é editável.")
+        return when (operation.lowercase()) {
+            "copy", "copiar" -> focused.performAction(AccessibilityNodeInfo.ACTION_COPY)
+            "cut", "recortar" -> focused.performAction(AccessibilityNodeInfo.ACTION_CUT)
+            "paste", "colar" -> focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            "select_all", "selecionar_tudo" -> focused.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, focused.text?.length ?: 0)
+            })
+            "clear", "limpar" -> focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+            })
+            else -> throw IllegalArgumentException("Operação de edição não suportada: " + operation)
+        }
+    }
+
+    private fun pressKey(key: String): Boolean = when (key.lowercase().replace("-", "_")) {
+        "enter", "return" -> pressEnter()
+        "back", "escape", "esc" -> performGlobalAction(GLOBAL_ACTION_BACK)
+        "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
+        "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+        "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+        "quick_settings" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+        "power" -> performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
+        "copy", "cut", "paste", "select_all" -> editFocusedText(key)
+        "delete", "backspace" -> {
+            val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: throw IllegalStateException("Nenhum campo está focado.")
+            if (!node.isEditable) throw IllegalStateException("O elemento focado não é editável.")
+            val value = node.text?.toString().orEmpty()
+            val start = node.textSelectionStart.coerceAtLeast(0)
+            val end = node.textSelectionEnd.coerceAtLeast(0)
+            val from = if (start != end) minOf(start, end) else (end - 1).coerceAtLeast(0)
+            val to = if (start != end) maxOf(start, end) else end
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value.removeRange(from.coerceAtMost(value.length), to.coerceAtMost(value.length)))
+            })
+        }
+        else -> throw IllegalArgumentException("Tecla não suportada por acessibilidade: " + key + ". Use um teclado Android autorizado para teclas físicas.")
+    }
 
     // Operações por janela usam nós da AccessibilityWindowInfo, sem gestos globais.
     private fun appWindowRoot(packageName: String, windowId: Int? = null): AccessibilityNodeInfo? {
