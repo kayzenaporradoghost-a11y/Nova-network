@@ -639,7 +639,7 @@ class ToolAgentService {
     // Read candidates concurrently instead of serially awaiting every file.
     final files = directory.listSync(followLinks:false).whereType<File>().toList()
       ..sort((a,b) => b.uri.pathSegments.last.compareTo(a.uri.pathSegments.last));
-    final candidates = files.take(60).toList();
+    final candidates = files;
     final terms = trimmed.toLowerCase().split(RegExp(r'[^a-z0-9À-ÿ]+')).where((e) => e.length > 2).toSet();
     final matches = <Map<String,dynamic>>[];
     final contents = await Future.wait(candidates.map((file) async {
@@ -655,9 +655,9 @@ class ToolAgentService {
       final byScore = (b['score'] as int).compareTo(a['score'] as int);
       return byScore != 0 ? byScore : (b['file'] as String).compareTo(a['file'] as String);
     });
-    return matches.take(4).map((item) {
+    return matches.map((item) {
       final content = item['content'] as String;
-      return {...item,'content':content.length > 1800 ? content.substring(0,1800) : content};
+      return {...item,'content':content};
     }).toList();
   }
 
@@ -1163,8 +1163,7 @@ class ToolAgentService {
 
   Future<Map<String,dynamic>> _generateHordeImage(String prompt,{int width=512,int height=512}) async {
     if (prompt.trim().isEmpty) throw ArgumentError('Descreva a imagem que deseja gerar.');
-    if (prompt.length > 2000) throw ArgumentError('O prompt da imagem excede 2000 caracteres.');
-    final base = 'https://aihorde.net/api/v2';
+        final base = 'https://aihorde.net/api/v2';
     final headers = {'apikey':'0000000000','Client-Agent':'NETWORK:3.2.1:android','Content-Type':'application/json'};
     final submit = await http.post(Uri.parse('$base/generate/async'),headers:headers,body:jsonEncode({
       'prompt':prompt.trim(),
@@ -1477,7 +1476,7 @@ class ToolAgentService {
           try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
           AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
           return ok
-              ? 'Abri $directApp e confirmei a janela acessível.\n${screen.length > 1200 ? screen.substring(0,1200) : screen}'
+              ? 'Abri $directApp e confirmei a janela acessível.\n$screen'
               : 'Não consegui confirmar a abertura de $directApp. Resultado real: ${jsonEncode(opened)}';
         } catch (error) {
           await _screenSubscription?.cancel();
@@ -1495,7 +1494,7 @@ class ToolAgentService {
         ? resumeMessages.map((m) => Map<String,dynamic>.from(m)).toList()
         : <Map<String,dynamic>>[
             {'role':'system','content':system},
-            ...history.skip(history.length > 16 ? history.length - 16 : 0).map((m)=>{'role':m['role'],'content':m['content']}),
+            ...history.map((m)=>{'role':m['role'],'content':m['content']}),
             {'role':'user','content':images.isEmpty ? prompt : <Map<String,dynamic>>[{'type':'text','text':prompt}, ...images.map((image)=>{'type':'image_url','image_url':{'url':'data:'+image['mime']!+';base64,'+image['base64']!}})]}
           ];
     if (initialScreenContext.trim().isNotEmpty) {
@@ -1524,9 +1523,9 @@ class ToolAgentService {
     }
     if (_stopped) throw StateError('Execução interrompida');
     final recentContext = messages.where((message) => message['role'] == 'user' || message['role'] == 'assistant')
-        .toList().reversed.take(8).map((message) {
+        .toList().reversed.map((message) {
           final value = message['content'];
-          return value is String ? value.substring(0, value.length > 1200 ? 1200 : value.length) : '';
+          return value is String ? value : '';
         }).join('\n');
     final availableTools = _availableTools('$prompt\n$recentContext');
     final isAndroidExecutionTask = AgentIntentRouter.isAndroidExecutionTask(prompt);
