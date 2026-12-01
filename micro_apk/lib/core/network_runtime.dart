@@ -1332,7 +1332,7 @@ class ToolAgentService {
       try {
         final specialistMessages = [
           {'role':'system','content':'Você é o especialista ${specialist.name}. ${specialist.guidance}\nAnalise somente a tarefa e o contexto fornecidos. Não execute ferramentas, não invente verificações e não assuma controle do usuário. Retorne riscos, fatos que precisam ser validados e uma recomendação objetiva em português.'},
-          {'role':'user','content':'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n$context'},
+          {'role':'user','content':'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n${context.length > 12000 ? context.substring(0,12000) : context}'},
         ];
         // Especialistas usam o provedor configurado pelo usuário. Não percorra
         // provedores públicos em cascata: isso triplica a latência e pode enviar
