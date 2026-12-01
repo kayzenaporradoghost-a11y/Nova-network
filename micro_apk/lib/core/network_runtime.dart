@@ -1536,10 +1536,20 @@ class ToolAgentService {
       if (_latestScreenEvent != null && _lastScreenRevisionSent != _screenRevision) {
         final event = _latestScreenEvent!;
         final currentPackage = event['package']?.toString() ?? '';
-        messages.add({'role':'system','content':'ATUALIZAÇÃO EM TEMPO REAL DA ACESSIBILIDADE (revisão $_screenRevision): pacote=$currentPackage; evento_origem=${event['event_source_package'] ?? ''}; tela=${event['screen'] ?? 'sem snapshot'}; janelas=${jsonEncode(event['windows'] ?? const [])}. Use este estado mais recente.'});
+        final liveScreenMessage = <String,dynamic>{
+          'role':'system',
+          'content':'ATUALIZAÇÃO EM TEMPO REAL DA ACESSIBILIDADE (revisão $_screenRevision): pacote=$currentPackage; evento_origem=${event['event_source_package'] ?? ''}; tela=${event['screen'] ?? 'sem snapshot'}; janelas=${jsonEncode(event['windows'] ?? const [])}. Use este estado mais recente.'
+        };
+        // Mantém apenas o snapshot mais recente para o contexto não crescer a cada evento.
+        final previousScreenMessage = messages.lastIndexWhere((item) =>
+            item['role'] == 'system' &&
+            item['content']?.toString().startsWith('ATUALIZAÇÃO EM TEMPO REAL DA ACESSIBILIDADE') == true);
+        if (previousScreenMessage >= 0) {
+          messages[previousScreenMessage] = liveScreenMessage;
+        } else {
+          messages.add(liveScreenMessage);
+        }
         if (currentPackage.isNotEmpty && currentPackage != lastKnowledgePackage) {
-          // Apenas registra o app atual. A busca de conhecimento fica sob decisão
-          // do agente quando houver fluxo desconhecido; não bloqueia toda navegação.
           lastKnowledgePackage = currentPackage;
         }
         _lastScreenRevisionSent = _screenRevision;
@@ -1557,15 +1567,13 @@ class ToolAgentService {
       final returnedCalls = (message['tool_calls'] as List?) ?? const [];
       final effectiveCalls = returnedCalls;
       final latestScreenPackage = _latestScreenEvent?['package']?.toString();
-      final packageChangedDuringInference = packageAtInferenceStart != null &&
-          latestScreenPackage != null &&
-          packageAtInferenceStart != latestScreenPackage;
+      final packageChangedDuringInference = packageAtInferenceStart != latestScreenPackage;
       final hasCoordinatePhoneAction = effectiveCalls.any((raw) {
         try {
           final call = Map<String,dynamic>.from(raw as Map);
           final function = Map<String,dynamic>.from(call['function'] as Map);
           final name = function['name']?.toString();
-          if (name == 'phone_tap' || name == 'phone_long_press' || name == 'phone_swipe') return true;
+          if (name == 'phone_tap' || name == 'phone_double_tap' || name == 'phone_long_press' || name == 'phone_swipe' || name == 'phone_drag') return true;
           if (name != 'phone_batch') return false;
           final rawArgs = function['arguments'];
           final args = jsonDecode(rawArgs is String ? rawArgs : '{}');
@@ -1573,7 +1581,7 @@ class ToolAgentService {
           return actions.any((item) {
             if (item is! Map) return false;
             final action = item['tool']?.toString();
-            return action == 'tap' || action == 'long_press' || action == 'swipe';
+            return action == 'tap' || action == 'double_tap' || action == 'long_press' || action == 'swipe' || action == 'drag';
           });
         } catch (_) {
           return true;

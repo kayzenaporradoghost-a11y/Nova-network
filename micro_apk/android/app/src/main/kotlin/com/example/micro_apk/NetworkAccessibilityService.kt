@@ -215,7 +215,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             startActivity(intent)
             callback("PESQUISA_DISPARADA: navegador acionado. Continue pela tela assim que os elementos necessários surgirem nos eventos de Acessibilidade.")
         } catch (error: Exception) {
-            cancelPendingWindowRead("ERRO AO ABRIR PESQUISA NO NAVEGADOR: ${error.message}")
+            callback("ERRO AO ABRIR PESQUISA NO NAVEGADOR: ${error.message}")
         }
     }
 
@@ -1214,6 +1214,8 @@ class NetworkAccessibilityService : AccessibilityService() {
                 // Recent Apps must be visible before tapping the app icon; never tap the
                 // foreground app itself as a fallback if One UI did not open Recents.
                 if (currentPackage == pending.packageName || currentPackage.isBlank()) return
+                val recentsPackages = setOf("com.sec.android.app.launcher", "com.android.launcher3", "com.google.android.apps.nexuslauncher", "com.android.systemui")
+                if (currentPackage !in recentsPackages) return
                 if (tapTextInRoot(root, pending.appLabel, allowScreenGesture = false)) {
                     pending.stage = 1
                 }
@@ -1258,7 +1260,7 @@ class NetworkAccessibilityService : AccessibilityService() {
                 pendingSamsungPopup = PendingSamsungPopup(packageName, appLabel, 0, timeout)
         // Impede que eventos tardios executem toques em uma tela que já não pertence à missão.
         mainHandler.postDelayed(timeout, 12_000L)
-                // Sem expiração artificial do fluxo pop-up; o estado é resolvido pelos eventos da interface.
+                // Os eventos conduzem a sequência; a expiração impede toques obsoletos.
                 startActivity(launch)
                 if (active === this && pendingSamsungPopup?.packageName == packageName) {
                     performGlobalAction(GLOBAL_ACTION_RECENTS)
