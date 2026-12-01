@@ -351,7 +351,6 @@ class ToolAgentService {
     {'type':'function','function':{'name':'phone_swipe','description':'Desliza a tela de x1,y1 até x2,y2.','parameters':{'type':'object','properties':{'x1':{'type':'number'},'y1':{'type':'number'},'x2':{'type':'number'},'y2':{'type':'number'},'duration':{'type':'integer'}},'required':['x1','y1','x2','y2']}}},
     {'type':'function','function':{'name':'phone_focus_input','description':'Foca imediatamente o campo editável visível; se ainda não existir, aguarda eventos até aparecer. Sem prazo artificial; interrompível pelo usuário.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_type_text','description':'Digita texto no campo atualmente focado no Android.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
-    {'type':'function','function':{'name':'phone_press_enter','description':'Não use. Para concluir envio/pesquisa, toque no botão visível correspondente do aplicativo.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_scroll','description':'Rola a tela para cima ou para baixo.','parameters':{'type':'object','properties':{'direction':{'type':'string','enum':['up','down']}},'required':['direction']}}},
     {'type':'function','function':{'name':'phone_press_back','description':'Executa a ação Voltar do Android.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_window_list','description':'Lista todas as janelas de aplicativos que o serviço de Acessibilidade consegue enxergar, incluindo pacote, ID, foco e limites. Use para confirmar quais apps realmente estão em janelas independentes.','parameters':{'type':'object','properties':{}}}},
@@ -998,9 +997,6 @@ class ToolAgentService {
           case 'focus_input':
             result = await _channel.invokeMethod<dynamic>('phone_focus_input',{'timeoutMs':0});
             break;
-          case 'press_enter':
-            result = await _channel.invokeMethod<dynamic>('phone_press_enter');
-            break;
           case 'scroll':
             result = await _channel.invokeMethod<dynamic>('phone_scroll',{'direction':args['direction']?.toString() ?? 'down'});
             break;
@@ -1219,7 +1215,6 @@ class ToolAgentService {
       if (rawActions is! List) throw FormatException('phone_batch recebeu actions fora do formato de lista.');
       return _executePhoneBatch(List<dynamic>.from(rawActions));
     }
-    if (name == 'phone_press_enter') return _channel.invokeMethod<dynamic>('phone_press_enter');
     if (name == 'phone_open_app_and_read') {
       if (await _multiWindowModeEnabled()) {
         return _channel.invokeMethod<dynamic>('phone_open_app_window',{'package':args['package']});
