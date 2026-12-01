@@ -937,7 +937,7 @@ class ToolAgentService {
             if (x is! num || y is! num || !x.isFinite || !y.isFinite || x < 0 || y < 0) {
               throw FormatException('Pressão longa exige x e y válidos, positivos e observados na tela atual.');
             }
-            final duration = ((args['duration'] as num?)?.toInt() ?? 900).clamp(250,3000);
+            final duration = ((args['duration'] as num?)?.toInt() ?? 900);
             result = await _channel.invokeMethod<dynamic>('phone_long_press',{'x':x.toDouble(),'y':y.toDouble(),'duration':duration})
                 ;
             break;
@@ -946,14 +946,14 @@ class ToolAgentService {
             if ([x1,y1,x2,y2].any((v) => v is! num || !v.isFinite || v < 0)) {
               throw FormatException('Deslize exige x1, y1, x2 e y2 válidos, positivos e observados na tela atual.');
             }
-            final duration = ((args['duration'] as num?)?.toInt() ?? 350).clamp(100,3000);
+            final duration = ((args['duration'] as num?)?.toInt() ?? 350);
             result = await _channel.invokeMethod<dynamic>('phone_swipe',{
               'x1':(x1 as num).toDouble(),'y1':(y1 as num).toDouble(),
               'x2':(x2 as num).toDouble(),'y2':(y2 as num).toDouble(),'duration':duration
             });
             break;
           case 'drag':
-            final duration = ((args['duration'] as num?)?.toInt() ?? 700).clamp(150,10000);
+            final duration = ((args['duration'] as num?)?.toInt() ?? 700);
             final rawPoints = args['points'];
             if (rawPoints is List && rawPoints.length >= 2) {
               final points = <List<double>>[];
@@ -965,7 +965,6 @@ class ToolAgentService {
                 }
                 points.add([(point[0] as num).toDouble(), (point[1] as num).toDouble()]);
               }
-              if (points.length > 100) throw FormatException('O caminho aceita no máximo 100 pontos.');
               result = await _channel.invokeMethod<dynamic>('phone_drag',{'points':points,'duration':duration});
             } else {
               final x1=args['x1'], y1=args['y1'], x2=args['x2'], y2=args['y2'];
