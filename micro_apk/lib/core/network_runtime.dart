@@ -238,6 +238,7 @@ class ToolAgentService {
   static const _channel = MethodChannel('micro/runtime');
   static const EventChannel _screenEvents = EventChannel('micro/screen_events');
   StreamSubscription<dynamic>? _screenSubscription;
+  Future<Map<String,dynamic>>? _screenOcrInFlight;
   int _screenRevision = 0;
   int _lastScreenRevisionSent = 0;
   Map<String,dynamic>? _latestScreenEvent;
@@ -686,7 +687,17 @@ class ToolAgentService {
     } finally { await recognizer.close(); try { if (await file.exists()) await file.delete(); } catch (_) {} }
   }
 
-  Future<Map<String,dynamic>> _captureAndReadScreen() async {
+  Future<Map<String,dynamic>> _captureAndReadScreen() {
+    final active = _screenOcrInFlight;
+    if (active != null) return active;
+    final pending = _captureAndReadScreenOnce();
+    _screenOcrInFlight = pending;
+    return pending.whenComplete(() {
+      if (identical(_screenOcrInFlight, pending)) _screenOcrInFlight = null;
+    });
+  }
+
+  Future<Map<String,dynamic>> _captureAndReadScreenOnce() async {
     final path = await _channel.invokeMethod<String>('phone_screen_ocr_capture');
     if (path == null || path.trim().isEmpty) {
       throw StateError('O Android não retornou o arquivo da captura de tela.');
