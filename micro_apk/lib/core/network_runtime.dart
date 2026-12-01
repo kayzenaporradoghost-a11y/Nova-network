@@ -798,13 +798,14 @@ class ToolAgentService {
   }
 
   Future<dynamic> _waitForPhoneText(String target) async {
-    final snapshot = await _readPhoneScreen();
-    final visible = _normalizeVisualLabel(jsonEncode(snapshot));
+    final current = _latestScreenEvent?['screen']?.toString() ?? '';
+    final snapshot = current.isNotEmpty
+        ? current
+        : (await _channel.invokeMethod<dynamic>('phone_screen_read'))?.toString() ?? '';
+    final visible = _normalizeVisualLabel(snapshot);
     final matches = target.split('|').map(_normalizeVisualLabel).where((v) => v.isNotEmpty);
-    if (matches.any((candidate) => visible.contains(candidate))) return true;
-    return _channel.invokeMethod<dynamic>('phone_wait_for_text', {
-      'text':target,'timeoutMs':0,
-    });
+    // Checagem instantânea; não mantém a execução presa aguardando um texto indefinidamente.
+    return matches.any((candidate) => visible.contains(candidate));
   }
 
   Future<dynamic> _tapPhoneText(String target) async {
@@ -1405,7 +1406,8 @@ class ToolAgentService {
       r'\b(whatsapp|telegram|instagram|facebook|messenger|chrome|youtube|gmail|outlook|configura[cç][oõ]es|telefone|mensagens)\b',
       caseSensitive:false,
     ).hasMatch(prompt) || AgentIntentRouter.simpleOpenApp(prompt) != null;
-    final needsForegroundSnapshot = isAndroidRequest && (
+    final directSystemControl = RegExp(r'\\b(volume|som|áudio|audio|silenciar)\\b',caseSensitive:false).hasMatch(prompt);
+    final needsForegroundSnapshot = isAndroidRequest && !directSystemControl && (
       resumeMessages != null ||
       !hasExplicitApp ||
       RegExp(r'\b(aqui|isso|esse|essa|esta|este|ele|ela|dele|dela|conversa atual|mensagem atual|tela atual|esse erro)\b',caseSensitive:false).hasMatch(prompt)

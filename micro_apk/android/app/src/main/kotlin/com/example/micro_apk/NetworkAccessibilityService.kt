@@ -197,14 +197,13 @@ class NetworkAccessibilityService : AccessibilityService() {
         if (currentPackage == packageName) { callback("APP_JA_ATIVO\\n${readScreen()}"); return }
         val launch = packageManager.getLaunchIntentForPackage(packageName)
         if (launch == null) { callback("ERRO: aplicativo não instalado ou sem atividade inicializável: $packageName"); return }
-        // Register the expected package BEFORE launching, otherwise a fast window event
-        // can arrive before the pending read exists and the agent will inspect the old app.
-        waitForPackageWindow(packageName, callback)
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             startActivity(launch)
+            // Retorna assim que o Android recebe a abertura; a tela chega pelo fluxo de eventos.
+            callback("APP_OPEN_DISPATCHED: $packageName")
         } catch (error: Exception) {
-            cancelPendingWindowRead("ERRO AO ABRIR APLICATIVO: ${error.message}")
+            callback("ERRO AO ABRIR APLICATIVO: ${error.message}")
         }
     }
     private fun openBrowserSearch(query: String, callback: (String) -> Unit) {
@@ -254,62 +253,32 @@ class NetworkAccessibilityService : AccessibilityService() {
         pending.callback(message)
     }
 
-    private fun waitForVisibleText(query: String, tap: Boolean, callback: (Boolean) -> Unit, timeoutMs: Long = 20000L) {
+    private fun waitForVisibleText(query: String, tap: Boolean, callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
         val target = query.trim()
-        if (target.isEmpty() || target.length > 300 || pendingTextTap != null) {
+        if (target.isEmpty() || target.length > 300) {
             callback(false)
             return
         }
-        val timeout = Runnable {
-            val pending = pendingTextTap
-            if (pending != null && pending.callback === callback) {
-                pendingTextTap = null
-                pending.callback(false)
-            }
-        }
-        pendingTextTap = PendingTextTap(target, callback, timeout, tap)
-        if (!resolvePendingTextTap()) { /* Mantém a ação pendente até o elemento surgir ou o usuário cancelar. */ }
+        val root = rootInActiveWindow
+        // Verificação instantânea; a próxima atualização chega pelos eventos da tela.
+        callback(root != null && if (tap) tapTextInRoot(root, target) else hasVisibleTextInRoot(root, target))
     }
 
     private fun cancelPendingActions(): Boolean {
         var cancelled = false
-        if (pendingWindowRead != null) {
-            cancelPendingWindowRead("EXECUÇÃO INTERROMPIDA PELO USUÁRIO")
-            cancelled = true
-        }
-        val pending = pendingTextTap
-        if (pending != null) {
-            pendingTextTap = null
-            mainHandler.removeCallbacks(pending.timeout)
-            pending.callback(false)
-            cancelled = true
-        }
-        val focus = pendingInputFocus
-        if (focus != null) {
-            pendingInputFocus = null
-            mainHandler.removeCallbacks(focus.timeout)
-            focus.callback(false)
+        val popup = pendingSamsungPopup
+        if (popup != null) {
+            pendingSamsungPopup = null
+            mainHandler.removeCallbacks(popup.timeout)
             cancelled = true
         }
         return cancelled
     }
 
 
-    private fun waitForEditableFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 3000L) {
-        if (pendingInputFocus != null) { callback(false); return }
-        if (hasFocusedEditable()) { callback(true); return }
-        focusInput()
-        if (hasFocusedEditable()) { callback(true); return }
-        lateinit var timeout: Runnable
-        timeout = Runnable {
-            val pending = pendingInputFocus
-            if (pending != null && pending.callback === callback) {
-                pendingInputFocus = null
-                pending.callback(false)
-            }
-        }
-        pendingInputFocus = PendingInputFocus(callback, timeout)
-        // Mantém o foco pendente até o campo editável surgir ou o usuário cancelar.
+    private fun waitForEditableFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
+        if (!hasFocusedEditable()) focusInput()
+        callback(hasFocusedEditable())
     }
 
     private fun resolvePendingInputFocus(): Boolean {
@@ -1325,6 +1294,8 @@ class NetworkAccessibilityService : AccessibilityService() {
                     if (pendingSamsungPopup?.packageName == packageName) pendingSamsungPopup = null
                 }
                 pendingSamsungPopup = PendingSamsungPopup(packageName, appLabel, 0, timeout)
+        // Impede que eventos tardios executem toques em uma tela que já não pertence à missão.
+        mainHandler.postDelayed(timeout, 12_000L)
                 // Sem expiração artificial do fluxo pop-up; o estado é resolvido pelos eventos da interface.
                 startActivity(launch)
                 if (active === this && pendingSamsungPopup?.packageName == packageName) {
