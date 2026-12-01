@@ -72,7 +72,7 @@ class NetworkWebTools {
         continue;
       }
       final bytes = BytesBuilder(copy: false);
-      await for (final chunk in streamed.stream.timeout(const Duration(seconds: 25))) {
+      await for (final chunk in streamed.stream) {
         if (bytes.length + chunk.length > _maxPageBytes) {
           throw const HttpException('Página excede o limite de leitura de 2 MB.');
         }
