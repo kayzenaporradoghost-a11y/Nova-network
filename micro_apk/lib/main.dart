@@ -91,12 +91,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
-      // Sair do app encerra a missão atual; ela não deve ressurgir ao reabrir.
-      if (_running) _stopAgent();
-      return;
-    }
     if (state == AppLifecycleState.resumed) {
       _verifyAccessibilitySetup();
       _ensureFloatingBubble();
