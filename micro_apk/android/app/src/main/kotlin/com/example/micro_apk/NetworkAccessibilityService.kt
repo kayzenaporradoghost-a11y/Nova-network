@@ -196,7 +196,7 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun waitForVisibleText(query: String, tap: Boolean, callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
         val target = query.trim()
-        if (target.isEmpty() || false) {
+        if (target.isEmpty()) {
             callback(false)
             return
         }
