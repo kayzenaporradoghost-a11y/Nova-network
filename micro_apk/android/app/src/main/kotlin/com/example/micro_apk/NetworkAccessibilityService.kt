@@ -359,7 +359,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             }
             "phone_edit_action" -> editFocusedText(args["operation"]?.toString() ?: "")
             "phone_key" -> pressKey(args["key"]?.toString() ?: "")
-            "phone_focus_input" -> focusInput()
+            "phone_focus_input" -> focusInput(args["purpose"]?.toString() ?: args["query"]?.toString() ?: "")
             "phone_type_text" -> typeText(args["text"]?.toString() ?: "")
             "phone_press_back" -> performGlobalAction(GLOBAL_ACTION_BACK)
             "phone_home" -> performGlobalAction(GLOBAL_ACTION_HOME)
@@ -626,7 +626,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             bounds.exactCenterX(), bounds.exactCenterY(), 90)
     }
 
-    private fun focusInput(): Boolean {
+    private fun focusInput(purpose: String = ""): Boolean {
         val root = rootInActiveWindow ?: return false
         fun currentFocusedEditable(): AccessibilityNodeInfo? {
             val currentRoot = rootInActiveWindow ?: return null
@@ -636,13 +636,40 @@ class NetworkAccessibilityService : AccessibilityService() {
         }
         if (currentFocusedEditable() != null) return true
 
-        val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Rect>>()
+        val intent = normalizedUiText(purpose)
+        val wantsSearch = Regex("\\b(pesquisa|pesquisar|busca|buscar|search|localizar|procurar)\\b").containsMatchIn(intent)
+        val wantsMessage = Regex("\\b(mensagem|message|chat|conversa)\\b").containsMatchIn(intent)
+        val candidates = mutableListOf<Triple<AccessibilityNodeInfo, Rect, Int>>()
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 24) return
+            if (depth > 28) return
             if (node.isVisibleToUser && node.isEnabled && node.isEditable) {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
-                if (!bounds.isEmpty) candidates += node to bounds
+                if (!bounds.isEmpty) {
+                    val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString().orEmpty() else ""
+                    val label = normalizedUiText(listOf(
+                        hint, node.text?.toString().orEmpty(),
+                        node.contentDescription?.toString().orEmpty(),
+                        node.viewIdResourceName.orEmpty()
+                    ).joinToString(" "))
+                    var score = 0
+                    if (wantsSearch) {
+                        if (Regex("\\b(search|pesquisa|pesquisar|busca|buscar|query)\\b").containsMatchIn(label)) score += 100
+                        if (Regex("\\b(search|query)\\b").containsMatchIn(node.viewIdResourceName.orEmpty().lowercase())) score += 70
+                        if (node.inputType and 0x0000000f == 1) score += 5
+                    } else if (wantsMessage) {
+                        if (Regex("\\b(mensagem|message|digite|escreva|chat)\\b").containsMatchIn(label)) score += 100
+                        if (node.inputType and 0x0000000f == 1) score += 5
+                    } else {
+                        if (hint.isNotBlank()) score += 15
+                        if (node.isFocused) score += 20
+                    }
+                    // Favor a usable, substantial field; do not blindly select the
+                    // bottom-most editable control when several unrelated fields exist.
+                    score += (bounds.width().coerceAtMost(1200) / 120)
+                    score += if (bounds.height() >= 36) 5 else 0
+                    candidates += Triple(node, bounds, score)
+                }
             }
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
@@ -650,13 +677,16 @@ class NetworkAccessibilityService : AccessibilityService() {
             }
         }
         collect(root, 0)
-        for ((node, _) in candidates.sortedByDescending { it.second.bottom }) {
-            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            if (currentFocusedEditable() != null) return true
-        }
-        // A ação de clique pode abrir o teclado e gerar um evento depois.
-        // Nunca declare foco só porque ACTION_CLICK/ACTION_FOCUS retornou true.
+        if (candidates.isEmpty()) return false
+        val ranked = candidates.sortedByDescending { it.third }
+        val selected = ranked.first()
+        // If intent is specific and multiple fields exist, require semantic evidence
+        // rather than focusing an arbitrary password/name/message field.
+        if ((wantsSearch || wantsMessage) && selected.third < 20) return false
+        val node = selected.first
+        if (!node.refresh() || !node.isVisibleToUser || !node.isEnabled || !node.isEditable) return false
+        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         return currentFocusedEditable() != null
     }
 
