@@ -251,6 +251,9 @@ class ToolAgentService {
     try { return Map<String,dynamic>.from(jsonDecode(raw) as Map); } catch (_) { return null; }
   }
 
+  Future<void> discardPendingTask() => _clearCheckpoint();
+
+
   Future<void> _saveCheckpoint(
     String prompt,
     List<Map<String,dynamic>> messages, {
@@ -306,8 +309,8 @@ class ToolAgentService {
     _stopped = true;
     for (final client in _specialistClients.toList()) { client.close(); }
     _specialistClients.clear();
-    // Interrupção manual pausa a tarefa: mantém prompt e histórico para retomada.
-    await _markCheckpointPaused();
+    // Interrupção encerra a missão; não deixar checkpoint para retomada automática.
+    await _clearCheckpoint();
     try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
     _activeClient?.close();
     _activeClient = null;
