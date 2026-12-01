@@ -324,7 +324,7 @@ class ToolAgentService {
     final tools = [
     {'type':'function','function':{'name':'media_generate_video','description':'Abre o estúdio de geração de vídeo integrado ao NETWORK com o prompt já preenchido e inicia a geração usando Puter.js. Não exige chave de desenvolvedor; Puter pode solicitar autenticação e usa a cota/cobrança da conta do usuário. Use para pedidos de vídeo ou animação.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição completa do vídeo e movimentos desejados.'}},'required':['prompt']}}},
     {'type':'function','function':{'name':'media_generate_image','description':'Gera uma imagem real a partir de texto. Tenta primeiro AI Horde anônimo; se falhar, alterna para Vexa AI (gateway público de imagem). Baixa e salva o arquivo no armazenamento local do NETWORK. Nenhum dos dois exige chave pessoal; disponibilidade e limites variam. Use quando o usuário pedir para criar/desenhar/gerar uma imagem.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição detalhada da imagem.'},'width':{'type':'integer','enum':[256,384,512]},'height':{'type':'integer','enum':[256,384,512]}},'required':['prompt']}}},
-    {'type':'function','function':{'name':'agent_consult','description':'Consulta em paralelo até 2 especialistas do catálogo de 130. Use somente quando a tarefa for complexa e opiniões técnicas independentes melhorarem a resposta. Os especialistas analisam e recomendam; não executam ações. Você continua responsável pela decisão final. Escolha os IDs exibidos no catálogo contextual.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':2,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
+    {'type':'function','function':{'name':'agent_consult','description':'Consulta em paralelo especialistas relevantes do catálogo de 130, sem teto artificial de consultas. Use somente quando a tarefa for complexa e opiniões técnicas independentes melhorarem a resposta. Os especialistas analisam e recomendam; não executam ações. Você continua responsável pela decisão final. Escolha os IDs exibidos no catálogo contextual.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':130,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
     {'type':'function','function':{'name':'agent_performance_report','description':'Retorna métricas de latência p50/p95 coletadas neste processo: eventos de Acessibilidade, inferência, especialistas e ferramentas.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'memory_list','description':'Lista as notas persistentes do usuário no NETWORK. Consulte antes de repetir decisões ou iniciar trabalhos em andamento.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'memory_search','description':'Busca contexto, decisões e histórico nas notas persistentes do NETWORK.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
@@ -566,7 +566,7 @@ class ToolAgentService {
       final transientHttpError = status == 408 || status == 425 ||
           status == 429 || status == 500 || status == 502 ||
           status == 503 || status == 504;
-      if ((transientNetworkError || transientHttpError) && status != 429 && retryCount < 2) {
+      if ((transientNetworkError || transientHttpError) && status != 429 && true) {
         final previousClient = _sessionClient;
         _sessionClient = http.Client();
         if (identical(_activeClient, previousClient)) _activeClient = null;
@@ -1121,7 +1121,7 @@ class ToolAgentService {
     final imageUrl = payload['proxy_url']?.toString();
     if (imageUrl == null || imageUrl.isEmpty) throw StateError('Vexa AI não retornou a URL da imagem.');
     if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
-    final image = await http.get(Uri.parse(imageUrl)).timeout(const Duration(seconds:45));
+    final image = await http.get(Uri.parse(imageUrl));
     if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
     if (image.statusCode != 200 || image.bodyBytes.isEmpty) throw HttpException('Falha ao baixar imagem Vexa (HTTP ${image.statusCode}).');
     final docs = await getApplicationDocumentsDirectory();
@@ -1171,7 +1171,7 @@ class ToolAgentService {
       'prompt':prompt.trim(),
       'params':{'n':1,'width':width.clamp(256,512),'height':height.clamp(256,512),'steps':20,'sampler_name':'k_euler_a'},
       'nsfw':false,'censor_nsfw':true,
-    })).timeout(const Duration(seconds:30));
+    }));
     if (submit.statusCode != 202 && submit.statusCode != 200) {
       throw HttpException('AI Horde não aceitou a imagem (HTTP ${submit.statusCode}): ${submit.body}');
     }
@@ -1183,19 +1183,19 @@ class ToolAgentService {
       if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
       await Future<void>.delayed(const Duration(seconds:2));
       if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
-      final check = await http.get(Uri.parse('$base/generate/check/$requestId'),headers:headers).timeout(const Duration(seconds:30));
+      final check = await http.get(Uri.parse('$base/generate/check/$requestId'),headers:headers);
       if (check.statusCode != 200) throw HttpException('AI Horde status HTTP ${check.statusCode}: ${check.body}');
       final state = jsonDecode(check.body) as Map<String,dynamic>;
       if (state['faulted'] == true) throw StateError('AI Horde marcou a geração como falha.');
       if (state['done'] == true) {
-        final result = await http.get(Uri.parse('$base/generate/status/$requestId'),headers:headers).timeout(const Duration(seconds:30));
+        final result = await http.get(Uri.parse('$base/generate/status/$requestId'),headers:headers);
         if (result.statusCode != 200) throw HttpException('AI Horde resultado HTTP ${result.statusCode}.');
         final payload = jsonDecode(result.body) as Map<String,dynamic>;
         final generations = (payload['generations'] as List?) ?? const [];
         if (generations.isEmpty || generations.first is! Map) throw StateError('AI Horde concluiu sem retornar imagem.');
         final imageUrl = (generations.first as Map)['img']?.toString();
         if (imageUrl == null || imageUrl.isEmpty) throw StateError('AI Horde não retornou URL da imagem.');
-        final imageResponse = await http.get(Uri.parse(imageUrl)).timeout(const Duration(seconds:45));
+        final imageResponse = await http.get(Uri.parse(imageUrl));
         if (imageResponse.statusCode != 200 || imageResponse.bodyBytes.isEmpty) throw HttpException('Falha ao baixar imagem gerada (HTTP ${imageResponse.statusCode}).');
         final docs = await getApplicationDocumentsDirectory();
         final directory = Directory('${docs.path}/NETWORK/Generated');
@@ -1315,14 +1315,14 @@ class ToolAgentService {
 
   Future<Map<String,dynamic>> _consultSpecialists(Map<String,dynamic> args, void Function(String) onProgress) async {
     final ids = (args['specialists'] as List? ?? const []).map((value) => value.toString()).toSet().toList();
-    if (ids.isEmpty || ids.length > 2) throw ArgumentError('Escolha de 1 a 2 especialistas distintos.');
+    if (ids.isEmpty || ids.length > AgentOrchestrator.all.length) throw ArgumentError('Lista de especialistas inválida.');
     final profiles = ids.map(AgentOrchestrator.find).toList();
     if (profiles.any((profile) => profile == null)) {
       final invalid = ids.where((id) => AgentOrchestrator.find(id) == null).join(', ');
       throw ArgumentError('Especialista não encontrado no catálogo: $invalid');
     }
     final task = args['task']?.toString().trim() ?? '';
-    if (task.isEmpty || task.length > 12000) throw ArgumentError('Tarefa do especialista vazia ou muito longa.');
+    if (task.isEmpty) throw ArgumentError('Tarefa do especialista vazia.');
     final context = args['context']?.toString() ?? '';
     final endpoint = await ai.endpoint, model = await ai.model, token = await ai.apiKey;
     onProgress('Consultando ${profiles.length} especialistas em paralelo');
@@ -1334,7 +1334,7 @@ class ToolAgentService {
       try {
         final specialistMessages = [
           {'role':'system','content':'Você é o especialista ${specialist.name}. ${specialist.guidance}\nAnalise somente a tarefa e o contexto fornecidos. Não execute ferramentas, não invente verificações e não assuma controle do usuário. Retorne riscos, fatos que precisam ser validados e uma recomendação objetiva em português.'},
-          {'role':'user','content':'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n${context.length > 12000 ? context.substring(0,12000) : context}'},
+          {'role':'user','content':'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n$context'},
         ];
         // Especialistas usam o provedor configurado pelo usuário. Não percorra
         // provedores públicos em cascata: isso triplica a latência e pode enviar
@@ -1538,9 +1538,9 @@ class ToolAgentService {
     }
     if (taskNeedsSpecialists) {
       final specialistRoutingLatency = Stopwatch()..start();
-      final specialistDirectory = AgentOrchestrator.directoryFor(prompt, limit:5);
+      final specialistDirectory = AgentOrchestrator.directoryFor(prompt, limit:AgentOrchestrator.all.length);
       AgentPerformanceMetrics.record('agents.local_routing', specialistRoutingLatency.elapsed);
-      messages.add({'role':'system','content':'CATÁLOGO DE ESPECIALISTAS (somente se trouxer benefício real; até 1–2 consultas paralelas):\n$specialistDirectory\nEspecialistas apenas aconselham; você continua coordenando e executando. Para tarefa simples/urgente não delegue. Em tarefas complexas, consulte 1–2 especialistas adequados, incorpore suas análises e resolva divergências antes de agir. Não trate o catálogo de perfis como se fossem 130 modelos independentes. Se métricas forem solicitadas, use agent_performance_report e apresente medições reais.'});
+      messages.add({'role':'system','content':'CATÁLOGO DE ESPECIALISTAS (use todos os especialistas relevantes quando isso melhorar a tarefa; sem teto artificial de consultas):\n$specialistDirectory\nEspecialistas apenas aconselham; você continua coordenando e executando. Para tarefa simples/urgente não delegue. Em tarefas complexas, consulte quantos especialistas forem realmente úteis, em paralelo, incorpore suas análises e resolva divergências antes de agir. Não trate o catálogo de perfis como se fossem 130 modelos independentes. Se métricas forem solicitadas, use agent_performance_report e apresente medições reais.'});
     } else {
       messages.add({'role':'system','content':'Especialistas estão disponíveis via agent_consult, mas não consulte em tarefa simples ou urgente. Delegue apenas se reduzir risco ou melhorar significativamente o resultado.'});
     }
