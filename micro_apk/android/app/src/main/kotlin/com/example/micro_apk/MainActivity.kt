@@ -122,7 +122,7 @@ class MainActivity : FlutterActivity() {
             return mapOf(
                 "success" to false,
                 "error" to if (matches.isEmpty()) "Nenhum aplicativo inicializável corresponde a '$appQuery'." else "Nome ambíguo; não abri nenhum aplicativo.",
-                "candidates" to matches.take(12).map { mapOf("name" to it["name"], "package" to it["package"]) }
+                "candidates" to matches.map { mapOf("name" to it["name"], "package" to it["package"]) }
             )
         }
         val chosen = matches.single()
