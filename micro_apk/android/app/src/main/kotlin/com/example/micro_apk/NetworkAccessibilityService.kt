@@ -496,7 +496,6 @@ class NetworkAccessibilityService : AccessibilityService() {
             "phone_key" -> pressKey(args["key"]?.toString() ?: "")
             "phone_focus_input" -> focusInput()
             "phone_type_text" -> typeText(args["text"]?.toString() ?: "")
-            "phone_press_enter" -> pressEnter()
             "phone_press_back" -> performGlobalAction(GLOBAL_ACTION_BACK)
             "phone_home" -> performGlobalAction(GLOBAL_ACTION_HOME)
             "phone_recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
@@ -943,16 +942,6 @@ class NetworkAccessibilityService : AccessibilityService() {
         return currentFocusedEditable() != null
     }
 
-    private fun pressEnter(): Boolean {
-        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (focused == null || !focused.isEditable || !focused.isVisibleToUser || !focused.isEnabled) {
-            throw IllegalStateException("Nenhum campo de texto ativo. Use o botão visível de enviar/pesquisar do aplicativo.")
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return true
-        throw IllegalStateException("Este Android não permite enviar Enter sem um teclado/IME auxiliar. Use o botão visível de enviar/pesquisar do aplicativo.")
-    }
-
     private fun typeText(text: String): Boolean {
         if (text.length > 5000) throw IllegalArgumentException("Texto excede 5000 caracteres.")
         val root = rootInActiveWindow
@@ -1016,7 +1005,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         val parts = normalized.split("+").filter { it.isNotBlank() }
         val keyName = parts.lastOrNull() ?: throw IllegalArgumentException("Tecla vazia.")
         val modifiers = parts.dropLast(1)
-        if (keyName == "enter" || keyName == "return") return pressEnter()
+        if (keyName == "enter" || keyName == "return") throw IllegalStateException("Use o botão visível de enviar/pesquisar do aplicativo.")
         if (keyName == "escape" || keyName == "esc") return performGlobalAction(GLOBAL_ACTION_BACK)
         if (keyName == "delete" || keyName == "backspace") {
             val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
