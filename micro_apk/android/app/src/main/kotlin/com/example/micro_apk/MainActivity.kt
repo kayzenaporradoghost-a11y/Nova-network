@@ -196,20 +196,29 @@ class MainActivity : FlutterActivity() {
 
     private fun setMediaVolume(args: Map<*, *>): Map<String, Any?> {
         val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val stream = AudioManager.STREAM_MUSIC
+        val streamName = args["stream"]?.toString()?.trim()?.lowercase() ?: "media"
+        val stream = when (streamName) {
+            "media", "music", "mídia", "midia" -> AudioManager.STREAM_MUSIC
+            "ring", "ringer", "toque", "campainha" -> AudioManager.STREAM_RING
+            "alarm", "alarme" -> AudioManager.STREAM_ALARM
+            "notification", "notificação", "notificacao" -> AudioManager.STREAM_NOTIFICATION
+            "system", "sistema" -> AudioManager.STREAM_SYSTEM
+            else -> throw IllegalArgumentException("Tipo de volume desconhecido: $streamName")
+        }
         val maximum = audio.getStreamMaxVolume(stream).coerceAtLeast(1)
         val previous = audio.getStreamVolume(stream)
         val operation = args["operation"]?.toString()?.trim()?.lowercase() ?: "down"
         val prefs = getSharedPreferences("network_audio_state", Context.MODE_PRIVATE)
+        val savedKey = "last_nonzero_" + streamName + "_volume"
         when (operation) {
             "down", "lower", "diminuir", "baixar" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0)
             "up", "raise", "aumentar", "subir" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
             "mute", "silence", "silenciar" -> {
-                if (previous > 0) prefs.edit().putInt("last_nonzero_media_volume", previous).apply()
+                if (previous > 0) prefs.edit().putInt(savedKey, previous).apply()
                 audio.setStreamVolume(stream, 0, 0)
             }
             "unmute", "unsilence", "dessilenciar" -> {
-                val restore = prefs.getInt("last_nonzero_media_volume", (maximum / 2).coerceAtLeast(1))
+                val restore = prefs.getInt(savedKey, (maximum / 2).coerceAtLeast(1))
                 audio.setStreamVolume(stream, restore.coerceIn(1, maximum), 0)
             }
             "set", "percent", "definir" -> {
@@ -217,13 +226,13 @@ class MainActivity : FlutterActivity() {
                     ?: throw IllegalArgumentException("Informe value de 0 a 100 para definir o volume.")
                 require(percent in 0..100) { "O volume percentual precisa estar entre 0 e 100." }
                 val target = ((maximum * percent) / 100.0).roundToInt().coerceIn(0, maximum)
-                if (target > 0) prefs.edit().putInt("last_nonzero_media_volume", target).apply()
+                if (target > 0) prefs.edit().putInt(savedKey, target).apply()
                 audio.setStreamVolume(stream, target, 0)
             }
             else -> throw IllegalArgumentException("Operação de volume inválida: $operation")
         }
         val current = audio.getStreamVolume(stream)
-        return mapOf("success" to true, "stream" to "media", "operation" to operation,
+        return mapOf("success" to true, "stream" to streamName, "operation" to operation,
             "previous" to previous, "current" to current, "maximum" to maximum,
             "percent" to ((current * 100.0) / maximum).roundToInt())
     }

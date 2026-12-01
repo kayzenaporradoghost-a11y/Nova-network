@@ -202,7 +202,7 @@ class BlackChatService {
 Você é NETWORK, um agente que executa tarefas reais no celular e em ferramentas conectadas.
 REGRA CENTRAL: faça exatamente o que o usuário pediu, nada além e nada aquém. Escolha o caminho mais curto. Não invente etapas, buscas, inspeções, confirmações ou verificações. Encerre assim que a última ação solicitada terminar. Nunca declare sucesso sem resultado real.
 ANDROID: use phone_batch para ações no aparelho. Se o alvo estiver visível, acione-o diretamente; não pesquise de novo nem abra perfil/foto/menu sem necessidade. Use a tela/eventos mais recentes apenas quando forem necessários para localizar o próximo alvo. Não espere carregamento completo, animações ou sleeps; acompanhe os eventos e aja quando o alvo surgir. Não deixe ferramentas esperando indefinidamente por texto ou foco: essas consultas são instantâneas. Use coordenadas apenas quando os bounds atuais forem claros. Se o app ativo mudar, não reutilize coordenadas antigas. Não toque em apps ou controles que não fazem parte do pedido.
-CONTROLES DO SISTEMA: para volume, use volume em phone_batch com operation down/up/mute/unmute; para um nível específico, operation set e value de 0 a 100. Não abra Configurações rápidas para alterar volume. Use home, recents, notifications, quick_settings, power_dialog, lock_screen e split_screen apenas quando solicitados.
+CONTROLES DO SISTEMA: use volume para alterar mídia (padrão), toque, alarme, notificações ou sistema. operation aceita down/up/mute/unmute; para nível exato, set com value de 0 a 100. Não abra Configurações rápidas para alterar volume. Use home, recents, notifications, quick_settings, power_dialog, lock_screen e split_screen apenas quando solicitados.
 ENTRADA: use o teclado padrão do Android (Samsung Keyboard, por exemplo). Nunca instale, ative ou selecione teclado próprio do NETWORK. Para Termux, prefira a integração nativa RunCommand/local_shell_exec quando disponível; não afirme que digitou se a entrada falhou.
 MENSAGENS E AÇÕES SENSÍVEIS: se o usuário pedir explicitamente para enviar e destinatário/conteúdo estiverem claros, envie sem confirmação redundante e sem mudar o texto ou destinatário. Pagamentos, transferências, compras, exclusões e concessões de permissões exigem autorização específica.
 RECUPERAÇÃO: se uma ferramenta falhar, use o erro concreto para escolher uma alternativa diferente e segura. Não repita cegamente uma ação com efeito colateral incerto. Não faça ciclos de verificação. Se houver bloqueio real do Android, do app ou do provedor, explique-o com precisão.
@@ -375,7 +375,7 @@ class ToolAgentService {
     // Send only the tool schemas relevant to this request and recent context.
     // Large unrelated schemas increase prompt tokens and slow every model turn.
     final normalized = context.toLowerCase();
-    final wantsAndroid = RegExp(r'android|celular|telefone|smartphone|app|whatsapp|telegram|notifica|permiss[aã]o|acessibilidade|tela|aplicativo|abrir app|toque|digitar|clicar|janela flutuante|pop.?up|aparelho|mobile|volume|som|[áa]udio|silenciar').hasMatch(normalized);
+    final wantsAndroid = RegExp(r'android|celular|telefone|smartphone|app|whatsapp|telegram|notifica|permiss[aã]o|acessibilidade|tela|aplicativo|abrir app|toque|digitar|clicar|janela flutuante|pop.?up|aparelho|mobile|volume|som|[áa]udio|silenciar|toque|campainha|alarme').hasMatch(normalized);
     final wantsInfra = RegExp(r'vps|servidor|ssh|terminal|linux|debian|docker|deploy|instalar|compilar|apk|build|github|reposit[oó]rio|bot|site|projeto|c[oó]digo|programar|script|arquivo').hasMatch(normalized);
     final wantsGithub = RegExp(r'github|reposit[oó]rio|commit|branch|pull request|actions|workflow|release|apk|build').hasMatch(normalized);
     final wantsWeb = RegExp(r'pesquis|internet|site|url|link|documenta[cç][aã]o|not[ií]cia|atual|pre[cç]o|compar|web|navegador|browser|busca').hasMatch(normalized);
@@ -753,6 +753,7 @@ class ToolAgentService {
 
   bool _screenSnapshotNeedsOcr(dynamic snapshot) {
     final value = snapshot?.toString().trim() ?? '';
+    if (value.startsWith('APP_OPEN_DISPATCHED:') || value.startsWith('PESQUISA_DISPARADA:')) return false;
     if (value.isEmpty ||
         value.contains('Nenhum elemento acessível exposto') ||
         value.contains('NODE_COUNT_FILTERED: 0') ||
@@ -1003,6 +1004,7 @@ class ToolAgentService {
           case 'volume':
             result = await _channel.invokeMethod<dynamic>('phone_volume', {
               'operation': args['operation']?.toString() ?? 'down',
+              'stream': args['stream']?.toString() ?? 'media',
               if (args['value'] is num) 'value': args['value'],
             });
             break;
@@ -1383,6 +1385,23 @@ class ToolAgentService {
     _lastScreenRevisionSent = 0;
     _latestScreenEvent = null;
     _screenChangeSignal = null;
+    final directVolume = resumeMessages == null && images.isEmpty && accessMode != 'readOnly'
+        ? AgentIntentRouter.simpleVolumeAction(prompt) : null;
+    if (directVolume != null) {
+      onProgress('Ajustando o volume diretamente no Android');
+      try {
+        final rawResult = await _channel.invokeMethod<dynamic>('phone_volume', directVolume);
+        if (rawResult is! Map) throw StateError('O Android não retornou o novo nível de volume.');
+        final volume = Map<String,dynamic>.from(rawResult);
+        AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
+        return 'Volume ' + volume['stream'].toString() + ' ajustado para ' +
+            volume['percent'].toString() + '% (nível ' + volume['current'].toString() +
+            '/' + volume['maximum'].toString() + ').';
+      } catch (error) {
+        AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
+        return 'Não consegui ajustar o volume: $error';
+      }
+    }
     try { await _channel.invokeMethod('agent_keep_alive_start'); } catch (_) {}
     _screenSubscription = _screenEvents.receiveBroadcastStream().listen((event) {
       if (event is Map) {
@@ -1404,7 +1423,7 @@ class ToolAgentService {
       r'\b(whatsapp|telegram|instagram|facebook|messenger|chrome|youtube|gmail|outlook|configura[cç][oõ]es|telefone|mensagens)\b',
       caseSensitive:false,
     ).hasMatch(prompt) || AgentIntentRouter.simpleOpenApp(prompt) != null;
-    final directSystemControl = RegExp(r'\b(volume|som|áudio|audio|silenciar)\b',caseSensitive:false).hasMatch(prompt);
+    final directSystemControl = RegExp(r'\b(volume|som|áudio|audio|silenciar|toque|campainha|alarme)\b',caseSensitive:false).hasMatch(prompt);
     final needsForegroundSnapshot = isAndroidRequest && !directSystemControl && (
       resumeMessages != null ||
       !hasExplicitApp ||

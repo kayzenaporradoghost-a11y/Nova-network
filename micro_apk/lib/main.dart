@@ -380,7 +380,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           liveResponse.write(chunk);
           if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
-          if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
+          if (now.difference(lastUiUpdate) >= const Duration(milliseconds:100)) {
             lastUiUpdate = now;
             setState(() => _messages.last['content'] = liveResponse.toString());
             _scrollToEnd();
@@ -694,7 +694,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           liveResponse.write(chunk);
           if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
-          if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
+          if (now.difference(lastUiUpdate) >= const Duration(milliseconds:100)) {
             lastUiUpdate = now;
             setState(() => _messages.last['content'] = liveResponse.toString());
             _scrollToEnd();
@@ -947,10 +947,17 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_chatScroll.hasClients) _chatScroll.animateTo(
-        _chatScroll.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 220), curve: Curves.easeOut,
-      );
+      if (!_chatScroll.hasClients) return;
+      final target = _chatScroll.position.maxScrollExtent;
+      if (_running) {
+        // Durante o streaming, evita empilhar animações de rolagem a cada trecho.
+        _chatScroll.jumpTo(target);
+      } else {
+        _chatScroll.animateTo(
+          target,
+          duration: const Duration(milliseconds: 120), curve: Curves.easeOut,
+        );
+      }
     });
   }
 
