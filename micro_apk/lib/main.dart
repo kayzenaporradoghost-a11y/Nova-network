@@ -91,6 +91,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      // Sair do app encerra a missão atual; ela não deve ressurgir ao reabrir.
+      if (_running) _stopAgent();
+      return;
+    }
     if (state == AppLifecycleState.resumed) {
       _verifyAccessibilitySetup();
       _ensureFloatingBubble();
@@ -307,12 +313,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     final savedMessages = active['messages'];
     if (savedMessages is List) _messages.addAll(savedMessages.map((e) => Map<String, dynamic>.from(e as Map)));
     await _persist();
-    final pending = await _agent.pendingTask();
-    if (pending != null && mounted) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _resumePendingTask(pending));
-    } else if (mounted) {
-      setState(() {});
-    }
+    // Checkpoints de execuções anteriores são descartados na inicialização.
+    // Reabrir o NETWORK nunca retoma uma missão antiga automaticamente.
+    await _agent.discardPendingTask();
+    if (mounted) setState(() {});
   }
 
   String _conversationTitle(List<Map<String, dynamic>> messages) {
@@ -345,250 +349,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _scrollToEnd();
   }
 
-  Future<void> _resumePendingTask(Map<String,dynamic> pending) async {
-    if (!mounted || _running) return;
-    final prompt = pending['prompt']?.toString() ?? '';
-    final rawMessages = pending['messages'];
-    if (prompt.isEmpty || rawMessages is! List) return;
-    final resumeMessages = rawMessages.map((e) => Map<String,dynamic>.from(e as Map)).toList();
-    setState(() {
-      if (_messages.isEmpty || _messages.last['role'] != 'assistant') {
-        _messages.add({'role':'assistant','content':''});
-      }
-      _running = true;
-      _toolActivities.clear();
-      _activity = 'RETOMANDO TAREFA SALVA';
-    });
-    var lastStreamPersist = DateTime.fromMillisecondsSinceEpoch(0);
-    var lastUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
-    final liveResponse = StringBuffer(_messages.isNotEmpty ? _messages.last['content']?.toString() ?? '' : '');
-    try {
-      final result = await _agent.run(
-        prompt: prompt,
-        executionMode: _executionMode,
-        accessMode: _accessMode,
-        history: const [],
-        images: const [],
-        resumeMessages: resumeMessages,
-        confirmDangerous: _confirmDangerous,
-        onProgress: (value) {
-          if (mounted) setState(() => _activity = value.toUpperCase());
-        },
-        onToolActivity: _onToolActivity,
-        onTextChunk: (chunk) {
-          if (!mounted || _messages.isEmpty) return;
-          liveResponse.write(chunk);
-          if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
-          final now = DateTime.now();
-          if (now.difference(lastUiUpdate) >= const Duration(milliseconds:100)) {
-            lastUiUpdate = now;
-            setState(() => _messages.last['content'] = liveResponse.toString());
-            _scrollToEnd();
-          }
-          if (now.difference(lastStreamPersist) >= const Duration(seconds:1)) {
-            lastStreamPersist = now;
-            _persist();
-          }
-        },
-        openAppFeature: _openFeature,
-      );
-      if (mounted) setState(() => _messages.last['content'] = result);
-    } catch (error) {
-      if (mounted) setState(() {
-        final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
-        final failure = 'TAREFA PAUSADA — será retomada quando você iniciar novamente.\\n\\n$error';
-        _messages.last['content'] = previous.trim().isEmpty
-            ? failure
-            : previous.contains(error.toString())
-                ? previous
-                : '$previous\\n\\n$failure';
-      });
-    } finally {
-      if (mounted) setState(() { _running = false; _activity = 'SISTEMA PRONTO'; });
-      await _persist();
-      _scrollToEnd();
-    }
-  }
-
-  Future<bool> _ensureSpeechInitialized() async {
-    if (_speechReady && _speech.isAvailable) return true;
-    _speechInitialization ??= _speech.initialize(
-      onStatus: (status) {
-        if (!mounted) return;
-        if (status == 'listening') {
-          setState(() => _listening = true);
-          _setFloatingBubbleState('listening');
-        } else if (status == 'notListening' && _listening) {
-          setState(() => _listening = false);
-          // Aguarda o resultado final do plugin antes de enviar o rascunho.
-          if (_autoSendVoice && _voiceDraft.trim().isNotEmpty) {
-            _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 900));
-          }
-        }
-      },
-      onError: (error) {
-        if (mounted) setState(() => _listening = false);
-        _speechReady = false;
-        _speechInitialization = null;
-        if (_autoSendVoice) {
-          _autoSendVoice = false;
-          _setFloatingBubbleState('error');
-          if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Falha no reconhecimento de voz: ${error.errorMsg}')),
-          );
-        }
-      },
-    );
-    try {
-      _speechReady = await _speechInitialization!;
-      if (!_speechReady) _speechInitialization = null;
-      return _speechReady;
-    } catch (_) {
-      _speechReady = false;
-      _speechInitialization = null;
-      rethrow;
-    }
-  }
-
-  Future<void> _toggleVoiceInput({bool autoSend = false}) async {
-    if (_listening) {
-      final shouldAutoSend = _autoSendVoice && autoSend;
-      await _speech.stop();
-      if (mounted) setState(() => _listening = false);
-      if (shouldAutoSend) _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 500));
-      return;
-    }
-
-    // Revalida a permissão a cada acionamento: o usuário pode ter revogado
-    // o microfone nas configurações depois da instalação.
-    final micStatus = await Permission.microphone.status;
-    if (!micStatus.isGranted) {
-      final requested = await Permission.microphone.request();
-      if (!requested.isGranted) {
-        _autoSendVoice = false;
-        await _setFloatingBubbleState('error');
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(requested.isPermanentlyDenied
-            ? 'Microfone bloqueado. Ative a permissão do NETWORK nas configurações do Android.'
-            : 'Permita o microfone para falar com o NETWORK.')),
-        );
-        return;
-      }
-    }
-
-    _voiceAutoSendTimer?.cancel();
-    _voiceSessionId++;
-    _voiceDraft = '';
-    _composer.clear();
-    _autoSendVoice = autoSend;
-    try {
-      // Inicia sem parada preventiva: o clique na bolinha deve começar a ouvir
-      // imediatamente. A inicialização já é antecipada no primeiro acesso.
-      if (mounted) setState(() => _listening = true);
-      if (!await _ensureSpeechInitialized()) {
-        if (mounted) setState(() => _listening = false);
-        _autoSendVoice = false;
-        await _setFloatingBubbleState('error');
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Reconhecimento de voz indisponível. Verifique o microfone e o serviço de voz do Android.')),
-        );
-        return;
-      }
-      final sessionId = _voiceSessionId;
-      await _speech.listen(
-        localeId: 'pt_BR',
-        listenFor: const Duration(minutes: 2),
-        pauseFor: const Duration(seconds: 10),
-        onResult: (result) {
-          if (!mounted || sessionId != _voiceSessionId) return;
-          _voiceDraft = result.recognizedWords.trim();
-          setState(() {
-            _composer.value = TextEditingValue(
-              text: _voiceDraft,
-              selection: TextSelection.collapsed(offset: _voiceDraft.length),
-            );
-          });
-          // Não envia automaticamente quando o Android entrega resultado final parcial.
-          // Espera a pausa configurada ou o usuário parar a gravação.
-        },
-      );
-      if (mounted) setState(() => _listening = true);
-      if (autoSend) await _setFloatingBubbleState('listening');
-    } catch (e) {
-      _speechReady = false;
-      _speechInitialization = null;
-      _autoSendVoice = false;
-      await _setFloatingBubbleState('error');
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Voz: $e')));
-    }
-  }
-
-  void _scheduleVoiceAutoSend({Duration delay = const Duration(milliseconds: 300)}) {
-    if (!_autoSendVoice || _voiceDraft.trim().isEmpty) return;
-    _voiceAutoSendTimer?.cancel();
-    final sessionId = _voiceSessionId;
-    _voiceAutoSendTimer = Timer(delay, () async {
-      if (!mounted || !_autoSendVoice || sessionId != _voiceSessionId) return;
-      final transcript = _voiceDraft.trim();
-      if (transcript.isEmpty) return;
-      _autoSendVoice = false;
-      _voiceDraft = '';
-      _composer.clear();
-      await _setFloatingBubbleState('working');
-      // Usa uma cópia imutável da fala atual; nunca relê o texto antigo do campo.
-      await _send(speakResponse: true, promptOverride: transcript);
-      await _setFloatingBubbleState('idle');
-    });
-  }
-
-  Future<void> _initializeVoiceModel() async {
-    try {
-      final support = await getApplicationSupportDirectory();
-      final voiceDir = Directory('${support.path}/network_voice');
-      final modelFile = File('${voiceDir.path}/dii_pt-BR.onnx');
-      final tokensFile = File('${voiceDir.path}/tokens.txt');
-      final espeakDir = Directory('${voiceDir.path}/espeak-ng-data');
-      if (!await modelFile.exists() || !await tokensFile.exists() || !await espeakDir.exists()) {
-        await voiceDir.create(recursive: true);
-        final manifest = jsonDecode(await rootBundle.loadString('AssetManifest.json')) as Map<String, dynamic>;
-        final paths = manifest.keys.where((path) => path.startsWith('assets/network_voice/')).toList();
-        for (final assetPath in paths) {
-          final relative = assetPath.substring('assets/network_voice/'.length);
-          final target = File('${voiceDir.path}/$relative');
-          await target.parent.create(recursive: true);
-          final data = await rootBundle.load(assetPath);
-          await target.writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), flush: false);
-        }
-      }
-      final config = sherpa.OfflineTtsConfig(
-        model: sherpa.OfflineTtsModelConfig(
-          vits: sherpa.OfflineTtsVitsModelConfig(model: modelFile.path, tokens: tokensFile.path, dataDir: espeakDir.path),
-          numThreads: 2, debug: false, provider: 'cpu',
-        ),
-        maxNumSenetences: 1,
-      );
-      _voiceTts = sherpa.OfflineTts(config);
-    } catch (_) { _voiceTts = null; }
-  }
-
-  Future<void> _speakNetworkText(String text) async {
-    final clean = text.replaceAll(RegExp(r'```[\s\S]*?```'), ' ').replaceAll(RegExp(r'[#*_>`]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (clean.isEmpty) return;
-    try {
-      _voiceTtsLoading ??= _initializeVoiceModel();
-      await _voiceTtsLoading;
-      final tts = _voiceTts;
-      if (tts == null) return;
-      final spoken = clean.length > 1200 ? clean.substring(0, 1200) : clean;
-      final audio = tts.generate(text: spoken, sid: 0, speed: 1.08);
-      final temp = await getTemporaryDirectory();
-      final wav = '${temp.path}/network_voice_reply.wav';
-      sherpa.writeWave(filename: wav, samples: audio.samples, sampleRate: audio.sampleRate);
-      await _voicePlayer.stop();
-      await _voicePlayer.play(DeviceFileSource(wav));
-    } catch (_) {}
-  }
-
   Future<void> _persist() async {
     final prefs = await SharedPreferences.getInstance();
     if (_activeConversationId.isEmpty) _createConversationData();
@@ -616,7 +376,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _voicePlayer.dispose();
     _composer.dispose();
     _chatScroll.dispose();
-    // Keep the agent alive when the chat view is disposed; resume from checkpoint after process death.
     super.dispose();
   }
 
