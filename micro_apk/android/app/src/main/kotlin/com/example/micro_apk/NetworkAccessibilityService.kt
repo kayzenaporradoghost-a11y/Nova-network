@@ -3,6 +3,8 @@ package com.example.micro_apk
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.media.AudioManager
+import kotlin.math.roundToInt
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.app.ActivityOptions
@@ -464,6 +466,7 @@ class NetworkAccessibilityService : AccessibilityService() {
     private fun perform(action: String, args: Map<String, Any?>): Any {
         return when (action) {
             "phone_screen_read" -> readScreen()
+            "phone_volume" -> setMediaVolume(args)
             "phone_ui_index" -> UiIndex(rootInActiveWindow).summary()
             "phone_execute_batch" -> { if (!featureFlag("FF_BATCH")) throw IllegalStateException("FF_BATCH está desligada."); executeBatch(args) }
             "phone_set_perf_flags" -> setPerformanceFlags(args)
@@ -566,8 +569,44 @@ class NetworkAccessibilityService : AccessibilityService() {
         mainHandler.post(task)
     }
 
+
+    // Controle nativo do volume de mídia, sem abrir Configurações rápidas.
+    private fun setMediaVolume(args: Map<String, Any?>): Map<String, Any?> {
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        val stream = AudioManager.STREAM_MUSIC
+        val maximum = audio.getStreamMaxVolume(stream).coerceAtLeast(1)
+        val previous = audio.getStreamVolume(stream)
+        val operation = args["operation"]?.toString()?.trim()?.lowercase() ?: "down"
+        val prefs = getSharedPreferences("network_audio_state", MODE_PRIVATE)
+        when (operation) {
+            "down", "lower", "diminuir", "baixar" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0)
+            "up", "raise", "aumentar", "subir" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
+            "mute", "silence", "silenciar" -> {
+                if (previous > 0) prefs.edit().putInt("last_nonzero_media_volume", previous).apply()
+                audio.setStreamVolume(stream, 0, 0)
+            }
+            "unmute", "unsilence", "dessilenciar" -> {
+                val restore = prefs.getInt("last_nonzero_media_volume", (maximum / 2).coerceAtLeast(1))
+                audio.setStreamVolume(stream, restore.coerceIn(1, maximum), 0)
+            }
+            "set", "percent", "definir" -> {
+                val percent = (args["value"] as? Number)?.toInt()
+                    ?: throw IllegalArgumentException("Informe value de 0 a 100 para definir o volume.")
+                require(percent in 0..100) { "O volume percentual precisa estar entre 0 e 100." }
+                val target = ((maximum * percent) / 100.0).roundToInt().coerceIn(0, maximum)
+                if (target > 0) prefs.edit().putInt("last_nonzero_media_volume", target).apply()
+                audio.setStreamVolume(stream, target, 0)
+            }
+            else -> throw IllegalArgumentException("Operação de volume inválida: $operation")
+        }
+        val current = audio.getStreamVolume(stream)
+        return mapOf("success" to true, "stream" to "media", "operation" to operation,
+            "previous" to previous, "current" to current, "maximum" to maximum,
+            "percent" to ((current * 100.0) / maximum).roundToInt())
+    }
+
     private fun featureFlag(name: String): Boolean =
-        getSharedPreferences("network_perf_flags", MODE_PRIVATE).getBoolean(name, false)
+        getSharedPreferences("network_perf_flags", MODE_PRIVATE).getBoolean(name, true)
 
     private fun readScreen(): String {
         if (!featureFlag("FF_INDEX")) return readScreenLegacy()

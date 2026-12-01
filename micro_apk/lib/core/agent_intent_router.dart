@@ -3,7 +3,7 @@ class AgentIntentRouter {
   AgentIntentRouter._();
 
   static bool isAndroidExecutionTask(String input) => RegExp(
-    r'android|celular|telefone|smartphone|app|whatsapp|telegram|instagram|facebook|messenger|tiktok|youtube|notifica|permiss[aã]o|acessibilidade|tela|aplicativo|abrir app|toque|digitar|clicar|janela flutuante|pop.?up|aparelho|mobile|mensagem|conversa|manda|enviar|envia|ligar|chamada|verifica|checa|abre|abrir|fecha|navega|pesquisa no celular',
+    r'android|celular|telefone|smartphone|app|whatsapp|telegram|instagram|facebook|messenger|tiktok|youtube|notifica|permiss[aã]o|acessibilidade|tela|aplicativo|abrir app|toque|digitar|clicar|janela flutuante|pop.?up|aparelho|mobile|mensagem|conversa|manda|enviar|envia|ligar|chamada|verifica|checa|abre|abrir|fecha|navega|pesquisa no celular|volume|som|[áa]udio|silenciar',
     caseSensitive: false,
   ).hasMatch(input);
 
