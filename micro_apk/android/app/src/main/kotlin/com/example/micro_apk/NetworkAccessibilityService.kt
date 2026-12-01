@@ -817,10 +817,9 @@ class NetworkAccessibilityService : AccessibilityService() {
         val matches = if (exactMatches.isNotEmpty()) exactMatches else candidatesByAction.values.toList()
         if (matches.isEmpty()) return false
 
-        // When labels repeat (for example a contact name in search results and
-        // in a filter chip), prefer the strongest clickable row, not the first
-        // text node. Keep ambiguity protection if two distinct controls score
-        // equally and both are equally actionable.
+        // When labels repeat, rank the actionable row and use the strongest
+        // visible match immediately; the agent can inspect the returned screen
+        // if the selected item did not produce the expected navigation.
         val ranked = matches.sortedByDescending { candidate ->
             candidate.confidence +
                 (if (candidate.actionNode != null) 30 else 0) +
@@ -828,10 +827,6 @@ class NetworkAccessibilityService : AccessibilityService() {
                 (if (candidate.matchNode.isEditable) -40 else 0)
         }
         val selected = ranked.first()
-        val selectedScore = selected.confidence +
-            (if (selected.actionNode != null) 30 else 0) +
-            (if (selected.actionNode?.viewIdResourceName?.contains("row", true) == true) 20 else 0) +
-            (if (selected.matchNode.isEditable) -40 else 0)
         if (selected.confidence < 85) return false
         if (selected.actionNode != null) {
             val actionNode = selected.actionNode
