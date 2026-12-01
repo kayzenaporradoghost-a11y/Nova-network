@@ -229,7 +229,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             }
         }
         pendingWindowRead = PendingWindowRead(packageName, callback, timeout, requireContentChange)
-        mainHandler.postDelayed(timeout, 15000L)
+        // Sem timeout artificial: aguarda o evento real da janela, até o usuário cancelar.
     }
 
     private fun resolvePendingWindowRead(event: AccessibilityEvent? = null): Boolean {
@@ -266,7 +266,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             }
         }
         pendingTextTap = PendingTextTap(target, callback, timeout, tap)
-        if (!resolvePendingTextTap()) mainHandler.postDelayed(timeout, boundedTimeoutMs)
+        if (!resolvePendingTextTap()) { /* Mantém a ação pendente até o elemento surgir ou o usuário cancelar. */ }
     }
 
     private fun cancelPendingActions(): Boolean {
@@ -308,7 +308,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             }
         }
         pendingInputFocus = PendingInputFocus(callback, timeout)
-        mainHandler.postDelayed(timeout, boundedTimeoutMs)
+        // Mantém o foco pendente até o campo editável surgir ou o usuário cancelar.
     }
 
     private fun resolvePendingInputFocus(): Boolean {
@@ -1182,7 +1182,7 @@ class NetworkAccessibilityService : AccessibilityService() {
                     if (pendingSamsungPopup?.packageName == packageName) pendingSamsungPopup = null
                 }
                 pendingSamsungPopup = PendingSamsungPopup(packageName, appLabel, 0, timeout)
-                mainHandler.postDelayed(timeout, 10000L)
+                // Sem expiração artificial do fluxo pop-up; o estado é resolvido pelos eventos da interface.
                 startActivity(launch)
                 mainHandler.postDelayed({
                     if (active === this && pendingSamsungPopup?.packageName == packageName) {
