@@ -458,6 +458,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             )
             "phone_focus_input" -> focusInput()
             "phone_type_text" -> typeText(args["text"]?.toString() ?: "")
+            "phone_press_enter" -> pressEnter()
             "phone_press_back" -> performGlobalAction(GLOBAL_ACTION_BACK)
             "phone_home" -> performGlobalAction(GLOBAL_ACTION_HOME)
             "phone_recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
@@ -902,6 +903,36 @@ class NetworkAccessibilityService : AccessibilityService() {
         // A ação de clique pode abrir o teclado e gerar um evento depois.
         // Nunca declare foco só porque ACTION_CLICK/ACTION_FOCUS retornou true.
         return currentFocusedEditable() != null
+    }
+
+    private fun pressEnter(): Boolean {
+        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (Build.VERSION.SDK_INT >= 30 && focused != null && focused.isEditable &&
+            focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return true
+
+        // Android 10 e teclados sem ACTION_IME_ENTER: clicar no botão de ação
+        // da janela do teclado, válido para Chrome, WhatsApp e demais aplicativos.
+        val labels = setOf("enter", "pesquisar", "buscar", "search", "ir", "go",
+            "enviar", "send", "concluido", "done", "next", "proximo")
+        val keyboardWindows = try { windows.filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
+            catch (_: Exception) { emptyList() }
+        for (window in keyboardWindows) {
+            val keyboardRoot = try { window.root } catch (_: Exception) { null } ?: continue
+            fun locate(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+                if (depth > 18 || !node.isVisibleToUser || !node.isEnabled) return null
+                val values = listOf(node.text?.toString(), node.contentDescription?.toString())
+                    .filterNotNull().map { normalizedUiText(it) }
+                if (node.isClickable && values.any { it in labels }) return node
+                for (i in 0 until node.childCount) {
+                    val child = node.getChild(i) ?: continue
+                    locate(child, depth + 1)?.let { return it }
+                }
+                return null
+            }
+            val button = locate(keyboardRoot, 0)
+            if (button != null && button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        }
+        throw IllegalStateException("O teclado não expôs uma ação Enter/Pesquisar/Ir/Enviar acessível.")
     }
 
     private fun typeText(text: String): Boolean {
