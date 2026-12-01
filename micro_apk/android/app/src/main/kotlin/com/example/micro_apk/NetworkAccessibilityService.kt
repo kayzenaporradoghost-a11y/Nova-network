@@ -137,22 +137,10 @@ class NetworkAccessibilityService : AccessibilityService() {
         if (screenEventSink != null) publishCurrentScreenState()
     }
 
-    private data class PendingTextTap(
-        val query: String,
-        val callback: (Boolean) -> Unit,
-        val timeout: Runnable,
-        val tap: Boolean
-    )
-
     private val mainHandler = Handler(Looper.getMainLooper())
     private var screenEventPending: Runnable? = null
     private var lastScreenSnapshot = ""
     private var screenEventSequence = 0L
-    private data class PendingWindowRead(val packageName: String, val callback: (String) -> Unit, val timeout: Runnable, val requireContentChange: Boolean)
-    @Volatile private var pendingWindowRead: PendingWindowRead? = null
-    @Volatile private var pendingTextTap: PendingTextTap? = null
-    private data class PendingInputFocus(val callback: (Boolean) -> Unit, val timeout: Runnable)
-    @Volatile private var pendingInputFocus: PendingInputFocus? = null
     private data class PendingSamsungPopup(val packageName: String, val appLabel: String, var stage: Int, val timeout: Runnable)
     @Volatile private var pendingSamsungPopup: PendingSamsungPopup? = null
 
@@ -172,21 +160,8 @@ class NetworkAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT) {
             scheduleScreenStateEvent(event.eventType, event.eventTime, event.packageName?.toString())
         }
-        if (pendingWindowRead != null) resolvePendingWindowRead(event)
-        if (pendingInputFocus != null) resolvePendingInputFocus()
         if (pendingSamsungPopup != null) advanceSamsungPopupAutomation()
-        if (pendingTextTap == null) return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_SELECTED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
-            resolvePendingTextTap()
-        }
+
     }
 
     private fun openAppAndReadWindow(packageName: String, callback: (String) -> Unit) {
@@ -219,38 +194,6 @@ class NetworkAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun waitForPackageWindow(packageName: String, callback: (String) -> Unit, requireContentChange: Boolean = false) {
-        if (pendingWindowRead != null) { callback("ERRO: já existe uma abertura de aplicativo aguardando a tela."); return }
-        lateinit var timeout: Runnable
-        timeout = Runnable {
-            val pending = pendingWindowRead
-            if (pending != null && pending.callback === callback) {
-                pendingWindowRead = null
-                pending.callback("APP_NAO_DISPONIBILIZOU_JANELA: o Android não enviou uma janela acessível para o aplicativo dentro do prazo de segurança.\n${readScreen()}")
-            }
-        }
-        pendingWindowRead = PendingWindowRead(packageName, callback, timeout, requireContentChange)
-        // Sem timeout artificial: aguarda o evento real da janela, até o usuário cancelar.
-    }
-
-    private fun resolvePendingWindowRead(event: AccessibilityEvent? = null): Boolean {
-        val pending = pendingWindowRead ?: return false
-        if (pending.requireContentChange && event?.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return false
-        val root = rootInActiveWindow ?: return false
-        if (root.packageName?.toString() != pending.packageName) return false
-        pendingWindowRead = null
-        mainHandler.removeCallbacks(pending.timeout)
-        pending.callback("APP_ABERTO_TELA_DETECTADA\n${readScreen()}")
-        return true
-    }
-
-    private fun cancelPendingWindowRead(message: String) {
-        val pending = pendingWindowRead ?: return
-        pendingWindowRead = null
-        mainHandler.removeCallbacks(pending.timeout)
-        pending.callback(message)
-    }
-
     private fun waitForVisibleText(query: String, tap: Boolean, callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
         val target = query.trim()
         if (target.isEmpty() || target.length > 300) {
@@ -277,18 +220,6 @@ class NetworkAccessibilityService : AccessibilityService() {
     private fun waitForEditableFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
         if (!hasFocusedEditable()) focusInput()
         callback(hasFocusedEditable())
-    }
-
-    private fun resolvePendingInputFocus(): Boolean {
-        val pending = pendingInputFocus ?: return false
-        if (!hasFocusedEditable()) {
-            focusInput()
-            if (!hasFocusedEditable()) return false
-        }
-        pendingInputFocus = null
-        mainHandler.removeCallbacks(pending.timeout)
-        pending.callback(true)
-        return true
     }
 
     private fun hasFocusedEditable(): Boolean {
@@ -348,48 +279,16 @@ class NetworkAccessibilityService : AccessibilityService() {
         return find(root, 0)
     }
 
-    private fun resolvePendingTextTap(): Boolean {
-        val pending = pendingTextTap ?: return false
-        val root = rootInActiveWindow ?: return false
-        val matched = if (pending.tap) tapTextInRoot(root, pending.query) else hasVisibleTextInRoot(root, pending.query)
-        if (matched) {
-            pendingTextTap = null
-            mainHandler.removeCallbacks(pending.timeout)
-            pending.callback(true)
-        }
-        return matched
-    }
-
     override fun onInterrupt() {
-        cancelPendingWindowRead("ERRO: serviço de Acessibilidade foi interrompido.")
-        val pending = pendingTextTap
-        pendingTextTap = null
-        if (pending != null) {
-            mainHandler.removeCallbacks(pending.timeout)
-            pending.callback(false)
-        }
-        val focus = pendingInputFocus
-        pendingInputFocus = null
-        if (focus != null) {
-            mainHandler.removeCallbacks(focus.timeout)
-            focus.callback(false)
-        }
+        pendingSamsungPopup?.let { mainHandler.removeCallbacks(it.timeout) }
+        pendingSamsungPopup = null
     }
 
     override fun onDestroy() {
-        cancelPendingWindowRead("ERRO: serviço de Acessibilidade foi encerrado.")
-        val pending = pendingTextTap
-        pendingTextTap = null
-        if (pending != null) {
-            mainHandler.removeCallbacks(pending.timeout)
-            pending.callback(false)
-        }
-        val focus = pendingInputFocus
-        pendingInputFocus = null
-        if (focus != null) {
-            mainHandler.removeCallbacks(focus.timeout)
-            focus.callback(false)
-        }
+        pendingSamsungPopup?.let { mainHandler.removeCallbacks(it.timeout) }
+        pendingSamsungPopup = null
+        screenEventPending?.let { mainHandler.removeCallbacks(it) }
+        screenEventPending = null
         if (active === this) active = null
         super.onDestroy()
     }
