@@ -1184,11 +1184,9 @@ class NetworkAccessibilityService : AccessibilityService() {
                 pendingSamsungPopup = PendingSamsungPopup(packageName, appLabel, 0, timeout)
                 // Sem expiração artificial do fluxo pop-up; o estado é resolvido pelos eventos da interface.
                 startActivity(launch)
-                mainHandler.postDelayed({
-                    if (active === this && pendingSamsungPopup?.packageName == packageName) {
-                        performGlobalAction(GLOBAL_ACTION_RECENTS)
-                    }
-                }, 600L)
+                if (active === this && pendingSamsungPopup?.packageName == packageName) {
+                    performGlobalAction(GLOBAL_ACTION_RECENTS)
+                }
                 return "SAMSUNG_POPUP_AUTOMATION_STARTED: iniciei a abertura automática da janela pop-up de $appLabel pelo menu do One UI. Confirme com phone_window_list; se a janela não aparecer, informe que a opção do menu não ficou acessível."
             }
             launch.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
