@@ -344,7 +344,7 @@ class ToolAgentService {
     {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual em qualquer aplicativo: usa Acessibilidade e complementa automaticamente com a captura visual/OCR ativada nas personalizações quando a árvore não expõe conteúdo suficiente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_screen_ocr_capture','description':'Captura e reconhece visualmente a tela atual de qualquer aplicativo usando a autorização de leitura de tela das personalizações; retorna textos e posições para interação visual.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_wait_for_text','description':'Aguarda eventos de Acessibilidade até o texto, campo editável ou controle semanticamente equivalente aparecer. Não dependa de placeholder literal; aceita alternativas separadas por | e timeout_ms opcional.','parameters':{'type':'object','properties':{'text':{'type':'string'},'timeout_ms':{'type':'integer','minimum':0}},'required':['text']}}},
-    {'type':'function','function':{'name':'phone_tap_text','description':'Localiza e toca imediatamente texto com correspondência exata ou aproximada: ignora caixa/acentos/pontuação, entende abreviações, iniciais, fragmentos e erros comuns de digitação/transcrição. Compara os candidatos visíveis e prefere a linha clicável mais compatível com o contexto; não exige grafia idêntica. Sem prazo artificial; interrompível pelo usuário. Aceita alternativas separadas por |.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
+    {'type':'function','function':{'name':'phone_tap_text','description':'Localiza e toca imediatamente texto com correspondência exata ou aproximada: ignora caixa/acentos/pontuação, entende abreviações, iniciais, fragmentos e erros comuns de digitação/transcrição. Tenta primeiro Acessibilidade; se o alvo não estiver exposto e a leitura visual estiver ativada, usa OCR e toca nos bounds únicos do texto reconhecido. Compara os candidatos visíveis e não exige grafia idêntica. Aceita alternativas separadas por |.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
     {'type':'function','function':{'name':'phone_tap','description':'Toca na tela usando coordenadas x e y lidas da tela.','parameters':{'type':'object','properties':{'x':{'type':'number'},'y':{'type':'number'}},'required':['x','y']}}},
     {'type':'function','function':{'name':'phone_long_press','description':'Pressiona e segura a tela nas coordenadas x e y.','parameters':{'type':'object','properties':{'x':{'type':'number'},'y':{'type':'number'},'duration':{'type':'integer'}},'required':['x','y']}}},
     {'type':'function','function':{'name':'phone_swipe','description':'Desliza a tela de x1,y1 até x2,y2.','parameters':{'type':'object','properties':{'x1':{'type':'number'},'y1':{'type':'number'},'x2':{'type':'number'},'y2':{'type':'number'},'duration':{'type':'integer'}},'required':['x1','y1','x2','y2']}}},
@@ -768,7 +768,7 @@ class ToolAgentService {
       final accessibilityText = accessibilitySnapshot?.toString() ?? '';
       return <String,dynamic>{
         'source': 'accessibility_plus_screen_ocr',
-        'text': 'LEITURA DE ACESSIBILIDADE:\\n$accessibilityText\\nLEITURA VISUAL OCR (complemento da mesma tela):\\n$visualText',
+        'text': 'LEITURA DE ACESSIBILIDADE:\n$accessibilityText\nLEITURA VISUAL OCR (complemento da mesma tela):\n$visualText',
         'accessibility': accessibilitySnapshot,
         'ocr': visual,
       };
@@ -811,7 +811,12 @@ class ToolAgentService {
 
     final prefs = await SharedPreferences.getInstance();
     if (!(prefs.getBool('network_screen_reading_enabled_v1') ?? true)) return direct;
-    final visual = await _captureAndReadScreen();
+    Map<String,dynamic> visual;
+    try {
+      visual = await _captureAndReadScreen();
+    } catch (error) {
+      return {'success':false,'error':'Acessibilidade não encontrou o alvo e a captura visual falhou: $error'};
+    }
     final blocks = visual['blocks'];
     if (blocks is! List) return direct;
     final targets = value.split('|').map(_normalizeVisualLabel).where((v) => v.isNotEmpty).toList();
