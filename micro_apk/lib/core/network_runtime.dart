@@ -563,7 +563,7 @@ class ToolAgentService {
       final transientHttpError = status == 408 || status == 425 ||
           status == 429 || status == 500 || status == 502 ||
           status == 503 || status == 504;
-      if ((transientNetworkError || (transientHttpError && retryCount < 2)) && status != 429) {
+      if ((transientNetworkError || transientHttpError) && status != 429 && retryCount < 2) {
         final previousClient = _sessionClient;
         _sessionClient = http.Client();
         if (identical(_activeClient, previousClient)) _activeClient = null;
