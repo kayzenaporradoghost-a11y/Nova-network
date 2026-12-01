@@ -955,19 +955,12 @@ class NetworkAccessibilityService : AccessibilityService() {
             return true
         }
 
-        // Android 10: ask the NETWORK IME bridge to send a real KEYCODE_ENTER
-        // through its active InputConnection. This is not button discovery/clicking.
-        val intent = Intent(NetworkEnterImeService.ACTION_SEND_ENTER).setPackage(packageName)
-        sendBroadcast(intent)
-        val selectedIme = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty()
-        if (selectedIme.contains(NetworkEnterImeService::class.java.name)) return true
-
-        // Enabling an IME is a protected user choice. Open Android's keyboard
-        // settings so the user can enable NETWORK, then select it from the picker.
+        // Fallback for Android 10 and editors that do not expose ACTION_IME_ENTER.
+        if (NetworkEnterImeService.sendKey("enter")) return true
         val settingsIntent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(settingsIntent)
-        throw IllegalStateException("Ative o teclado NETWORK nas configurações de teclado do Android e selecione-o para enviar Enter real no Android 10.")
+        throw IllegalStateException("Ative e selecione o teclado NETWORK nas configurações do Android para enviar teclas reais.")
     }
 
     private fun typeText(text: String): Boolean {
