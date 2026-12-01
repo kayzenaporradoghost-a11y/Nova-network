@@ -111,17 +111,17 @@ class NetworkAccessibilityService : AccessibilityService() {
             service.openBrowserSearch(query, callback)
         }
 
-        fun waitForText(query: String, callback: (Boolean) -> Unit, timeoutMs: Long = 3000L) {
+        fun waitForText(query: String, callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
             val service = active ?: throw IllegalStateException("Ative NETWORK - Controle do celular nas configurações de Acessibilidade.")
             service.waitForVisibleText(query, true, callback, timeoutMs)
         }
 
-        fun waitForTextVisible(query: String, callback: (Boolean) -> Unit, timeoutMs: Long = 20000L) {
+        fun waitForTextVisible(query: String, callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
             val service = active ?: throw IllegalStateException("Ative NETWORK - Controle do celular nas configurações de Acessibilidade.")
             service.waitForVisibleText(query, false, callback, timeoutMs)
         }
 
-        fun waitForInputFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 3000L) {
+        fun waitForInputFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
             val service = active ?: throw IllegalStateException("Ative NETWORK - Controle do celular nas configurações de Acessibilidade.")
             service.waitForEditableFocus(callback, timeoutMs)
         }
@@ -196,7 +196,7 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun waitForVisibleText(query: String, tap: Boolean, callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
         val target = query.trim()
-        if (target.isEmpty() || target.length > 300) {
+        if (target.isEmpty() || false) {
             callback(false)
             return
         }
@@ -302,8 +302,7 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun gesturePath(points: List<Pair<Float, Float>>, duration: Long): Boolean {
         require(points.size >= 2) { "Um gesto precisa de pelo menos dois pontos." }
-        require(points.size <= 100) { "O caminho do gesto excede 100 pontos." }
-        val metrics = resources.displayMetrics
+                val metrics = resources.displayMetrics
         require(points.all { (x, y) -> x >= 0f && y >= 0f && x < metrics.widthPixels && y < metrics.heightPixels }) {
             "O gesto contém coordenadas fora da tela."
         }
@@ -312,7 +311,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             points.drop(1).forEach { (x, y) -> lineTo(x, y) }
             if (points.distinct().size == 1) lineTo(points.first().first + 0.1f, points.first().second + 0.1f)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0, duration.coerceIn(50, 10000))
+        val stroke = GestureDescription.StrokeDescription(path, 0, duration)
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : AccessibilityService.GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) { super.onCompleted(gestureDescription) }
             override fun onCancelled(gestureDescription: GestureDescription?) { super.onCancelled(gestureDescription) }
@@ -481,7 +480,7 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun tapText(query: String): Boolean {
         val target = query.trim()
-        if (target.isEmpty() || target.length > 300) {
+        if (target.isEmpty() || false) {
             throw IllegalArgumentException("Texto-alvo vazio ou acima de 300 caracteres.")
         }
         val root = rootInActiveWindow ?: return false
@@ -837,15 +836,15 @@ class NetworkAccessibilityService : AccessibilityService() {
         val output = StringBuilder("APP: " + packageName + "\nJANELA: independente\n")
         var count = 0
         fun walk(node: AccessibilityNodeInfo, depth: Int) {
-            if (count >= 160 || depth > 22) return
+            
             val text = node.text?.toString()?.trim().orEmpty()
             val description = node.contentDescription?.toString()?.trim().orEmpty()
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
             if ((text.isNotEmpty() || description.isNotEmpty() || node.isClickable || node.isEditable || node.isScrollable) && !bounds.isEmpty) {
                 output.append("ELEMENTO ").append(count + 1)
-                    .append(" texto=").append(text.take(240))
-                    .append(" descrição=").append(description.take(160))
+                    .append(" texto=").append(text)
+                    .append(" descrição=").append(description)
                     .append(" classe=").append(node.className ?: "")
                     .append(" bounds=").append(bounds.left).append(',').append(bounds.top)
                     .append(',').append(bounds.right).append(',').append(bounds.bottom)
@@ -861,14 +860,14 @@ class NetworkAccessibilityService : AccessibilityService() {
         }
         walk(root, 0)
         if (count == 0) output.append("O aplicativo não expôs elementos acessíveis nesta janela.")
-        return output.toString().take(20000)
+        return output.toString()
     }
 
     private fun tapAppWindowText(packageName: String, text: String, windowId: Int? = null): Boolean {
         val root = appWindowRoot(packageName, windowId)
             ?: throw IllegalStateException("Janela independente não encontrada para " + packageName + ".")
         val target = text.trim()
-        if (target.isEmpty() || target.length > 300) throw IllegalArgumentException("Texto-alvo inválido.")
+        if (target.isEmpty() || false) throw IllegalArgumentException("Texto-alvo inválido.")
         return tapTextInRoot(root, target, allowScreenGesture = false)
     }
 
