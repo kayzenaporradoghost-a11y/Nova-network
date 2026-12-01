@@ -9,6 +9,8 @@ import android.app.AppOpsManager
 import java.text.Normalizer
 import java.util.Locale
 import android.content.Intent
+import android.media.AudioManager
+import kotlin.math.roundToInt
 import android.app.PendingIntent
 import android.app.Activity
 import android.media.projection.MediaProjectionManager
@@ -191,6 +193,40 @@ class MainActivity : FlutterActivity() {
                 "screenUnderstanding" to "Accessibility snapshots and OCR via user-approved MediaProjection",
                 "privacyLimitations" to "Protected content, secure windows, private app databases and denied permissions are not accessible")
         )
+    }
+
+    private fun setMediaVolume(args: Map<*, *>): Map<String, Any?> {
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val stream = AudioManager.STREAM_MUSIC
+        val maximum = audio.getStreamMaxVolume(stream).coerceAtLeast(1)
+        val previous = audio.getStreamVolume(stream)
+        val operation = args["operation"]?.toString()?.trim()?.lowercase() ?: "down"
+        val prefs = getSharedPreferences("network_audio_state", Context.MODE_PRIVATE)
+        when (operation) {
+            "down", "lower", "diminuir", "baixar" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0)
+            "up", "raise", "aumentar", "subir" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
+            "mute", "silence", "silenciar" -> {
+                if (previous > 0) prefs.edit().putInt("last_nonzero_media_volume", previous).apply()
+                audio.setStreamVolume(stream, 0, 0)
+            }
+            "unmute", "unsilence", "dessilenciar" -> {
+                val restore = prefs.getInt("last_nonzero_media_volume", (maximum / 2).coerceAtLeast(1))
+                audio.setStreamVolume(stream, restore.coerceIn(1, maximum), 0)
+            }
+            "set", "percent", "definir" -> {
+                val percent = (args["value"] as? Number)?.toInt()
+                    ?: throw IllegalArgumentException("Informe value de 0 a 100 para definir o volume.")
+                require(percent in 0..100) { "O volume percentual precisa estar entre 0 e 100." }
+                val target = ((maximum * percent) / 100.0).roundToInt().coerceIn(0, maximum)
+                if (target > 0) prefs.edit().putInt("last_nonzero_media_volume", target).apply()
+                audio.setStreamVolume(stream, target, 0)
+            }
+            else -> throw IllegalArgumentException("Operação de volume inválida: $operation")
+        }
+        val current = audio.getStreamVolume(stream)
+        return mapOf("success" to true, "stream" to "media", "operation" to operation,
+            "previous" to previous, "current" to current, "maximum" to maximum,
+            "percent" to ((current * 100.0) / maximum).roundToInt())
     }
 
     override fun onDestroy() {
@@ -489,7 +525,12 @@ class MainActivity : FlutterActivity() {
                         result.error("PHONE_ACTION", e.message ?: "Falha ao localizar elemento.", null)
                     }
                 }
-                "phone_screen_read", "phone_volume", "phone_tap", "phone_double_tap", "phone_scroll", "phone_long_press", "phone_swipe", "phone_drag", "phone_key", "phone_edit_action", "phone_type_text", "phone_press_back", "phone_home", "phone_recents", "phone_notifications", "phone_quick_settings", "phone_power_dialog", "phone_lock_screen", "phone_take_screenshot", "phone_split_screen", "phone_open_app", "phone_open_app_window", "phone_window_capabilities", "phone_window_list", "phone_window_read", "phone_window_tap_text", "phone_window_type_text", "phone_window_scroll" -> {
+                "phone_volume" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<String, Any?>()
+                    try { result.success(setMediaVolume(args)) }
+                    catch (e: Exception) { result.error("PHONE_VOLUME", e.message ?: "Falha ao alterar volume.", null) }
+                }
+                "phone_screen_read", "phone_tap", "phone_double_tap", "phone_scroll", "phone_long_press", "phone_swipe", "phone_drag", "phone_key", "phone_edit_action", "phone_type_text", "phone_press_back", "phone_home", "phone_recents", "phone_notifications", "phone_quick_settings", "phone_power_dialog", "phone_lock_screen", "phone_take_screenshot", "phone_split_screen", "phone_open_app", "phone_open_app_window", "phone_window_capabilities", "phone_window_list", "phone_window_read", "phone_window_tap_text", "phone_window_type_text", "phone_window_scroll" -> {
                     @Suppress("UNCHECKED_CAST")
                     val args = call.arguments as? Map<String, Any?> ?: emptyMap()
                     try {
