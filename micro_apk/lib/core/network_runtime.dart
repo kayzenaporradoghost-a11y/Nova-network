@@ -1160,8 +1160,9 @@ class ToolAgentService {
     }
     final requestId = (jsonDecode(submit.body) as Map<String,dynamic>)['id']?.toString();
     if (requestId == null || requestId.isEmpty) throw StateError('AI Horde não retornou ID da geração.');
-    final deadline = DateTime.now().add(const Duration(minutes:4));
-    while (DateTime.now().isBefore(deadline)) {
+    // A fila externa pode demorar; não encerre uma missão por cronômetro.
+    // Continue consultando até o provedor concluir ou declarar falha real.
+    while (true) {
       await Future<void>.delayed(const Duration(seconds:2));
       final check = await http.get(Uri.parse('$base/generate/check/$requestId'),headers:headers);
       if (check.statusCode != 200) throw HttpException('AI Horde status HTTP ${check.statusCode}: ${check.body}');
@@ -1187,7 +1188,6 @@ class ToolAgentService {
         return {'success':true,'provider':'AI Horde (anônimo)','requestId':requestId,'model':(generations.first as Map)['model']?.toString(),'imageUrl':imageUrl,'savedPath':file.path,'bytes':imageResponse.bodyBytes.length,'note':'Fila comunitária: tempo e disponibilidade dependem de GPUs voluntárias.'};
       }
     }
-    throw TimeoutException('A fila pública do AI Horde não concluiu a imagem em 4 minutos. ID: $requestId');
   }
 
   Future<dynamic> _executeTool(String name,Map<String,dynamic> args,{
