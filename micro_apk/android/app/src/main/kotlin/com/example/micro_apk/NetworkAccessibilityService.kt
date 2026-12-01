@@ -429,13 +429,36 @@ class NetworkAccessibilityService : AccessibilityService() {
         (args[key] as? Number)?.toFloat() ?: fallback
 
     private fun gesture(x1: Float, y1: Float, x2: Float, y2: Float, duration: Long): Boolean {
-        val path = Path().apply {
-            moveTo(x1, y1)
-            lineTo(if (x1 == x2 && y1 == y2) x2 + 0.1f else x2,
-                if (x1 == x2 && y1 == y2) y2 + 0.1f else y2)
+        return gesturePath(listOf(x1 to y1, x2 to y2), duration)
+    }
+
+    private fun gesturePath(points: List<Pair<Float, Float>>, duration: Long): Boolean {
+        require(points.size >= 2) { "Um gesto precisa de pelo menos dois pontos." }
+        require(points.size <= 100) { "O caminho do gesto excede 100 pontos." }
+        val metrics = resources.displayMetrics
+        require(points.all { (x, y) -> x >= 0f && y >= 0f && x < metrics.widthPixels && y < metrics.heightPixels }) {
+            "O gesto contém coordenadas fora da tela."
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0, duration.coerceIn(100, 3000))
-        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        val path = Path().apply {
+            moveTo(points.first().first, points.first().second)
+            points.drop(1).forEach { (x, y) -> lineTo(x, y) }
+            if (points.distinct().size == 1) lineTo(points.first().first + 0.1f, points.first().second + 0.1f)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, duration.coerceIn(50, 10000))
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureDescription.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) { super.onCompleted(gestureDescription) }
+            override fun onCancelled(gestureDescription: GestureDescription?) { super.onCancelled(gestureDescription) }
+        }, mainHandler)
+    }
+
+    private fun doubleTap(x: Float, y: Float): Boolean {
+        val metrics = resources.displayMetrics
+        require(x >= 0f && y >= 0f && x < metrics.widthPixels && y < metrics.heightPixels) { "Toque fora da tela." }
+        fun tapPath() = Path().apply { moveTo(x, y); lineTo(x + 0.1f, y + 0.1f) }
+        val builder = GestureDescription.Builder()
+        builder.addStroke(GestureDescription.StrokeDescription(tapPath(), 0, 70))
+        builder.addStroke(GestureDescription.StrokeDescription(tapPath(), 180, 70))
+        return dispatchGesture(builder.build(), null, mainHandler)
     }
 
     private fun perform(action: String, args: Map<String, Any?>): Any {
@@ -446,6 +469,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             "phone_set_perf_flags" -> setPerformanceFlags(args)
             "phone_list_apps" -> listApps()
             "phone_tap" -> gesture(number(args, "x"), number(args, "y"), number(args, "x"), number(args, "y"), 90)
+            "phone_double_tap" -> doubleTap(number(args, "x"), number(args, "y"))
             "phone_tap_text" -> tapText(args["text"]?.toString() ?: "")
             "phone_scroll" -> scroll(args["direction"]?.toString() ?: "down")
             "phone_long_press" -> {
@@ -453,11 +477,21 @@ class NetworkAccessibilityService : AccessibilityService() {
                 val y = number(args, "y")
                 gesture(x, y, x, y, (args["duration"] as? Number)?.toLong() ?: 900L)
             }
-            "phone_swipe", "phone_drag" -> gesture(
-                number(args, "x1"), number(args, "y1"),
-                number(args, "x2"), number(args, "y2"),
-                (args["duration"] as? Number)?.toLong() ?: if (action == "phone_drag") 700L else 350L
-            )
+            "phone_swipe", "phone_drag" -> {
+                val duration = (args["duration"] as? Number)?.toLong() ?: if (action == "phone_drag") 700L else 350L
+                val rawPoints = args["points"] as? List<*>
+                if (rawPoints != null) {
+                    val points = rawPoints.map { point ->
+                        val pair = point as? List<*> ?: throw IllegalArgumentException("Cada ponto deve conter x e y.")
+                        require(pair.size >= 2 && pair[0] is Number && pair[1] is Number) { "Ponto inválido no caminho do gesto." }
+                        (pair[0] as Number).toFloat() to (pair[1] as Number).toFloat()
+                    }
+                    gesturePath(points, duration)
+                } else gesture(
+                    number(args, "x1"), number(args, "y1"),
+                    number(args, "x2"), number(args, "y2"), duration
+                )
+            }
             "phone_edit_action" -> editFocusedText(args["operation"]?.toString() ?: "")
             "phone_key" -> pressKey(args["key"]?.toString() ?: "")
             "phone_focus_input" -> focusInput()
@@ -939,11 +973,14 @@ class NetworkAccessibilityService : AccessibilityService() {
     private fun typeText(text: String): Boolean {
         if (text.length > 5000) throw IllegalArgumentException("Texto excede 5000 caracteres.")
         val root = rootInActiveWindow
-            ?: throw IllegalStateException("Não há janela ativa. O texto não foi digitado.")
-        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            ?: throw IllegalStateException("Nenhum campo de entrada está realmente focado. O texto não foi digitado.")
+        val focused = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused == null) {
+            if (NetworkEnterImeService.commitText(text)) return true
+            throw IllegalStateException("Nenhum campo ou conexão de teclado está disponível. Ative e selecione o teclado NETWORK.")
+        }
         if (!focused.isEditable || !focused.isVisibleToUser || !focused.isEnabled) {
-            throw IllegalStateException("O elemento focado não é um campo editável visível. O texto não foi digitado.")
+            if (NetworkEnterImeService.commitText(text)) return true
+            throw IllegalStateException("O elemento focado não é editável e o teclado NETWORK não possui conexão ativa.")
         }
         val focusedPackage = focused.packageName?.toString()
         val rootPackage = root.packageName?.toString()
@@ -953,7 +990,9 @@ class NetworkAccessibilityService : AccessibilityService() {
         val bundle = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         val accepted = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
         if (accepted) return true
-        // Fallback para terminais e editores sem ACTION_SET_TEXT: usa a colagem nativa.
+        // O IME atua sobre a InputConnection do editor mesmo quando o app não expõe EditText.
+        if (NetworkEnterImeService.commitText(text)) return true
+        // Última alternativa: colagem nativa por acessibilidade.
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("NETWORK", text))
         if (!focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
@@ -981,28 +1020,42 @@ class NetworkAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun pressKey(key: String): Boolean = when (key.lowercase().replace("-", "_")) {
-        "enter", "return" -> pressEnter()
-        "back", "escape", "esc" -> performGlobalAction(GLOBAL_ACTION_BACK)
-        "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
-        "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
-        "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
-        "quick_settings" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
-        "power" -> performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
-        "copy", "cut", "paste", "select_all" -> editFocusedText(key)
-        "delete", "backspace" -> {
-            val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: throw IllegalStateException("Nenhum campo está focado.")
-            if (!node.isEditable) throw IllegalStateException("O elemento focado não é editável.")
-            val value = node.text?.toString().orEmpty()
-            val start = node.textSelectionStart.coerceAtLeast(0)
-            val end = node.textSelectionEnd.coerceAtLeast(0)
-            val from = if (start != end) minOf(start, end) else (end - 1).coerceAtLeast(0)
-            val to = if (start != end) maxOf(start, end) else end
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value.removeRange(from.coerceAtMost(value.length), to.coerceAtMost(value.length)))
-            })
+    private fun pressKey(key: String): Boolean {
+        val normalized = key.trim().lowercase().replace("-", "_")
+        when (normalized) {
+            "back" -> return performGlobalAction(GLOBAL_ACTION_BACK)
+            "home" -> return performGlobalAction(GLOBAL_ACTION_HOME)
+            "recents" -> return performGlobalAction(GLOBAL_ACTION_RECENTS)
+            "notifications" -> return performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+            "quick_settings" -> return performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+            "power" -> return performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
+            "copy", "cut", "paste", "select_all" -> {
+                val result = try { editFocusedText(normalized) } catch (_: Exception) { false }
+                if (result) return true
+                val shortcut = when (normalized) { "copy" -> "c"; "cut" -> "x"; "paste" -> "v"; else -> "a" }
+                return NetworkEnterImeService.sendKey(shortcut, listOf("ctrl"))
+            }
         }
-        else -> throw IllegalArgumentException("Tecla não suportada por acessibilidade: " + key + ". Use um teclado Android autorizado para teclas físicas.")
+        val parts = normalized.split("+").filter { it.isNotBlank() }
+        val keyName = parts.lastOrNull() ?: throw IllegalArgumentException("Tecla vazia.")
+        val modifiers = parts.dropLast(1)
+        if (keyName == "enter" || keyName == "return") return pressEnter()
+        if (keyName == "escape" || keyName == "esc") return NetworkEnterImeService.sendKey("escape", modifiers)
+        if (keyName == "delete" || keyName == "backspace") {
+            val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (node?.isEditable == true) {
+                val value = node.text?.toString().orEmpty()
+                val start = node.textSelectionStart.coerceAtLeast(0)
+                val end = node.textSelectionEnd.coerceAtLeast(0)
+                val from = if (start != end) minOf(start, end) else if (keyName == "backspace") (end - 1).coerceAtLeast(0) else end
+                val to = if (start != end) maxOf(start, end) else if (keyName == "backspace") end else (end + 1).coerceAtMost(value.length)
+                if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value.removeRange(from.coerceAtMost(value.length), to.coerceAtMost(value.length)))
+                })) return true
+            }
+        }
+        return NetworkEnterImeService.sendKey(keyName, modifiers)
+            .also { if (!it) throw IllegalStateException("Teclado NETWORK sem conexão ativa. Ative-o e selecione-o no Android.") }
     }
 
     // Operações por janela usam nós da AccessibilityWindowInfo, sem gestos globais.
