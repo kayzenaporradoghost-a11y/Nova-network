@@ -791,11 +791,26 @@ class NetworkAccessibilityService : AccessibilityService() {
                     val normalizedTarget = normalizedUiText(it)
                     normalizedTarget.isNotBlank() && normalizedLabel.contains(normalizedTarget)
                 }
-                if (exact || partial) {
+                // Fallback para nomes abreviados/ditados: "JL pu jl" deve localizar
+                // "JL DIVULGAS", mesmo quando a frase inteira não aparece na tela.
+                // Ignora palavras de ligação curtas e compara tokens úteis com o rótulo.
+                val labelTokens = normalizedLabel.split(' ').filter { it.length >= 2 }.toSet()
+                val tokenMatch = !exact && !partial && targets.any { rawTarget ->
+                    val queryTokens = normalizedUiText(rawTarget).split(' ')
+                        .filter { it.length >= 2 }.distinct()
+                    queryTokens.any { queryToken ->
+                        labelTokens.any { labelToken ->
+                            labelToken == queryToken ||
+                                labelToken.startsWith(queryToken) ||
+                                (queryToken.length >= 3 && queryToken.startsWith(labelToken))
+                        }
+                    }
+                }
+                if (exact || partial || tokenMatch) {
                     val actionNode = nearestClickable(node)
                     val resolvedAction = actionNode ?: node.takeIf { iconSemanticMatch }
                     val identityNode = resolvedAction ?: node
-                    val confidence = (if (exact) 100 else 70) +
+                    val confidence = (if (exact) 100 else if (partial) 90 else 82) +
                         (if (resolvedAction != null) 15 else 0) +
                         (if (!node.viewIdResourceName.isNullOrBlank()) 5 else 0) + 5
                     val key = identity(identityNode)
@@ -838,8 +853,8 @@ class NetworkAccessibilityService : AccessibilityService() {
             if (actionNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
             // A failed semantic click must not fall through to a coordinate guess
             // when the label was only a partial match.
-            if (!selected.exact || !allowScreenGesture) return false
-        } else if (!allowScreenGesture || !selected.exact) {
+            if ((!selected.exact && selected.confidence < 90) || !allowScreenGesture) return false
+        } else if (!allowScreenGesture || selected.confidence < 90) {
             return false
         }
 
