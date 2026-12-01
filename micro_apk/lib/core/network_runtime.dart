@@ -1056,6 +1056,9 @@ class ToolAgentService {
             if (_isSendActionLabel(target) && !_userExplicitlyRequestedSend) {
               throw StateError('Envio bloqueado: o pedido original não autorizou enviar/publicar.');
             }
+            if (RegExp(r'\\b(pagar|pay|transferir|excluir|apagar|delete|comprar|purchase|permitir|allow|autorizar|authorize|checkout)\\b',caseSensitive:false).hasMatch(target)) {
+              throw StateError('Ação crítica bloqueada no lote de janela. Observe a tela e obtenha autorização específica antes de prosseguir.');
+            }
             result = await _channel.invokeMethod<dynamic>('phone_window_tap_text',{'package':args['package']?.toString() ?? '', 'window_id':args['window_id'], 'text':args['text']?.toString() ?? ''});
             break;
           case 'window_type_text':
