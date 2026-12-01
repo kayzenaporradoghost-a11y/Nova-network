@@ -28,7 +28,6 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.EventChannel
-import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val channel = "micro/runtime"
@@ -539,79 +538,6 @@ class MainActivity : FlutterActivity() {
                         result.error("PHONE_ACTION", e.message ?: "Falha na ação de acessibilidade.", null)
                     }
                 }
-                "isArm64" -> result.success(Build.SUPPORTED_ABIS.any { it == "arm64-v8a" })
-                "installBundled" -> {
-                    val prefix = call.argument<String>("prefix")
-                    if (prefix.isNullOrBlank()) {
-                        result.error("ARGUMENT", "Destino ausente", null)
-                        return@setMethodCallHandler
-                    }
-                    // A cópia do modelo tem cerca de 9 GB: nunca executar na thread da interface.
-                    Thread {
-                        try {
-                            val root = File(prefix)
-                            val binary = File(root, "bin/ollama")
-                            val modelManifests = File(filesDir, "models/manifests")
-                            val marker = File(filesDir, "bundle-installed.marker")
-                            if (!marker.exists() || !binary.exists() || !modelManifests.exists()) {
-                                marker.delete()
-                                copyAssetTree("flutter_assets/assets/bundle/runtime", root)
-                                copyAssetTree("flutter_assets/assets/bundle/models", File(filesDir, "models"))
-                                if (!binary.exists() || !modelManifests.exists()) {
-                                    throw IllegalStateException("Runtime ou manifestos do modelo não foram copiados")
-                                }
-                                marker.writeText("CODEX bundle v1")
-                            }
-                            Handler(Looper.getMainLooper()).post { result.success(true) }
-                        } catch (e: Exception) {
-                            Handler(Looper.getMainLooper()).post {
-                                result.error("BUNDLE_INSTALL", e.message, null)
-                            }
-                        }
-                    }.start()
-                }
-                "startAgentKeepAlive" -> {
-                    val intent = Intent(this, MicroRuntimeService::class.java).apply {
-                        action = MicroRuntimeService.ACTION_AGENT_START
-                    }
-                    if (Build.VERSION.SDK_INT >= 33 &&
-                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4104)
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
-                    result.success(true)
-                }
-                "stopAgentKeepAlive" -> {
-                    val intent = Intent(this, MicroRuntimeService::class.java).apply {
-                        action = MicroRuntimeService.ACTION_AGENT_STOP
-                    }
-                    startService(intent)
-                    result.success(true)
-                }
-                "startOllama" -> {
-                    val prefix = call.argument<String>("prefix")
-                    if (prefix.isNullOrBlank()) {
-                        result.error("ARGUMENT", "Prefix ausente", null)
-                        return@setMethodCallHandler
-                    }
-                    val intent = Intent(this, MicroRuntimeService::class.java).apply {
-                        action = MicroRuntimeService.ACTION_START
-                        putExtra(MicroRuntimeService.EXTRA_PREFIX, prefix)
-                    }
-                    if (Build.VERSION.SDK_INT >= 33 &&
-                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4103)
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
-                    result.success(true)
-                }
-                "stopOllama" -> {
-                    val intent = Intent(this, MicroRuntimeService::class.java).apply {
-                        action = MicroRuntimeService.ACTION_STOP
-                    }
-                    startService(intent)
-                    result.success(true)
-                }
                 else -> result.notImplemented()
             }
         }
@@ -675,18 +601,4 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun copyAssetTree(assetPath: String, destination: File) {
-        destination.mkdirs()
-        val children = assets.list(assetPath) ?: emptyArray()
-        if (children.isEmpty()) {
-            assets.open(assetPath).use { input ->
-                destination.outputStream().use { output -> input.copyTo(output, 1024 * 1024) }
-            }
-            destination.setExecutable(true, false)
-            return
-        }
-        for (child in children) {
-            copyAssetTree("$assetPath/$child", File(destination, child))
-        }
-    }
 }
