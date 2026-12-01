@@ -1100,11 +1100,13 @@ class ToolAgentService {
   }
   
   Future<Map<String,dynamic>> _generateVexaImage(String prompt,{String model='flux'}) async {
+    if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
     final response = await http.post(
       Uri.parse('https://vexa-ai.pages.dev/image'),
       headers: {'Content-Type':'application/json','Accept':'application/json'},
       body: jsonEncode({'prompt':prompt.trim(),'model':model}),
     ).timeout(const Duration(seconds:90));
+    if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw HttpException('Vexa AI imagem HTTP ${response.statusCode}: ${response.body}');
     }
@@ -1112,7 +1114,9 @@ class ToolAgentService {
     if (payload['success'] != true) throw StateError('Vexa AI não concluiu a imagem: ${payload['error'] ?? 'resposta inválida'}');
     final imageUrl = payload['proxy_url']?.toString();
     if (imageUrl == null || imageUrl.isEmpty) throw StateError('Vexa AI não retornou a URL da imagem.');
+    if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
     final image = await http.get(Uri.parse(imageUrl)).timeout(const Duration(seconds:45));
+    if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
     if (image.statusCode != 200 || image.bodyBytes.isEmpty) throw HttpException('Falha ao baixar imagem Vexa (HTTP ${image.statusCode}).');
     final docs = await getApplicationDocumentsDirectory();
     final directory = Directory('${docs.path}/NETWORK/Generated');
@@ -1127,9 +1131,11 @@ class ToolAgentService {
   Future<Map<String,dynamic>> _generateVexaImageWithFailover(String prompt) async {
     final failures = <String>[];
     for (final model in const ['flux','turbo-img','kontext','seedream','nanobanana','hd']) {
+      if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
       try {
         return await _generateVexaImage(prompt,model:model);
       } catch (error) {
+        if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
         failures.add('$model: $error');
       }
     }
