@@ -730,6 +730,139 @@ class ToolAgentService {
     return prefs.getBool('network_multi_window_mode_v1') ?? false;
   }
 
+  String _normalizeVisualLabel(String value) {
+    return value.toLowerCase()
+        .replaceAll(RegExp(r'[áàâãä]'), 'a')
+        .replaceAll(RegExp(r'[éèêë]'), 'e')
+        .replaceAll(RegExp(r'[íìîï]'), 'i')
+        .replaceAll(RegExp(r'[óòôõö]'), 'o')
+        .replaceAll(RegExp(r'[úùûü]'), 'u')
+        .replaceAll('ç', 'c')
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .replaceAll(RegExp(r'\\s+'), ' ')
+        .trim();
+  }
+
+  bool _screenSnapshotNeedsOcr(dynamic snapshot) {
+    final value = snapshot?.toString().trim() ?? '';
+    if (value.isEmpty ||
+        value.contains('Nenhum elemento acessível exposto') ||
+        value.contains('NODE_COUNT_FILTERED: 0') ||
+        value.contains('NODE_COUNT_RAW: 0')) return true;
+    final filtered = RegExp(r'NODE_COUNT_FILTERED:\\s*(\\d+)').firstMatch(value);
+    final nodeCount = int.tryParse(filtered?.group(1) ?? '');
+    final labelled = RegExp(r'(?:texto|descrição)=(?=\\S)').allMatches(value).length;
+    return (nodeCount != null && nodeCount < 3) || labelled < 2;
+  }
+
+  Future<dynamic> _enrichScreenSnapshot(dynamic accessibilitySnapshot) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!(prefs.getBool('network_screen_reading_enabled_v1') ?? true) ||
+        !_screenSnapshotNeedsOcr(accessibilitySnapshot)) {
+      return accessibilitySnapshot;
+    }
+    try {
+      final visual = await _captureAndReadScreen();
+      final visualText = visual['text']?.toString().trim() ?? '';
+      if (visualText.isEmpty) return accessibilitySnapshot;
+      final accessibilityText = accessibilitySnapshot?.toString() ?? '';
+      return <String,dynamic>{
+        'source': 'accessibility_plus_screen_ocr',
+        'text': 'LEITURA DE ACESSIBILIDADE:\\n$accessibilityText\\nLEITURA VISUAL OCR (complemento da mesma tela):\\n$visualText',
+        'accessibility': accessibilitySnapshot,
+        'ocr': visual,
+      };
+    } catch (error) {
+      return <String,dynamic>{
+        'source': 'accessibility_ocr_fallback_unavailable',
+        'text': accessibilitySnapshot?.toString() ?? '',
+        'accessibility': accessibilitySnapshot,
+        'ocr_error': error.toString(),
+      };
+    }
+  }
+
+  Future<dynamic> _readPhoneScreen() async {
+    final accessibility = await _channel.invokeMethod<dynamic>('phone_screen_read');
+    return _enrichScreenSnapshot(accessibility);
+  }
+
+  Future<dynamic> _tapPhoneText(String target) async {
+    final value = target.trim();
+    if (value.isEmpty) throw ArgumentError('Texto-alvo vazio.');
+    if (_isSendActionLabel(value) && !_userExplicitlyRequestedSend) {
+      throw StateError('Envio bloqueado: o pedido original não autorizou enviar/publicar.');
+    }
+    if (RegExp(r'\\b(pagar|pay|transferir|excluir|apagar|delete|comprar|purchase|permitir|allow|autorizar|authorize|checkout)\\b', caseSensitive:false).hasMatch(value)) {
+      throw StateError('Ação crítica exige autorização específica; não será executada por OCR.');
+    }
+    final direct = await _channel.invokeMethod<dynamic>('phone_tap_text', {'text':value});
+    if (direct == true) return direct;
+
+    final prefs = await SharedPreferences.getInstance();
+    if (!(prefs.getBool('network_screen_reading_enabled_v1') ?? true)) return direct;
+    final visual = await _captureAndReadScreen();
+    final blocks = visual['blocks'];
+    if (blocks is! List) return direct;
+    final targets = value.split('|').map(_normalizeVisualLabel).where((v) => v.isNotEmpty).toList();
+    final candidates = <Map<String,dynamic>>[];
+    for (final rawBlock in blocks) {
+      if (rawBlock is! Map) continue;
+      final block = Map<String,dynamic>.from(rawBlock);
+      final lines = block['lines'];
+      final entries = lines is List && lines.isNotEmpty
+          ? lines.whereType<Map>().map((line) => Map<String,dynamic>.from(line)).toList()
+          : <Map<String,dynamic>>[block];
+      for (final entry in entries) {
+        final label = _normalizeVisualLabel(entry['text']?.toString() ?? '');
+        final bounds = entry['bounds'];
+        if (label.isEmpty || bounds is! Map) continue;
+        var score = 0;
+        for (final targetLabel in targets) {
+          if (label == targetLabel) {
+            score = score < 100 ? 100 : score;
+          } else if (label.contains(targetLabel) || targetLabel.contains(label)) {
+            score = score < 88 ? 88 : score;
+          } else {
+            final tokens = targetLabel.split(' ').where((t) => t.length > 1).toSet();
+            final labelTokens = label.split(' ').toSet();
+            if (tokens.isNotEmpty) {
+              final overlap = tokens.where((t) => labelTokens.any((candidate) =>
+                  candidate == t || candidate.startsWith(t) || t.startsWith(candidate))).length;
+              final candidateScore = 70 + ((overlap / tokens.length) * 20).round();
+              if (candidateScore > score) score = candidateScore;
+            }
+          }
+        }
+        if (score < 82) continue;
+        final left = (bounds['left'] as num?)?.toDouble();
+        final top = (bounds['top'] as num?)?.toDouble();
+        final right = (bounds['right'] as num?)?.toDouble();
+        final bottom = (bounds['bottom'] as num?)?.toDouble();
+        if (left == null || top == null || right == null || bottom == null ||
+            right <= left || bottom <= top) continue;
+        candidates.add({'score':score,'label':entry['text']?.toString() ?? '',
+          'x':(left+right)/2,'y':(top+bottom)/2,
+          'bounds':'$left,$top,$right,$bottom'});
+      }
+    }
+    candidates.sort((a,b) => (b['score'] as int).compareTo(a['score'] as int));
+    if (candidates.isEmpty ||
+        (candidates.length > 1 && candidates[0]['score'] == candidates[1]['score'] &&
+         candidates[0]['bounds'] != candidates[1]['bounds'])) {
+      return direct;
+    }
+    final chosen = candidates.first;
+    final tapped = await _channel.invokeMethod<dynamic>('phone_tap', {
+      'x':chosen['x'],'y':chosen['y'],
+    });
+    if (tapped == true) {
+      return {'success':true,'method':'screen_ocr_bounds','target':chosen['label'],
+        'bounds':chosen['bounds']};
+    }
+    return direct;
+  }
+
   Future<Map<String,dynamic>> _executePhoneBatch(List<dynamic> actions) async {
     if (actions.isEmpty) {
       throw ArgumentError('phone_batch precisa conter ao menos uma ação.');
@@ -789,7 +922,7 @@ class ToolAgentService {
               throw StateError('Ação crítica retirada do lote. Observe a tela e decida/autorize separadamente.');
             }
             // Um elemento ausente nunca pode deixar a automação pendurada.
-            result = await _channel.invokeMethod<dynamic>('phone_tap_text',{'text':target,'timeoutMs':0});
+            result = await _tapPhoneText(target);
             break;
           case 'wait_for_text':
             result = await _channel.invokeMethod<dynamic>('phone_wait_for_text',{'text':args['text']?.toString() ?? '', 'timeoutMs':0});
@@ -820,7 +953,7 @@ class ToolAgentService {
             result = await _channel.invokeMethod<dynamic>('phone_${name}', const {});
             break;
           case 'read_screen':
-            result = await _channel.invokeMethod<dynamic>('phone_screen_read');
+            result = await _readPhoneScreen();
             break;
           case 'open_app':
             // Os agentes podem enviar o identificador com nomes diferentes.
@@ -880,7 +1013,7 @@ class ToolAgentService {
     if (lastStep != null && lastStep['tool'] == 'read_screen' && lastStep['success'] == true) {
       screen = lastStep['result'];
     } else {
-      try { screen = await _channel.invokeMethod<dynamic>('phone_screen_read'); }
+      try { screen = await _readPhoneScreen(); }
       catch (error) { screen = {'error':error.toString()}; }
     }
     return {'success':success && completed.length == actions.length,'completed_steps':completed,'screen':screen};
@@ -1026,7 +1159,8 @@ class ToolAgentService {
       if (await _multiWindowModeEnabled()) {
         return _channel.invokeMethod<dynamic>('phone_open_app_window',{'package':args['package']});
       }
-      return _channel.invokeMethod<dynamic>('phone_open_app_and_read',{'package':args['package']});
+      final opened = await _channel.invokeMethod<dynamic>('phone_open_app_and_read',{'package':args['package']});
+      return _enrichScreenSnapshot(opened);
     }
     if (name == 'phone_browser_search') return _channel.invokeMethod<dynamic>('phone_browser_search',{'query':args['query']});
     if (name == 'phone_open_app') {
@@ -1039,9 +1173,9 @@ class ToolAgentService {
     if (name == 'phone_open_app_window') return _channel.invokeMethod<dynamic>('phone_open_app_window',{'package':args['package']});
     if (name == 'phone_list_apps') return _channel.invokeMethod<dynamic>('phone_list_apps');
     if (name == 'phone_android_sensitivity') return _channel.invokeMethod<dynamic>('phone_android_sensitivity');
-    if (name == 'phone_screen_read') return _channel.invokeMethod<dynamic>('phone_screen_read');
+    if (name == 'phone_screen_read') return _readPhoneScreen();
     if (name == 'phone_screen_ocr_capture') return _captureAndReadScreen();
-    if (name == 'phone_tap_text') return _channel.invokeMethod<dynamic>('phone_tap_text',{'text':args['text'],'timeoutMs':0});
+    if (name == 'phone_tap_text') return _tapPhoneText(args['text']?.toString() ?? '');
     if (name == 'phone_tap') return _channel.invokeMethod<dynamic>('phone_tap',{'x':args['x'],'y':args['y']});
     if (name == 'phone_long_press') return _channel.invokeMethod<dynamic>('phone_long_press',{'x':args['x'],'y':args['y'],'duration':args['duration'] ?? 900});
     if (name == 'phone_swipe') return _channel.invokeMethod<dynamic>('phone_swipe',{'x1':args['x1'],'y1':args['y1'],'x2':args['x2'],'y2':args['y2'],'duration':args['duration'] ?? 350});
@@ -1204,7 +1338,7 @@ class ToolAgentService {
     String initialScreenContext = '';
     if (needsForegroundSnapshot) {
       try {
-        final currentScreen = await _channel.invokeMethod<dynamic>('phone_screen_read')
+        final currentScreen = await _readPhoneScreen()
             ;
         initialScreenContext = currentScreen?.toString() ?? '';
       } catch (_) {
