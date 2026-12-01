@@ -56,10 +56,6 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <service android:name=".NetworkEnterImeService" android:permission="android.permission.BIND_INPUT_METHOD" android:exported="true" android:label="NETWORK - Teclado completo">
-            <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
-            <meta-data android:name="android.view.im" android:resource="@xml/network_enter_ime"/>
-        </service>
         <service android:name=".ScreenOcrCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
         <service
             android:name=".MicroRuntimeService"
