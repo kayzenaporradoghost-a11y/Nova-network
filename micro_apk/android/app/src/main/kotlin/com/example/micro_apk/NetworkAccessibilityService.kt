@@ -181,7 +181,7 @@ class NetworkAccessibilityService : AccessibilityService() {
     }
     private fun openBrowserSearch(query: String, callback: (String) -> Unit) {
         val value = query.trim()
-        if (value.isEmpty() || value.length > 1000) { callback("ERRO: pesquisa vazia ou muito longa."); return }
+        if (value.isEmpty()) { callback("ERRO: pesquisa vazia ou muito longa."); return }
         val uri = Uri.parse("https://www.google.com/search?q=${Uri.encode(value)}")
         val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val target = intent.resolveActivity(packageManager)?.packageName
@@ -268,8 +268,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         val targets = query.split('|').map { it.trim() }.filter { it.isNotEmpty() }
         if (targets.isEmpty()) return false
         fun find(node: AccessibilityNodeInfo, depth: Int): Boolean {
-            if (depth > 24) return false
-            if (node.isVisibleToUser && matchesWaitTarget(node, targets)) return true
+                        if (node.isVisibleToUser && matchesWaitTarget(node, targets)) return true
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
                 if (find(child, depth + 1)) return true
@@ -387,7 +386,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             .map { it.activityInfo.applicationInfo to it.activityInfo.packageName }
             .distinctBy { it.second }
             .sortedBy { it.first.loadLabel(packageManager).toString().lowercase() }
-        return apps.take(250).joinToString("\n") { (info, packageName) ->
+        return apps.joinToString("\n") { (info, packageName) ->
             "${info.loadLabel(packageManager)} | $packageName"
         }.ifEmpty { "Nenhum aplicativo inicializável foi encontrado." }
     }
@@ -446,8 +445,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return false
         val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Rect>>()
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 24) return
-            if (node.isScrollable) {
+                        if (node.isScrollable) {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
                 if (!bounds.isEmpty) candidates += node to bounds
@@ -480,7 +478,7 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun tapText(query: String): Boolean {
         val target = query.trim()
-        if (target.isEmpty() || false) {
+        if (target.isEmpty()) {
             throw IllegalArgumentException("Texto-alvo vazio ou acima de 300 caracteres.")
         }
         val root = rootInActiveWindow ?: return false
@@ -523,8 +521,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         // Collapse them by their actual clickable ancestor before deciding ambiguity.
         val candidatesByAction = linkedMapOf<String, TapCandidate>()
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 24) return
-            val rawText = node.text?.toString().orEmpty()
+                        val rawText = node.text?.toString().orEmpty()
             val description = node.contentDescription?.toString().orEmpty()
             val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString().orEmpty() else ""
             val placeholderText = if (node.isEditable &&
@@ -640,8 +637,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         val wantsMessage = Regex("\\b(mensagem|message|chat|conversa)\\b").containsMatchIn(intent)
         val candidates = mutableListOf<Triple<AccessibilityNodeInfo, Rect, Int>>()
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 28) return
-            if (node.isVisibleToUser && node.isEnabled && node.isEditable) {
+                        if (node.isVisibleToUser && node.isEnabled && node.isEditable) {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
                 if (!bounds.isEmpty) {
@@ -690,8 +686,7 @@ class NetworkAccessibilityService : AccessibilityService() {
     }
 
     private fun typeText(text: String): Boolean {
-        if (text.length > 5000) throw IllegalArgumentException("Texto excede 5000 caracteres.")
-        val root = rootInActiveWindow ?: throw IllegalStateException("Nenhuma janela Android está ativa.")
+                val root = rootInActiveWindow ?: throw IllegalStateException("Nenhuma janela Android está ativa.")
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("NETWORK", text))
@@ -867,18 +862,16 @@ class NetworkAccessibilityService : AccessibilityService() {
         val root = appWindowRoot(packageName, windowId)
             ?: throw IllegalStateException("Janela independente não encontrada para " + packageName + ".")
         val target = text.trim()
-        if (target.isEmpty() || false) throw IllegalArgumentException("Texto-alvo inválido.")
+        if (target.isEmpty()) throw IllegalArgumentException("Texto-alvo inválido.")
         return tapTextInRoot(root, target, allowScreenGesture = false)
     }
 
     private fun typeAppWindowText(packageName: String, text: String, windowId: Int? = null): Boolean {
-        if (text.length > 5000) throw IllegalArgumentException("Texto excede 5000 caracteres.")
-        val root = appWindowRoot(packageName, windowId)
+                val root = appWindowRoot(packageName, windowId)
             ?: throw IllegalStateException("Janela independente não encontrada para " + packageName + ".")
         val targets = mutableListOf<AccessibilityNodeInfo>()
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 24) return
-            if (node.isVisibleToUser && node.isEnabled && node.isEditable) targets += node
+                        if (node.isVisibleToUser && node.isEnabled && node.isEditable) targets += node
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
                 collect(child, depth + 1)
@@ -907,8 +900,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             ?: throw IllegalStateException("Janela independente não encontrada para " + packageName + ".")
         val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Rect>>()
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 24) return
-            if (node.isVisibleToUser && node.isScrollable) {
+                        if (node.isVisibleToUser && node.isScrollable) {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
                 if (!bounds.isEmpty) candidates += node to bounds
