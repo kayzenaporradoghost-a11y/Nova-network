@@ -1220,7 +1220,7 @@ class ToolAgentService {
         ? await confirmDangerous('Executar ferramenta $name com argumentos ${jsonEncode(args)}?')
         : modeAlreadyConfirmed;
     if (accessMode == 'confirm' && !isReadOnly && !safeImmediateAndroidTools.contains(name) && !confirmedForMode) return 'Ação cancelada pelo usuário.';
-    final dangerous = RegExp(r'\b(rm\s+-rf|mkfs|shutdown|reboot|DROP\s+DATABASE)\b',caseSensitive:false);
+    final dangerous = RegExp(r'\b(rm\s+(?:-[a-zA-Z]*\s+)?|mkfs(?:\.|\s)|wipefs|dd\s+if=|truncate\s+-s|shutdown|reboot|DROP\s+DATABASE|DELETE\s+FROM)\b',caseSensitive:false);
     if (name == 'media_generate_image') return _generateNetworkImage(args['prompt'] as String,width:(args['width'] as num?)?.toInt() ?? 512,height:(args['height'] as num?)?.toInt() ?? 512);
     if (name == 'media_generate_video') { final prompt=(args['prompt'] as String).trim(); if(prompt.isEmpty) throw ArgumentError('Descreva o vídeo.'); await (await SharedPreferences.getInstance()).setString('network_pending_video_prompt',prompt); return await openAppFeature('video'); }
     if (name == 'memory_list') return _searchMemory('');
