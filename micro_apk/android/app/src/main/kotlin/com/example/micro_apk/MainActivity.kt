@@ -454,8 +454,8 @@ class MainActivity : FlutterActivity() {
                 "local_shell_exec" -> {
                     val command = call.argument<String>("command")?.trim().orEmpty()
                     val workdir = call.argument<String>("workdir")?.trim().orEmpty()
-                    if (command.isEmpty() || command.length > 8000 || command.contains('\u0000')) {
-                        result.error("LOCAL_SHELL_ARGUMENT", "Comando vazio, inválido ou acima de 8000 caracteres.", null)
+                    if (command.isEmpty() || command.contains('\u0000')) {
+                        result.error("LOCAL_SHELL_ARGUMENT", "Comando vazio ou inválido.", null)
                         return@setMethodCallHandler
                     }
                     val requestId = UUID.randomUUID().toString()
