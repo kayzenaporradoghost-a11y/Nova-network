@@ -125,6 +125,29 @@ class NetworkEnterImeService : InputMethodService() {
             "f10" -> KeyEvent.KEYCODE_F10
             "f11" -> KeyEvent.KEYCODE_F11
             "f12" -> KeyEvent.KEYCODE_F12
+            "shift" -> KeyEvent.KEYCODE_SHIFT_LEFT
+            "ctrl", "control" -> KeyEvent.KEYCODE_CTRL_LEFT
+            "alt" -> KeyEvent.KEYCODE_ALT_LEFT
+            "meta", "cmd", "win" -> KeyEvent.KEYCODE_META_LEFT
+            "comma" -> KeyEvent.KEYCODE_COMMA
+            "period", "dot" -> KeyEvent.KEYCODE_PERIOD
+            "slash" -> KeyEvent.KEYCODE_SLASH
+            "backslash" -> KeyEvent.KEYCODE_BACKSLASH
+            "minus" -> KeyEvent.KEYCODE_MINUS
+            "equals" -> KeyEvent.KEYCODE_EQUALS
+            "left_bracket" -> KeyEvent.KEYCODE_LEFT_BRACKET
+            "right_bracket" -> KeyEvent.KEYCODE_RIGHT_BRACKET
+            "semicolon" -> KeyEvent.KEYCODE_SEMICOLON
+            "apostrophe" -> KeyEvent.KEYCODE_APOSTROPHE
+            "grave" -> KeyEvent.KEYCODE_GRAVE
+            "plus" -> KeyEvent.KEYCODE_PLUS
+            "volume_up" -> KeyEvent.KEYCODE_VOLUME_UP
+            "volume_down" -> KeyEvent.KEYCODE_VOLUME_DOWN
+            "mute" -> KeyEvent.KEYCODE_MUTE
+            "media_play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            "media_next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "media_previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            "search" -> KeyEvent.KEYCODE_SEARCH
             else -> null
         }
     }
