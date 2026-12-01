@@ -34,8 +34,6 @@ class MainActivity : FlutterActivity() {
     @Volatile private var installedAppsCacheAtMs = 0L
     private var voiceEventSink: EventChannel.EventSink? = null
     private var screenCaptureResult: MethodChannel.Result? = null
-    private val screenCaptureHandler = Handler(Looper.getMainLooper())
-    private var screenCaptureTimeout: Runnable? = null
     private var voiceReceiverRegistered = false
     private var termuxReceiverRegistered = false
     private val termuxCallbacks = ConcurrentHashMap<String, MethodChannel.Result>()
@@ -206,8 +204,6 @@ class MainActivity : FlutterActivity() {
         }
         termuxCallbacks.values.forEach { it.error("ACTIVITY_CLOSED", "NETWORK foi encerrado antes do retorno do Termux.", null) }
         termuxCallbacks.clear()
-        screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-        screenCaptureTimeout = null
         screenCaptureResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a captura de tela.", null)
         screenCaptureResult = null
         super.onDestroy()
@@ -391,6 +387,8 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "stop_screen_capture" -> {
+                    screenCaptureResult?.error("CAPTURE_STOPPED", "A leitura visual foi desativada nas personalizações.", null)
+                    screenCaptureResult = null
                     stopService(Intent(this, ScreenOcrCaptureService::class.java))
                     result.success(true)
                 }
@@ -484,9 +482,9 @@ class MainActivity : FlutterActivity() {
                     val args = call.arguments as? Map<*, *> ?: emptyMap<String, Any?>()
                     val query = args["text"]?.toString().orEmpty()
                     try {
-                        NetworkAccessibilityService.waitForText(query, { accepted ->
-                            result.success(accepted)
-                        }, (args["timeoutMs"] as? Number)?.toLong() ?: 0L)
+                        // Busca semântica imediata; se a árvore não expuser o alvo,
+                        // o Flutter pode usar OCR e bounds visuais sem ficar pendurado.
+                        result.success(NetworkAccessibilityService.execute("phone_tap_text", mapOf("text" to query)))
                     } catch (e: Exception) {
                         result.error("PHONE_ACTION", e.message ?: "Falha ao localizar elemento.", null)
                     }
@@ -582,8 +580,6 @@ class MainActivity : FlutterActivity() {
         object : ResultReceiver(Handler(Looper.getMainLooper())) {
             override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
                 val callback = screenCaptureResult
-                screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-                screenCaptureTimeout = null
                 screenCaptureResult = null
                 if (callback == null) return
                 if (resultCode == Activity.RESULT_OK) {
@@ -602,21 +598,14 @@ class MainActivity : FlutterActivity() {
             return
         }
         screenCaptureResult = result
-        screenCaptureTimeout = Runnable {
-            screenCaptureResult?.error("CAPTURE_TIMEOUT", "O Android não concluiu a autorização/captura em 15 segundos. Tente novamente.", null)
-            screenCaptureResult = null
-            screenCaptureTimeout = null
-            stopService(Intent(this, ScreenOcrCaptureService::class.java))
-        }
-        screenCaptureHandler.postDelayed(screenCaptureTimeout!!, 15000)
+        // A autorização é uma decisão do usuário: não expirar enquanto o diálogo
+        // do Android estiver aberto. O serviço informa falhas reais de captura.
         val receiver = createScreenCaptureReceiver()
         if (ScreenOcrCaptureService.requestCapture(receiver)) return
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         try {
             startActivityForResult(manager.createScreenCaptureIntent(), 4199)
         } catch (e: Exception) {
-            screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-            screenCaptureTimeout = null
             screenCaptureResult = null
             result.error("CAPTURE_PERMISSION", "Não foi possível solicitar permissão de captura: ${e.message}", null)
         }
@@ -628,8 +617,6 @@ class MainActivity : FlutterActivity() {
         if (requestCode != 4199) return
         val callback = screenCaptureResult ?: return
         if (resultCode != Activity.RESULT_OK || data == null) {
-            screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-            screenCaptureTimeout = null
             screenCaptureResult = null
             callback.error("CAPTURE_DENIED", "Permissão de captura de tela negada.", null)
             return
@@ -642,8 +629,6 @@ class MainActivity : FlutterActivity() {
                 .putExtra(ScreenOcrCaptureService.EXTRA_RECEIVER, receiver)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(service) else startService(service)
         } catch (e: Exception) {
-            screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-            screenCaptureTimeout = null
             screenCaptureResult = null
             callback.error("CAPTURE_FAILED", e.message ?: "Falha ao iniciar o serviço OCR.", null)
         }
