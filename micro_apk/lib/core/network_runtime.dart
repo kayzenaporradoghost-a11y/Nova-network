@@ -1140,9 +1140,11 @@ class ToolAgentService {
     try {
       return await _generateHordeImage(prompt,width:width,height:height);
     } catch (hordeError) {
+      if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
       try {
         return await _generateVexaImageWithFailover(prompt);
       } catch (vexaError) {
+        if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
         throw StateError('Falha nos dois geradores públicos. AI Horde: $hordeError. Vexa AI: $vexaError');
       }
     }
@@ -1166,8 +1168,10 @@ class ToolAgentService {
     // A fila externa pode demorar; não encerre uma missão por cronômetro.
     // Continue consultando até o provedor concluir ou declarar falha real.
     while (true) {
+      if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
       await Future<void>.delayed(const Duration(seconds:2));
-      final check = await http.get(Uri.parse('$base/generate/check/$requestId'),headers:headers);
+      if (_stopped) throw StateError('Geração de imagem interrompida pelo usuário.');
+      final check = await http.get(Uri.parse('$base/generate/check/$requestId'),headers:headers).timeout(const Duration(seconds:30));
       if (check.statusCode != 200) throw HttpException('AI Horde status HTTP ${check.statusCode}: ${check.body}');
       final state = jsonDecode(check.body) as Map<String,dynamic>;
       if (state['faulted'] == true) throw StateError('AI Horde marcou a geração como falha.');
