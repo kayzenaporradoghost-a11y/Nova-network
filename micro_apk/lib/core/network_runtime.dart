@@ -739,7 +739,7 @@ class ToolAgentService {
         .replaceAll(RegExp(r'[úùûü]'), 'u')
         .replaceAll('ç', 'c')
         .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
-        .replaceAll(RegExp(r'\\s+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
   }
 
@@ -749,9 +749,9 @@ class ToolAgentService {
         value.contains('Nenhum elemento acessível exposto') ||
         value.contains('NODE_COUNT_FILTERED: 0') ||
         value.contains('NODE_COUNT_RAW: 0')) return true;
-    final filtered = RegExp(r'NODE_COUNT_FILTERED:\\s*(\\d+)').firstMatch(value);
+    final filtered = RegExp(r'NODE_COUNT_FILTERED:\s*(\d+)').firstMatch(value);
     final nodeCount = int.tryParse(filtered?.group(1) ?? '');
-    final labelled = RegExp(r'(?:texto|descrição)=(?=\\S)').allMatches(value).length;
+    final labelled = RegExp(r'(?:texto|descrição)=(?=\S)').allMatches(value).length;
     return (nodeCount != null && nodeCount < 3) || labelled < 2;
   }
 
@@ -793,7 +793,7 @@ class ToolAgentService {
     if (_isSendActionLabel(value) && !_userExplicitlyRequestedSend) {
       throw StateError('Envio bloqueado: o pedido original não autorizou enviar/publicar.');
     }
-    if (RegExp(r'\\b(pagar|pay|transferir|excluir|apagar|delete|comprar|purchase|permitir|allow|autorizar|authorize|checkout)\\b', caseSensitive:false).hasMatch(value)) {
+    if (RegExp(r'\b(pagar|pay|transferir|excluir|apagar|delete|comprar|purchase|permitir|allow|autorizar|authorize|checkout)\b', caseSensitive:false).hasMatch(value)) {
       throw StateError('Ação crítica exige autorização específica; não será executada por OCR.');
     }
     final direct = await _channel.invokeMethod<dynamic>('phone_tap_text', {'text':value});
