@@ -172,7 +172,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       }
       await channel.invokeMethod<String>('request_screen_capture_permission');
     } catch (e) {
-      await prefs.setBool(_screenReadingPreferenceKey, false);
+      // Falha transitória ou recusa não apaga a preferência: o usuário pode
+      // autorizar novamente sem precisar reativar a opção manualmente.
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Leitura de tela não autorizada: $e')));
     }
   }
@@ -189,9 +190,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     try {
       await channel.invokeMethod<String>('request_screen_capture_permission');
     } catch (e) {
-      await prefs.setBool(_screenReadingPreferenceKey, false);
+      // Mantém a opção ligada para permitir nova tentativa da autorização.
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível ativar a leitura da tela: $e')));
-      rethrow;
     }
   }
 
