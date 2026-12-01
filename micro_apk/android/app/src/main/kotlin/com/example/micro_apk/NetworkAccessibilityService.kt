@@ -946,31 +946,20 @@ class NetworkAccessibilityService : AccessibilityService() {
     private fun pressEnter(): Boolean {
         val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (focused == null || !focused.isEditable || !focused.isVisibleToUser || !focused.isEnabled) {
-            throw IllegalStateException("Nenhum campo de texto ativo para enviar Enter.")
+            throw IllegalStateException("Nenhum campo de texto ativo. Use o botão visível de enviar/pesquisar do aplicativo.")
         }
-
-        // Android 11+ can deliver the native IME-enter action directly to the editor.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
-            return true
-        }
-
-        // Fallback for Android 10 and editors that do not expose ACTION_IME_ENTER.
-        if (NetworkEnterImeService.sendKey("enter")) return true
-        throw IllegalStateException("Teclado NETWORK não está ativo/selecionado. Configure-o uma única vez na inicialização do app; esta execução não será redirecionada para as configurações.")
+            focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return true
+        throw IllegalStateException("Este Android não permite enviar Enter sem um teclado/IME auxiliar. Use o botão visível de enviar/pesquisar do aplicativo.")
     }
 
     private fun typeText(text: String): Boolean {
         if (text.length > 5000) throw IllegalArgumentException("Texto excede 5000 caracteres.")
         val root = rootInActiveWindow
         val focused = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (focused == null) {
-            if (NetworkEnterImeService.commitText(text)) return true
-            throw IllegalStateException("Nenhum campo ou conexão de teclado está disponível. Ative e selecione o teclado NETWORK.")
-        }
+        if (focused == null) throw IllegalStateException("Nenhum campo editável está focado.")
         if (!focused.isEditable || !focused.isVisibleToUser || !focused.isEnabled) {
-            if (NetworkEnterImeService.commitText(text)) return true
-            throw IllegalStateException("O elemento focado não é editável e o teclado NETWORK não possui conexão ativa.")
+            throw IllegalStateException("O elemento focado não é editável.")
         }
         val focusedPackage = focused.packageName?.toString()
         val rootPackage = root.packageName?.toString()
@@ -980,9 +969,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         val bundle = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         val accepted = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
         if (accepted) return true
-        // O IME atua sobre a InputConnection do editor mesmo quando o app não expõe EditText.
-        if (NetworkEnterImeService.commitText(text)) return true
-        // Última alternativa: colagem nativa por acessibilidade.
+        // Última alternativa: colagem nativa por Acessibilidade, sem teclado auxiliar.
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("NETWORK", text))
         if (!focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
@@ -1023,14 +1010,14 @@ class NetworkAccessibilityService : AccessibilityService() {
                 val result = try { editFocusedText(normalized) } catch (_: Exception) { false }
                 if (result) return true
                 val shortcut = when (normalized) { "copy" -> "c"; "cut" -> "x"; "paste" -> "v"; else -> "a" }
-                return NetworkEnterImeService.sendKey(shortcut, listOf("ctrl"))
+                throw IllegalStateException("Atalho de teclado não disponível sem teclado auxiliar.")
             }
         }
         val parts = normalized.split("+").filter { it.isNotBlank() }
         val keyName = parts.lastOrNull() ?: throw IllegalArgumentException("Tecla vazia.")
         val modifiers = parts.dropLast(1)
         if (keyName == "enter" || keyName == "return") return pressEnter()
-        if (keyName == "escape" || keyName == "esc") return NetworkEnterImeService.sendKey("escape", modifiers)
+        if (keyName == "escape" || keyName == "esc") return performGlobalAction(GLOBAL_ACTION_BACK)
         if (keyName == "delete" || keyName == "backspace") {
             val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             if (node?.isEditable == true) {
@@ -1044,8 +1031,7 @@ class NetworkAccessibilityService : AccessibilityService() {
                 })) return true
             }
         }
-        return NetworkEnterImeService.sendKey(keyName, modifiers)
-            .also { if (!it) throw IllegalStateException("Teclado NETWORK sem conexão ativa. Ative-o e selecione-o no Android.") }
+        throw IllegalStateException("A tecla '$keyName' não pode ser enviada sem teclado auxiliar. Use ações de Acessibilidade ou o botão correspondente na tela.")
     }
 
     // Operações por janela usam nós da AccessibilityWindowInfo, sem gestos globais.
