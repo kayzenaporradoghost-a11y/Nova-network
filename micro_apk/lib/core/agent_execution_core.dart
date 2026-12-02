@@ -36,18 +36,21 @@ class NetworkExecutionPolicy {
     if (RegExp(r'\b(como|explique|explica|o que e|qual|por que)\b')
         .hasMatch(value)) return false;
     return RegExp(
-      r'\b(abre|abrir|abra|fecha|fechar|toque|toca|clicar|clique|digita|digitar|escreve|envia|enviar|manda|mandar|pesquisa|pesquise|pesquisar|procura|buscar|muda|alterar|altera|configure|configura|instala|cria|criar|gera|gerar|executa|apaga|exclui|salva|compartilha|liga|desliga|ajusta|coloca|remove|transfere|paga|compra|verifica|checa|consulta)\b',
+      r'\b(abre|abrir|abra|fecha|fechar|toque|toca|clicar|clique|seleciona|selecionar|digita|digitar|escreve|envia|enviar|manda|mandar|pesquisa|pesquise|pesquisar|procura|buscar|muda|alterar|altera|configure|configura|instala|cria|criar|gera|gerar|executa|apaga|exclui|salva|compartilha|liga|desliga|ajusta|coloca|remove|transfere|paga|compra|arrasta|arrastar|rola|rolar|pressiona|pressionar|foca|focar|aumenta|diminuir|diminui|silencia|silenciar)\b',
     ).hasMatch(value);
   }
 
   static bool isActionTool(String name) => const {
-    'phone_batch', 'phone_open_app', 'phone_open_app_and_read',
-    'phone_browser_search', 'phone_tap_text', 'phone_tap',
-    'phone_type_text', 'phone_scroll', 'phone_window_tap_text',
-    'phone_window_type_text', 'phone_window_scroll', 'ssh_exec',
-    'local_shell_exec', 'media_generate_image', 'media_generate_video',
-    'memory_save', 'app_knowledge_save', 'web_search', 'web_open',
-    'github_repositories', 'memory_search', 'app_knowledge_search',
+    'phone_batch', 'phone_open_app', 'phone_open_app_window',
+    'phone_open_app_and_read', 'phone_browser_search', 'phone_tap_text',
+    'phone_tap', 'phone_double_tap', 'phone_long_press', 'phone_swipe',
+    'phone_drag', 'phone_key', 'phone_edit_action', 'phone_focus_input',
+    'phone_type_text', 'phone_scroll', 'phone_press_back', 'phone_volume',
+    'phone_window_tap_text', 'phone_window_type_text', 'phone_window_scroll',
+    'ssh_exec', 'local_shell_exec', 'media_generate_image',
+    'media_generate_video', 'memory_save', 'app_knowledge_save',
+    'web_search', 'web_open', 'github_repositories', 'memory_search',
+    'app_knowledge_search',
   }.contains(name);
 }
 
