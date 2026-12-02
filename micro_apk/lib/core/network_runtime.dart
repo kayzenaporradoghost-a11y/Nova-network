@@ -511,6 +511,7 @@ class ToolAgentService {
     required void Function(String) onTextChunk,
     required void Function(String) onProgress,
     int retryCount = 0,
+    bool usedFreeFallback = false,
   }) async {
     // Nunca encaminhe silenciosamente conversas, arquivos ou dados do usuário
     // para um provedor terceiro que não foi escolhido nas configurações.
@@ -551,6 +552,16 @@ class ToolAgentService {
       final transientHttpError = status == 408 || status == 425 ||
           status == 429 || status == 500 || status == 502 ||
           status == 503 || status == 504;
+      if (status == 429 && endpoint.contains('ai-gateway.kilo.ai') &&
+          model != 'kilo-auto/free' && !usedFreeFallback) {
+        onProgress('Modelo atingiu limite; mudando automaticamente para o roteador de modelos gratuitos…');
+        if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+        return _streamTurnWithRetry(
+          endpoint: endpoint, model: 'kilo-auto/free', token: token,
+          messages: messages, tools: tools, onTextChunk: onTextChunk,
+          onProgress: onProgress, retryCount: 0, usedFreeFallback: true,
+        );
+      }
       if (transientNetworkError || transientHttpError) {
         // A missão não é encerrada por uma quantidade fixa de tentativas.
         // Em 429 respeita Retry-After quando informado; sem cabeçalho usa
@@ -577,7 +588,7 @@ class ToolAgentService {
           _stopSignal?.future ?? Future<void>.value(),
         ]);
         if (_stopped) throw StateError('Execução interrompida pelo usuário.');
-        return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,retryCount:retryCount + 1);
+        return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,retryCount:retryCount + 1,usedFreeFallback:usedFreeFallback);
       }
       String explanation;
       switch (status) {
