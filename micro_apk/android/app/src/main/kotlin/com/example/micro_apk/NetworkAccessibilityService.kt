@@ -121,9 +121,9 @@ class NetworkAccessibilityService : AccessibilityService() {
             service.waitForVisibleText(query, false, callback, timeoutMs)
         }
 
-        fun waitForInputFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
+        fun waitForInputFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 0L, purpose: String = "") {
             val service = active ?: throw IllegalStateException("Ative NETWORK - Controle do celular nas configurações de Acessibilidade.")
-            service.waitForEditableFocus(callback, timeoutMs)
+            service.waitForEditableFocus(callback, timeoutMs, purpose)
         }
 
         fun cancelPendingActions(): Boolean {
@@ -283,9 +283,9 @@ class NetworkAccessibilityService : AccessibilityService() {
         return cancelled
     }
 
-    private fun waitForEditableFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
+    private fun waitForEditableFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 0L, purpose: String = "") {
         if (hasFocusedEditable()) { callback(true); return }
-        focusInput()
+        focusInput(purpose)
         if (hasFocusedEditable()) { callback(true); return }
         if (pendingInputFocus != null) { callback(false); return }
         // O foco é concluído pelo primeiro evento de Acessibilidade que o disponibilizar.
