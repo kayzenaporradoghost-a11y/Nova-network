@@ -819,13 +819,38 @@ class ToolAgentService {
     return _enrichScreenSnapshot(accessibility);
   }
 
-  Future<dynamic> _waitForPhoneText(String target) async {
-    // Sempre lê a árvore atual: eventos podem chegar atrasados e deixar um snapshot
-    // anterior (por exemplo, a tela inicial) no cache durante uma navegação rápida.
-    final snapshot = (await _channel.invokeMethod<dynamic>('phone_screen_read'))?.toString() ?? '';
-    final visible = _normalizeVisualLabel(snapshot);
-    final matches = target.split('|').map(_normalizeVisualLabel).where((v) => v.isNotEmpty);
-    return matches.any((candidate) => visible.contains(candidate));
+  Future<dynamic> _waitForPhoneText(String target, {int timeoutMs = 0}) async {
+    final candidates = target.split('|').map(_normalizeVisualLabel).where((v) => v.isNotEmpty).toList();
+    if (candidates.isEmpty) return false;
+    bool containsTarget(String snapshot) {
+      final visible = _normalizeVisualLabel(snapshot);
+      return candidates.any((candidate) => visible.contains(candidate));
+    }
+
+    final deadline = DateTime.now().add(Duration(milliseconds: timeoutMs.clamp(0, 120000)));
+    while (true) {
+      // Registra o observador antes da leitura para não perder um evento que
+      // chegue entre a consulta da tela e a espera.
+      final signal = Completer<int>();
+      _screenChangeSignal = signal;
+      try {
+        final snapshot = (await _channel.invokeMethod<dynamic>('phone_screen_read'))?.toString() ?? '';
+        if (containsTarget(snapshot)) return true;
+        if (timeoutMs <= 0) return false;
+        final remaining = deadline.difference(DateTime.now()).inMilliseconds;
+        if (remaining <= 0) return false;
+        try {
+          await signal.future.timeout(Duration(milliseconds: remaining));
+        } on TimeoutException {
+          return false;
+        }
+        final eventSnapshot = _latestScreenEvent?['screen']?.toString() ?? '';
+        if (eventSnapshot.isNotEmpty && containsTarget(eventSnapshot)) return true;
+      } finally {
+        if (identical(_screenChangeSignal, signal)) _screenChangeSignal = null;
+      }
+      if (DateTime.now().isAfter(deadline)) return false;
+    }
   }
 
   Future<dynamic> _tapPhoneText(String target) async {
@@ -1015,7 +1040,10 @@ class ToolAgentService {
             result = await _tapPhoneText(target);
             break;
           case 'wait_for_text':
-            result = await _waitForPhoneText(args['text']?.toString() ?? '');
+            result = await _waitForPhoneText(
+              args['text']?.toString() ?? '',
+              timeoutMs: ((args['timeout_ms'] ?? args['timeout']) as num?)?.toInt() ?? 0,
+            );
             break;
           case 'press_key':
             // Compatibilidade: versões do agente enviam "combination", outras "key".
