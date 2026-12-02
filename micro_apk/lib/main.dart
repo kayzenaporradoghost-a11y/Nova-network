@@ -1806,6 +1806,11 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
           value: _floatingBubbleEnabled,
           onChanged: _setFloatingBubbleEnabled,
         ),
+        OutlinedButton.icon(
+          onPressed: () => widget.onFloatingBubbleChanged(true),
+          icon: const Icon(Icons.open_in_new_rounded, size: 15),
+          label: const Text('CONFIGURAR PERMISSÃO DA BOLINHA'),
+        ),
       ])),
       const Divider(height: 1),
       Padding(padding: const EdgeInsets.symmetric(vertical: 14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
