@@ -517,7 +517,8 @@ class MainActivity : FlutterActivity() {
                     try {
                         NetworkAccessibilityService.waitForInputFocus({ accepted ->
                             result.success(accepted)
-                        }, (args["timeoutMs"] as? Number)?.toLong() ?: 0L)
+                        }, (args["timeoutMs"] as? Number)?.toLong() ?: 0L,
+                            args["purpose"]?.toString() ?: args["query"]?.toString().orEmpty())
                     } catch (e: Exception) {
                         result.error("PHONE_ACTION", e.message ?: "Falha ao focar campo.", null)
                     }
