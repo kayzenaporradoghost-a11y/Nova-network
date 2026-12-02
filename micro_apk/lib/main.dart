@@ -1807,7 +1807,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
           onChanged: _setFloatingBubbleEnabled,
         ),
         OutlinedButton.icon(
-          onPressed: () => widget.onFloatingBubbleChanged(true),
+          onPressed: () => _setFloatingBubbleEnabled(true),
           icon: const Icon(Icons.open_in_new_rounded, size: 15),
           label: const Text('CONFIGURAR PERMISSÃO DA BOLINHA'),
         ),
