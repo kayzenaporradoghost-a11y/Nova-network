@@ -36,7 +36,7 @@ class NetworkExecutionPolicy {
     if (RegExp(r'\b(como|explique|explica|o que e|qual|por que)\b')
         .hasMatch(value)) return false;
     return RegExp(
-      r'\b(abre|abrir|abra|fecha|fechar|toque|toca|clicar|clique|digita|digitar|escreve|envia|enviar|manda|mandar|pesquisa|pesquisar|procura|buscar|muda|alterar|altera|configure|configura|instala|cria|executa|apaga|exclui|salva|compartilha|liga|desliga|ajusta|coloca|remove|transfere|paga|compra)\b',
+      r'\b(abre|abrir|abra|fecha|fechar|toque|toca|clicar|clique|digita|digitar|escreve|envia|enviar|manda|mandar|pesquisa|pesquisar|procura|buscar|muda|alterar|altera|configure|configura|instala|cria|criar|gera|gerar|executa|apaga|exclui|salva|compartilha|liga|desliga|ajusta|coloca|remove|transfere|paga|compra|verifica|checa|consulta)\b',
     ).hasMatch(value);
   }
 
