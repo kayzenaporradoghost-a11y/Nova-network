@@ -1416,7 +1416,7 @@ class ToolAgentService {
         final volume = Map<String,dynamic>.from(rawResult);
         try { await _journal.complete(); } catch (_) {}
         AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
-        return 'Volume ' + volume['stream'].toString() + ' ajustado para '
+        return 'Volume ' + volume['stream'].toString() + ' ajustado para ' +
             volume['percent'].toString() + '% (nível ' + volume['current'].toString() +
             '/' + volume['maximum'].toString() + ').';
       } catch (error) {
