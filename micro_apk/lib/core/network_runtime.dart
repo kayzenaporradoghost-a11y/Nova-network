@@ -548,7 +548,10 @@ class ToolAgentService {
           lowerError.contains('stream was closed') ||
           lowerError.contains('bad state') ||
           lowerError.contains('failed host lookup') ||
-          lowerError.contains('network is unreachable');
+          lowerError.contains('network is unreachable') ||
+          lowerError.contains('sem enviar texto nem ações') ||
+          lowerError.contains('empty response') ||
+          lowerError.contains('response body was empty');
       final transientHttpError = status == 408 || status == 425 ||
           status == 429 || status == 500 || status == 502 ||
           status == 503 || status == 504;
