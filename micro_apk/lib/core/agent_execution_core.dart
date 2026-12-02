@@ -11,7 +11,7 @@ class NetworkExecutionPolicy {
   static String? simpleGreetingReply(String input) {
     final value = input.trim().toLowerCase()
         .replaceAll(RegExp(r'[!?.,;:]+$'), '')
-        .replaceAll(RegExp(r'\\s+'), ' ');
+        .replaceAll(RegExp(r'\s+'), ' ');
     if (RegExp(r'^(oi|ola|olá|e ai|e aí|bom dia|boa tarde|boa noite|hey|hello|hi|tudo bem)$')
         .hasMatch(value)) {
       return 'Oi! Estou aqui. Pode me dizer o que você precisa.';
@@ -30,6 +30,24 @@ class NetworkExecutionPolicy {
 
   static bool canRunInParallel(String toolName) =>
       parallelReadTools.contains(toolName);
+
+  static bool requiresActionEvidence(String prompt) {
+    final value = prompt.toLowerCase();
+    if (RegExp(r'\\b(como|explique|explica|o que e|qual|por que)\\b')
+        .hasMatch(value)) return false;
+    return RegExp(
+      r'\\b(abre|abrir|abra|fecha|fechar|toque|toca|clicar|clique|digita|digitar|escreve|envia|enviar|manda|mandar|pesquisa|pesquisar|procura|buscar|muda|alterar|altera|configure|configura|instala|cria|executa|apaga|exclui|salva|compartilha|liga|desliga|ajusta|coloca|remove|transfere|paga|compra)\\b',
+    ).hasMatch(value);
+  }
+
+  static bool isActionTool(String name) => const {
+    'phone_batch', 'phone_open_app', 'phone_open_app_and_read',
+    'phone_browser_search', 'phone_tap_text', 'phone_tap',
+    'phone_type_text', 'phone_scroll', 'phone_window_tap_text',
+    'phone_window_type_text', 'phone_window_scroll', 'ssh_exec',
+    'local_shell_exec', 'media_generate_image', 'media_generate_video',
+    'memory_save', 'app_knowledge_save',
+  }.contains(name);
 }
 
 /// Classifies actual tool output. A model saying "done" is not evidence;
@@ -185,6 +203,18 @@ class NetworkTaskJournal {
       ..['status'] = 'paused'
       ..['pausedAt'] = DateTime.now().toIso8601String();
   });
+
+  Future<bool> hasVerifiedAction() async {
+    final state = await snapshot();
+    final calls = Map<String, dynamic>.from(
+      (state['toolCalls'] as Map?) ?? const {},
+    );
+    return calls.values.any((raw) {
+      if (raw is! Map) return false;
+      return raw['state'] == 'verified' &&
+          NetworkExecutionPolicy.isActionTool(raw['tool']?.toString() ?? '');
+    });
+  }
 
   Future<Map<String, dynamic>> snapshot() async {
     await _tail;
