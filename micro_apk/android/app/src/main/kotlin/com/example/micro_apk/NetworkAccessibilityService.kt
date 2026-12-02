@@ -688,11 +688,35 @@ class NetworkAccessibilityService : AccessibilityService() {
             return currentRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?.takeIf { it.isEditable && it.isVisibleToUser && it.isEnabled }
         }
-        if (currentFocusedEditable() != null) return true
-
         val intent = normalizedUiText(purpose)
         val wantsSearch = Regex("\\b(pesquisa|pesquisar|busca|buscar|search|localizar|procurar)\\b").containsMatchIn(intent)
         val wantsMessage = Regex("\\b(mensagem|message|chat|conversa)\\b").containsMatchIn(intent)
+        val aliases = when {
+            wantsSearch -> listOf("search", "pesquisa", "pesquisar", "busca", "buscar", "query")
+            wantsMessage -> listOf("mensagem", "message", "chat", "conversa", "digite", "escreva")
+            Regex("\\b(nome|name|contato|contact|destinatario)\\b").containsMatchIn(intent) ->
+                listOf("nome", "name", "contato", "contact", "destinatario")
+            Regex("\\b(telefone|phone|celular|numero)\\b").containsMatchIn(intent) ->
+                listOf("telefone", "phone", "celular", "numero")
+            Regex("\\b(email|e mail)\\b").containsMatchIn(intent) -> listOf("email", "e mail")
+            Regex("\\b(endereco|address)\\b").containsMatchIn(intent) -> listOf("endereco", "address")
+            Regex("\\b(senha|password)\\b").containsMatchIn(intent) -> listOf("senha", "password")
+            Regex("\\b(usuario|username|login)\\b").containsMatchIn(intent) -> listOf("usuario", "username", "login")
+            else -> intent.split(Regex("\\s+")).filter { it.length > 2 }
+        }
+        fun semanticMatch(label: String): Boolean =
+            aliases.any { alias -> label.contains(alias) }
+        val current = currentFocusedEditable()
+        if (current != null) {
+            val currentLabel = normalizedUiText(listOf(
+                if (Build.VERSION.SDK_INT >= 26) current.hintText?.toString().orEmpty() else "",
+                current.text?.toString().orEmpty(),
+                current.contentDescription?.toString().orEmpty(),
+                current.viewIdResourceName.orEmpty()
+            ).joinToString(" "))
+            if (intent.isBlank() || semanticMatch(currentLabel)) return true
+        }
+
         val candidates = mutableListOf<Triple<AccessibilityNodeInfo, Rect, Int>>()
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
                         if (node.isVisibleToUser && node.isEnabled && node.isEditable) {
@@ -706,17 +730,16 @@ class NetworkAccessibilityService : AccessibilityService() {
                         node.viewIdResourceName.orEmpty()
                     ).joinToString(" "))
                     var score = 0
-                    if (wantsSearch) {
-                        if (Regex("\\b(search|pesquisa|pesquisar|busca|buscar|query)\\b").containsMatchIn(label)) score += 100
-                        if (Regex("\\b(search|query)\\b").containsMatchIn(node.viewIdResourceName.orEmpty().lowercase())) score += 70
-                        if (node.inputType and 0x0000000f == 1) score += 5
-                    } else if (wantsMessage) {
-                        if (Regex("\\b(mensagem|message|digite|escreva|chat)\\b").containsMatchIn(label)) score += 100
-                        if (node.inputType and 0x0000000f == 1) score += 5
-                    } else {
-                        if (hint.isNotBlank()) score += 15
-                        if (node.isFocused) score += 20
+                    if (semanticMatch(label)) score += 100
+                    if (intent.isNotBlank()) {
+                        val matchingTokens = intent.split(Regex("\\s+"))
+                            .count { token -> token.length > 2 && label.contains(token) }
+                        score += matchingTokens * 25
                     }
+                    if (wantsSearch && node.inputType and 0x0000000f == 1) score += 5
+                    if (wantsMessage && node.inputType and 0x0000000f == 1) score += 5
+                    if (hint.isNotBlank()) score += 10
+                    if (node.isFocused) score += 5
                     // Favor a usable, substantial field; do not blindly select the
                     // bottom-most editable control when several unrelated fields exist.
                     score += (bounds.width().coerceAtMost(1200) / 120)
@@ -735,7 +758,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         val selected = ranked.first()
         // If intent is specific and multiple fields exist, require semantic evidence
         // rather than focusing an arbitrary password/name/message field.
-        if ((wantsSearch || wantsMessage) && selected.third < 20) return false
+        if (intent.isNotBlank() && selected.third < 20) return false
         val node = selected.first
         if (!node.refresh() || !node.isVisibleToUser || !node.isEnabled || !node.isEditable) return false
         node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
