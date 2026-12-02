@@ -827,7 +827,7 @@ class ToolAgentService {
       return candidates.any((candidate) => visible.contains(candidate));
     }
 
-    final deadline = DateTime.now().add(Duration(milliseconds: timeoutMs.clamp(0, 120000)));
+    final deadline = DateTime.now().add(Duration(milliseconds: timeoutMs.clamp(0, 120000).toInt()));
     while (true) {
       // Registra o observador antes da leitura para não perder um evento que
       // chegue entre a consulta da tela e a espera.
