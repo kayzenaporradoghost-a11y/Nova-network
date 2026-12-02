@@ -58,6 +58,7 @@ class NetworkActionVerifier {
 
   static String? failureReason(dynamic value, [int depth = 0]) {
     if (depth > 10 || value == null) return null;
+    if (value == false) return 'A ferramenta retornou false.';
     if (value is String) {
       final text = value.trim();
       if (text.isEmpty) return null;
