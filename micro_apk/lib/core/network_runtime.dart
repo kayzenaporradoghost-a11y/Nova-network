@@ -548,14 +548,28 @@ class ToolAgentService {
       final transientHttpError = status == 408 || status == 425 ||
           status == 429 || status == 500 || status == 502 ||
           status == 503 || status == 504;
-      if ((transientNetworkError || transientHttpError) && status != 429 && retryCount < 2) {
-        onProgress('Conexão com o provedor interrompida; reconectando (tentativa ${retryCount + 2} de 3)…');
+      if (transientNetworkError || transientHttpError) {
+        // A missão não é encerrada por uma quantidade fixa de tentativas.
+        // Em 429 respeita Retry-After quando informado; sem cabeçalho usa
+        // backoff progressivo para não martelar o limite por IP do gateway.
+        final exponent = retryCount > 5 ? 5 : retryCount;
+        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\\d+)').firstMatch(errorText);
+        final retryAfterSeconds = retryAfterMatch == null
+            ? null
+            : int.tryParse(retryAfterMatch.group(1)!);
+        final delay = status == 429
+            ? Duration(seconds: retryAfterSeconds != null
+                ? (retryAfterSeconds < 1 ? 1 : retryAfterSeconds > 900 ? 900 : retryAfterSeconds)
+                : (15 * (1 << exponent) > 900 ? 900 : 15 * (1 << exponent)))
+            : Duration(seconds: 1 << exponent);
+        onProgress(status == 429
+            ? 'Provedor limitou a taxa (HTTP 429); aguardando ${delay.inSeconds}s e tentando novamente…'
+            : 'Conexão do provedor interrompida; reconectando em ${delay.inSeconds}s (tentativa contínua)…');
         final previousClient = _sessionClient;
         _sessionClient = http.Client();
         if (identical(_activeClient, previousClient)) _activeClient = null;
         previousClient.close();
-        // Sem pausa artificial entre tentativas: recria a conexão e tenta imediatamente.
-        // Sem espera artificial: a próxima tentativa começa imediatamente.
+        await Future<void>.delayed(delay);
         if (_stopped) throw StateError('Execução interrompida pelo usuário.');
         return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,retryCount:retryCount + 1);
       }
