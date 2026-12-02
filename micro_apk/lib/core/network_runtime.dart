@@ -285,7 +285,7 @@ class ToolAgentService {
     for (final client in _specialistClients.toList()) { client.close(); }
     _specialistClients.clear();
     // Interrupção encerra a missão; o journal registra cancelamento sem apagar histórico.
-    await _journal.cancel();
+    try { await _journal.cancel(); } catch (_) {}
     await _clearCheckpoint();
     try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
     _activeClient?.close();
@@ -1352,11 +1352,13 @@ class ToolAgentService {
     final journalCallId = (id != null && id.isNotEmpty)
         ? id
         : '$name-${NetworkTaskJournal.fingerprint(rawArguments?.toString() ?? '')}';
-    await _journal.recordToolStarted(
-      journalCallId,
-      name,
-      NetworkTaskJournal.fingerprint(rawArguments?.toString() ?? ''),
-    );
+    try {
+      await _journal.recordToolStarted(
+        journalCallId,
+        name,
+        NetworkTaskJournal.fingerprint(rawArguments?.toString() ?? ''),
+      );
+    } catch (_) {}
     try {
       final decoded = jsonDecode(rawArguments is String ? rawArguments : '{}');
       if (decoded is! Map) throw FormatException('Argumentos da ferramenta precisam ser um objeto JSON.');
@@ -1367,10 +1369,10 @@ class ToolAgentService {
               ? AgentPerformanceMetrics.snapshot()
               : await _executeTool(name,args,accessMode:accessMode,confirmDangerous:confirmDangerous,openAppFeature:openAppFeature);
       final safeOutput = await _resolveJsonValue(output);
-      await _journal.recordToolFinished(journalCallId, NetworkActionVerifier.classify(safeOutput));
+      try { await _journal.recordToolFinished(journalCallId, NetworkActionVerifier.classify(safeOutput)); } catch (_) {}
       return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode(safeOutput)};
     } catch (error) {
-      await _journal.recordToolFinished(journalCallId, 'failed');
+      try { await _journal.recordToolFinished(journalCallId, 'failed'); } catch (_) {}
       return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode({'error':error.toString(),'tool':name})};
     } finally {
       AgentPerformanceMetrics.record('tool.$name', latency.elapsed);
@@ -1390,12 +1392,12 @@ class ToolAgentService {
     _activeUserPrompt = prompt;
     final taskLatency = Stopwatch()..start();
     AgentPerformanceMetrics.beginRun();
-    await _journal.begin(prompt);
+    try { await _journal.begin(prompt); } catch (_) {}
     final localGreeting = resumeMessages == null && images.isEmpty && history.isEmpty
         ? NetworkExecutionPolicy.simpleGreetingReply(prompt)
         : null;
     if (localGreeting != null) {
-      await _journal.complete();
+      try { await _journal.complete(); } catch (_) {}
       AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
       return localGreeting;
     }
@@ -1412,7 +1414,7 @@ class ToolAgentService {
         final rawResult = await _channel.invokeMethod<dynamic>('phone_volume', directVolume);
         if (rawResult is! Map) throw StateError('O Android não retornou o novo nível de volume.');
         final volume = Map<String,dynamic>.from(rawResult);
-        await _journal.complete();
+        try { await _journal.complete(); } catch (_) {}
         AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
         return 'Volume ' + volume['stream'].toString() + ' ajustado para '
             volume['percent'].toString() + '% (nível ' + volume['current'].toString() +
@@ -1477,7 +1479,7 @@ class ToolAgentService {
           await _screenSubscription?.cancel();
           _screenSubscription = null;
           try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
-          if (ok) await _journal.complete();
+          if (ok) { try { await _journal.complete(); } catch (_) {} }
           AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
           return ok
               ? 'Abri $directApp e confirmei a janela acessível.\n$screen'
@@ -1548,6 +1550,7 @@ class ToolAgentService {
     }
     messages.add({'role':'system','content':'REGRA FINAL: execute somente o pedido. Ações explícitas e claras devem ser concluídas sem confirmação redundante. Não acrescente ações nem verificações depois da última etapa solicitada.'});
     var inferenceRounds = 0;
+    var finalEvidencePromptSent = false;
     var lastKnowledgePackage = '';
     // Persist the user's mission before the first network request. A crash or
     // Android process kill during the very first inference must not erase it.
@@ -1633,9 +1636,24 @@ class ToolAgentService {
       await _saveCheckpoint(prompt, messages);
       final calls = (message['tool_calls'] as List?) ?? const [];
       if (calls.isEmpty) {
+        if (NetworkExecutionPolicy.requiresActionEvidence(prompt) &&
+            !await _journal.hasVerifiedAction()) {
+          if (!finalEvidencePromptSent) {
+            finalEvidencePromptSent = true;
+            messages.add({'role':'system','content':'VERIFICAÇÃO OBRIGATÓRIA: o pedido contém uma ação, mas o executor ainda não registrou nenhuma ação concluída com resultado verificável. Não diga que concluiu. Execute a ferramenta adequada agora; se houver bloqueio real, explique-o sem alegar sucesso.'});
+            await _saveCheckpoint(prompt, messages, phase:'awaiting_action_evidence', inferenceRounds:inferenceRounds);
+            onProgress('Aguardando execução comprovável da ação solicitada');
+            continue;
+          }
+          await _screenSubscription?.cancel();
+          _screenSubscription = null;
+          try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
+          AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
+          return 'Não consegui confirmar a execução da ação solicitada. Nenhuma conclusão foi registrada como sucesso.';
+        }
         await _screenSubscription?.cancel();
         _screenSubscription = null;
-        await _journal.complete();
+        try { await _journal.complete(); } catch (_) {}
         await _clearCheckpoint();
         try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
         AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
