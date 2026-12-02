@@ -1041,7 +1041,7 @@ class ToolAgentService {
             break;
           case 'wait_for_text':
             result = await _waitForPhoneText(
-              args['text']?.toString() ?? '',
+              (args['text'] ?? args['query'] ?? '').toString(),
               timeoutMs: ((args['timeout_ms'] ?? args['timeout']) as num?)?.toInt() ?? 0,
             );
             break;
