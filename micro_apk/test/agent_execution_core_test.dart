@@ -45,6 +45,7 @@ void main() {
     test('marks empty output as unverified, not successful', () {
       expect(NetworkActionVerifier.classify(''), 'unverified');
       expect(NetworkActionVerifier.classify({'success': false}), 'failed');
+      expect(NetworkActionVerifier.classify(false), 'failed');
       expect(NetworkActionVerifier.classify({'success': true}), 'verified');
     });
   });
