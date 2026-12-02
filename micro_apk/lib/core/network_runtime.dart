@@ -14,37 +14,11 @@ import 'agent_orchestrator.dart';
 import 'agent_performance.dart';
 import 'app_knowledge.dart';
 import 'agent_intent_router.dart';
+import 'agent_execution_core.dart';
 
 /// Classifica falhas estruturais sem confundir "error": null com erro.
-bool _toolResultHasFailure(String raw) {
-  final value = raw.trim();
-  if (value.isEmpty) return false;
-  if (value.startsWith('ERRO:') ||
-      value.startsWith('APP_NAO_DISPONIBILIZOU_JANELA') ||
-      value.startsWith('JANELA_NAO_ENCONTRADA') ||
-      value.startsWith('JANELA_FLUTUANTE_NAO_SUPORTADA')) return true;
-  dynamic decoded;
-  try { decoded = jsonDecode(value); } catch (_) { return false; }
-  bool inspect(dynamic node, [int depth = 0]) {
-    if (depth > 8) return false;
-    if (node is List) return node.any((item) => inspect(item, depth + 1));
-    if (node is! Map) return false;
-    if (node['success'] == false) return true;
-    final error = node['error'];
-    if (error != null && error.toString().trim().isNotEmpty) return true;
-    for (final key in const ['completed_steps', 'result']) {
-      if (node.containsKey(key) && inspect(node[key], depth + 1)) return true;
-    }
-    for (final key in const ['rawResult', 'content']) {
-      final nested = node[key];
-      if (nested is String && nested.trim().isNotEmpty) {
-        try { if (inspect(jsonDecode(nested), depth + 1)) return true; } catch (_) {}
-      }
-    }
-    return false;
-  }
-  return inspect(decoded);
-}
+bool _toolResultHasFailure(String raw) =>
+    NetworkActionVerifier.failureReason(raw) != null;
 
 
 class VpsTarget {
@@ -228,6 +202,7 @@ class ToolAgentService {
   final GithubService github;
   final NetworkWebTools _web = NetworkWebTools();
   final AppKnowledgeStore _appKnowledge = AppKnowledgeStore();
+  final NetworkTaskJournal _journal = NetworkTaskJournal();
   http.Client _sessionClient = http.Client();
   http.Client? _activeClient;
   final Set<http.Client> _specialistClients = <http.Client>{};
@@ -309,7 +284,8 @@ class ToolAgentService {
     _stopped = true;
     for (final client in _specialistClients.toList()) { client.close(); }
     _specialistClients.clear();
-    // Interrupção encerra a missão; não deixar checkpoint para retomada automática.
+    // Interrupção encerra a missão; o journal registra cancelamento sem apagar histórico.
+    await _journal.cancel();
     await _clearCheckpoint();
     try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
     _activeClient?.close();
@@ -1372,8 +1348,16 @@ class ToolAgentService {
     final fn = Map<String,dynamic>.from(call['function'] as Map);
     final name = fn['name']?.toString() ?? 'unknown';
     final latency = Stopwatch()..start();
+    final rawArguments = fn['arguments'];
+    final journalCallId = (id != null && id.isNotEmpty)
+        ? id
+        : '$name-${NetworkTaskJournal.fingerprint(rawArguments?.toString() ?? '')}';
+    await _journal.recordToolStarted(
+      journalCallId,
+      name,
+      NetworkTaskJournal.fingerprint(rawArguments?.toString() ?? ''),
+    );
     try {
-      final rawArguments = fn['arguments'];
       final decoded = jsonDecode(rawArguments is String ? rawArguments : '{}');
       if (decoded is! Map) throw FormatException('Argumentos da ferramenta precisam ser um objeto JSON.');
       final args = Map<String,dynamic>.from(decoded);
@@ -1383,8 +1367,10 @@ class ToolAgentService {
               ? AgentPerformanceMetrics.snapshot()
               : await _executeTool(name,args,accessMode:accessMode,confirmDangerous:confirmDangerous,openAppFeature:openAppFeature);
       final safeOutput = await _resolveJsonValue(output);
+      await _journal.recordToolFinished(journalCallId, NetworkActionVerifier.classify(safeOutput));
       return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode(safeOutput)};
     } catch (error) {
+      await _journal.recordToolFinished(journalCallId, 'failed');
       return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode({'error':error.toString(),'tool':name})};
     } finally {
       AgentPerformanceMetrics.record('tool.$name', latency.elapsed);
@@ -1404,6 +1390,15 @@ class ToolAgentService {
     _activeUserPrompt = prompt;
     final taskLatency = Stopwatch()..start();
     AgentPerformanceMetrics.beginRun();
+    await _journal.begin(prompt);
+    final localGreeting = resumeMessages == null && images.isEmpty && history.isEmpty
+        ? NetworkExecutionPolicy.simpleGreetingReply(prompt)
+        : null;
+    if (localGreeting != null) {
+      await _journal.complete();
+      AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
+      return localGreeting;
+    }
     await _screenSubscription?.cancel();
     _screenRevision = 0;
     _lastScreenRevisionSent = 0;
@@ -1417,8 +1412,9 @@ class ToolAgentService {
         final rawResult = await _channel.invokeMethod<dynamic>('phone_volume', directVolume);
         if (rawResult is! Map) throw StateError('O Android não retornou o novo nível de volume.');
         final volume = Map<String,dynamic>.from(rawResult);
+        await _journal.complete();
         AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
-        return 'Volume ' + volume['stream'].toString() + ' ajustado para ' +
+        return 'Volume ' + volume['stream'].toString() + ' ajustado para '
             volume['percent'].toString() + '% (nível ' + volume['current'].toString() +
             '/' + volume['maximum'].toString() + ').';
       } catch (error) {
@@ -1481,6 +1477,7 @@ class ToolAgentService {
           await _screenSubscription?.cancel();
           _screenSubscription = null;
           try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
+          if (ok) await _journal.complete();
           AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
           return ok
               ? 'Abri $directApp e confirmei a janela acessível.\n$screen'
@@ -1638,6 +1635,7 @@ class ToolAgentService {
       if (calls.isEmpty) {
         await _screenSubscription?.cancel();
         _screenSubscription = null;
+        await _journal.complete();
         await _clearCheckpoint();
         try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
         AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
