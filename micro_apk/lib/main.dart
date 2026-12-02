@@ -582,7 +582,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   Future<void> _send({bool speakResponse = false, String? promptOverride, List<Map<String, dynamic>>? resumeMessages}) async {
-    final prompt = (promptOverride ?? (resumeMessages != null ? _pendingRecovery?['prompt']?.toString() : _composer.text) ?? '').trim();
+    final recoveredPrompt = resumeMessages != null
+        ? (_pendingRecovery == null ? '' : _pendingRecovery!['prompt']?.toString() ?? '')
+        : _composer.text;
+    final prompt = (promptOverride ?? recoveredPrompt).trim();
     if (_pendingRecovery != null && resumeMessages == null) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Retome ou descarte a tarefa interrompida antes de iniciar outra.')),
