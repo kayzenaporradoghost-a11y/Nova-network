@@ -820,13 +820,11 @@ class ToolAgentService {
   }
 
   Future<dynamic> _waitForPhoneText(String target) async {
-    final current = _latestScreenEvent?['screen']?.toString() ?? '';
-    final snapshot = current.isNotEmpty
-        ? current
-        : (await _channel.invokeMethod<dynamic>('phone_screen_read'))?.toString() ?? '';
+    // Sempre lê a árvore atual: eventos podem chegar atrasados e deixar um snapshot
+    // anterior (por exemplo, a tela inicial) no cache durante uma navegação rápida.
+    final snapshot = (await _channel.invokeMethod<dynamic>('phone_screen_read'))?.toString() ?? '';
     final visible = _normalizeVisualLabel(snapshot);
     final matches = target.split('|').map(_normalizeVisualLabel).where((v) => v.isNotEmpty);
-    // Checagem instantânea; não mantém a execução presa aguardando um texto indefinidamente.
     return matches.any((candidate) => visible.contains(candidate));
   }
 
@@ -839,8 +837,19 @@ class ToolAgentService {
     if (RegExp(r'\b(pagar|pay|transferir|excluir|apagar|delete|comprar|purchase|permitir|allow|autorizar|authorize|checkout)\b', caseSensitive:false).hasMatch(value)) {
       throw StateError('Ação crítica exige autorização específica; não será executada por OCR.');
     }
+    final before = (_latestScreenEvent?['screen']?.toString() ?? '');
     final direct = await _channel.invokeMethod<dynamic>('phone_tap_text', {'text':value});
     if (direct == true) return direct;
+
+    // Em alguns apps o clique/gesto navega, mas a API de Acessibilidade retorna
+    // false. Se a árvore mudou logo após a tentativa, não dispare OCR redundante.
+    try {
+      final after = (await _channel.invokeMethod<dynamic>('phone_screen_read'))?.toString() ?? '';
+      if (after.isNotEmpty && before.isNotEmpty &&
+          _normalizeVisualLabel(after) != _normalizeVisualLabel(before)) {
+        return {'success':true,'method':'accessibility_state_change','screen_changed':true};
+      }
+    } catch (_) {}
 
     final prefs = await SharedPreferences.getInstance();
     if (!(prefs.getBool('network_screen_reading_enabled_v1') ?? true)) return direct;
@@ -1009,10 +1018,20 @@ class ToolAgentService {
             result = await _waitForPhoneText(args['text']?.toString() ?? '');
             break;
           case 'press_key':
-            result = await _channel.invokeMethod<dynamic>('phone_key',{'key':args['key']?.toString() ?? ''});
+            // Compatibilidade: versões do agente enviam "combination", outras "key".
+            result = await _channel.invokeMethod<dynamic>('phone_key',{
+              'key':(args['key'] ?? args['combination'] ?? args['value'] ?? '').toString(),
+            });
             break;
           case 'edit_action':
-            result = await _channel.invokeMethod<dynamic>('phone_edit_action',{'operation':args['operation']?.toString() ?? ''});
+            final operation = (args['operation'] ?? args['action'] ?? args['command'] ?? '').toString().trim().toLowerCase();
+            // Pesquisar/enviar/Enter não são operações de edição de texto.
+            // São ações do IME e seguem pelo despachante de tecla Android.
+            if (['search','pesquisar','buscar','submit','enter','return','go','ir','send','enviar'].contains(operation)) {
+              result = await _channel.invokeMethod<dynamic>('phone_key',{'key':'enter'});
+            } else {
+              result = await _channel.invokeMethod<dynamic>('phone_edit_action',{'operation':operation});
+            }
             break;
           case 'type_text':
             result = await _channel.invokeMethod<dynamic>('phone_type_text',{'text':args['text']?.toString() ?? ''});
