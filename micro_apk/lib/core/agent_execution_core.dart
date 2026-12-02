@@ -46,7 +46,8 @@ class NetworkExecutionPolicy {
     'phone_type_text', 'phone_scroll', 'phone_window_tap_text',
     'phone_window_type_text', 'phone_window_scroll', 'ssh_exec',
     'local_shell_exec', 'media_generate_image', 'media_generate_video',
-    'memory_save', 'app_knowledge_save',
+    'memory_save', 'app_knowledge_save', 'web_search', 'web_open',
+    'github_repositories', 'memory_search', 'app_knowledge_search',
   }.contains(name);
 }
 
