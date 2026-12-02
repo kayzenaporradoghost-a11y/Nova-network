@@ -14,6 +14,9 @@ void main() {
       expect(NetworkExecutionPolicy.canRunInParallel('web_search'), isTrue);
       expect(NetworkExecutionPolicy.canRunInParallel('phone_batch'), isFalse);
       expect(NetworkExecutionPolicy.canRunInParallel('ssh_exec'), isFalse);
+      expect(NetworkExecutionPolicy.requiresActionEvidence('pesquise na internet'), isTrue);
+      expect(NetworkExecutionPolicy.requiresActionEvidence('me explique como funciona'), isFalse);
+      expect(NetworkExecutionPolicy.isActionTool('web_search'), isTrue);
     });
   });
 
