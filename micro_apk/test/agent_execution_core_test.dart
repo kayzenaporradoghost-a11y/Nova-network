@@ -17,6 +17,10 @@ void main() {
       expect(NetworkExecutionPolicy.requiresActionEvidence('pesquise na internet'), isTrue);
       expect(NetworkExecutionPolicy.requiresActionEvidence('me explique como funciona'), isFalse);
       expect(NetworkExecutionPolicy.isActionTool('web_search'), isTrue);
+      expect(NetworkExecutionPolicy.isActionTool('phone_open_app_window'), isTrue);
+      expect(NetworkExecutionPolicy.isActionTool('phone_double_tap'), isTrue);
+      expect(NetworkExecutionPolicy.isActionTool('phone_edit_action'), isTrue);
+      expect(NetworkExecutionPolicy.isActionTool('phone_volume'), isTrue);
     });
   });
 
