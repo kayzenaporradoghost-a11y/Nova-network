@@ -845,6 +845,50 @@ class NetworkAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun clickImeActionButton(): Boolean {
+        val actionLabels = setOf(
+            "search", "pesquisar", "buscar", "go", "ir", "enter",
+            "done", "concluido", "concluir", "send", "enviar"
+        )
+        val inputRoots = mutableListOf<AccessibilityNodeInfo>()
+        try {
+            for (window in windows) {
+                if (window.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+                try { window.root?.let { inputRoots += it } } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+        if (inputRoots.isEmpty()) {
+            try { rootInActiveWindow?.let { inputRoots += it } } catch (_: Exception) {}
+        }
+        for (root in inputRoots) {
+            fun visit(node: AccessibilityNodeInfo, depth: Int): Boolean {
+                if (depth > 32) return false
+                val label = normalizedUiText(listOf(
+                    node.text?.toString().orEmpty(),
+                    node.contentDescription?.toString().orEmpty(),
+                    node.viewIdResourceName.orEmpty()
+                ).joinToString(" "))
+                val matches = actionLabels.any { label == it || label.endsWith(" " + it) }
+                if (matches && node.isVisibleToUser && node.isEnabled) {
+                    var candidate: AccessibilityNodeInfo? = node
+                    var level = 0
+                    while (candidate != null && level++ < 12) {
+                        if (candidate.isVisibleToUser && candidate.isEnabled && candidate.isClickable &&
+                            candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                        candidate = candidate.parent
+                    }
+                }
+                for (index in 0 until node.childCount) {
+                    val child = node.getChild(index) ?: continue
+                    if (visit(child, depth + 1)) return true
+                }
+                return false
+            }
+            if (visit(root, 0)) return true
+        }
+        return false
+    }
+
     private fun pressKey(key: String): Boolean {
         val normalized = key.trim().lowercase().replace("-", "_")
         when (normalized) {
@@ -864,7 +908,10 @@ class NetworkAccessibilityService : AccessibilityService() {
         val parts = normalized.split("+").filter { it.isNotBlank() }
         val keyName = parts.lastOrNull() ?: throw IllegalArgumentException("Tecla vazia.")
         val modifiers = parts.dropLast(1)
-        if (keyName == "enter" || keyName == "return") throw IllegalStateException("Use o botão visível de enviar/pesquisar do aplicativo.")
+        if (keyName == "enter" || keyName == "return") {
+            if (clickImeActionButton()) return true
+            throw IllegalStateException("O teclado Android não expôs uma tecla de ação acessível (Pesquisar/Ir/Concluir/Enviar).")
+        }
         if (keyName == "escape" || keyName == "esc") return performGlobalAction(GLOBAL_ACTION_BACK)
         if (keyName == "delete" || keyName == "backspace") {
             val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
