@@ -151,6 +151,7 @@ class NetworkAccessibilityService : AccessibilityService() {
     private data class PendingTextWait(val query: String, val tap: Boolean, val callback: (Boolean) -> Unit)
     @Volatile private var pendingTextWait: PendingTextWait? = null
     @Volatile private var pendingInputFocus: ((Boolean) -> Unit)? = null
+    @Volatile private var pendingInputFocusPurpose: String = ""
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
@@ -232,10 +233,12 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun resolvePendingInputFocus(): Boolean {
         if (pendingInputFocus == null) return false
-        if (!hasFocusedEditable()) focusInput()
-        if (!hasFocusedEditable()) return false
+        val purpose = pendingInputFocusPurpose
+        if (!hasFocusedEditable(purpose)) focusInput(purpose)
+        if (!hasFocusedEditable(purpose)) return false
         val callback = pendingInputFocus
         pendingInputFocus = null
+        pendingInputFocusPurpose = ""
         callback?.invoke(true)
         return true
     }
@@ -273,7 +276,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         var cancelled = false
         pendingWindowRead?.let { pendingWindowRead = null; it.callback("EXECUÇÃO INTERROMPIDA PELO USUÁRIO"); cancelled = true }
         pendingTextWait?.let { pendingTextWait = null; it.callback(false); cancelled = true }
-        pendingInputFocus?.let { pendingInputFocus = null; it(false); cancelled = true }
+        pendingInputFocus?.let { pendingInputFocus = null; pendingInputFocusPurpose = ""; it(false); cancelled = true }
         val popup = pendingSamsungPopup
         if (popup != null) {
             pendingSamsungPopup = null
@@ -284,17 +287,50 @@ class NetworkAccessibilityService : AccessibilityService() {
     }
 
     private fun waitForEditableFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 0L, purpose: String = "") {
-        if (hasFocusedEditable()) { callback(true); return }
+        if (hasFocusedEditable(purpose)) { callback(true); return }
         focusInput(purpose)
-        if (hasFocusedEditable()) { callback(true); return }
+        if (hasFocusedEditable(purpose)) { callback(true); return }
         if (pendingInputFocus != null) { callback(false); return }
         // O foco é concluído pelo primeiro evento de Acessibilidade que o disponibilizar.
+        pendingInputFocusPurpose = purpose
         pendingInputFocus = callback
     }
 
-    private fun hasFocusedEditable(): Boolean {
+    private fun hasFocusedEditable(purpose: String = ""): Boolean {
         val root = rootInActiveWindow ?: return false
-        return root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isEditable == true
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?.takeIf { it.isEditable && it.isVisibleToUser && it.isEnabled } ?: return false
+        return inputMatchesPurpose(focused, purpose)
+    }
+
+    private fun inputMatchesPurpose(node: AccessibilityNodeInfo, purpose: String): Boolean {
+        val intent = normalizedUiText(purpose)
+        if (intent.isBlank()) return true
+        val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString().orEmpty() else ""
+        val label = normalizedUiText(listOf(
+            hint, node.text?.toString().orEmpty(),
+            node.contentDescription?.toString().orEmpty(),
+            node.viewIdResourceName.orEmpty()
+        ).joinToString(" "))
+        val groups = listOf(
+            listOf("pesquisa", "pesquisar", "busca", "buscar", "search", "localizar", "procurar") to
+                listOf("search", "pesquisa", "pesquisar", "busca", "buscar", "query"),
+            listOf("mensagem", "message", "chat", "conversa") to
+                listOf("mensagem", "message", "chat", "conversa", "digite", "escreva"),
+            listOf("nome", "name", "contato", "contact", "destinatario") to
+                listOf("nome", "name", "contato", "contact", "destinatario"),
+            listOf("telefone", "phone", "celular", "numero") to
+                listOf("telefone", "phone", "celular", "numero"),
+            listOf("email", "e mail") to listOf("email", "e mail"),
+            listOf("endereco", "address") to listOf("endereco", "address"),
+            listOf("senha", "password") to listOf("senha", "password"),
+            listOf("usuario", "username", "login") to listOf("usuario", "username", "login"),
+        )
+        val aliases = groups.firstOrNull { group ->
+            group.first.any { intent.contains(it) }
+        }?.second ?: intent.split(Regex("\\s+")).filter { it.length > 2 }
+        return aliases.any { label.contains(it) } ||
+            intent.split(Regex("\\s+")).any { it.length > 2 && label.contains(it) }
     }
 
     private fun normalizedUiText(value: String): String =
@@ -708,13 +744,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             aliases.any { alias -> label.contains(alias) }
         val current = currentFocusedEditable()
         if (current != null) {
-            val currentLabel = normalizedUiText(listOf(
-                if (Build.VERSION.SDK_INT >= 26) current.hintText?.toString().orEmpty() else "",
-                current.text?.toString().orEmpty(),
-                current.contentDescription?.toString().orEmpty(),
-                current.viewIdResourceName.orEmpty()
-            ).joinToString(" "))
-            if (intent.isBlank() || semanticMatch(currentLabel)) return true
+            if (inputMatchesPurpose(current, purpose)) return true
         }
 
         val candidates = mutableListOf<Triple<AccessibilityNodeInfo, Rect, Int>>()
@@ -763,7 +793,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         if (!node.refresh() || !node.isVisibleToUser || !node.isEnabled || !node.isEditable) return false
         node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        return currentFocusedEditable() != null
+        return currentFocusedEditable()?.let { inputMatchesPurpose(it, purpose) } ?: false
     }
 
     private fun typeText(text: String): Boolean {
