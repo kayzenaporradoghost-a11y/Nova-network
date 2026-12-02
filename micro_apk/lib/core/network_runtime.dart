@@ -207,6 +207,7 @@ class ToolAgentService {
   http.Client? _activeClient;
   final Set<http.Client> _specialistClients = <http.Client>{};
   bool _stopped = false;
+  Completer<void>? _stopSignal;
   String _activeUserPrompt = '';
   bool get _userExplicitlyRequestedSend => RegExp(r'\b(envi\w*|mand\w*|dispar\w*|public\w*|post\w*|send)\b',caseSensitive:false).hasMatch(_activeUserPrompt);
   bool _isSendActionLabel(String value) => RegExp(r'\b(enviar|send|publicar|postar|submit)\b',caseSensitive:false).hasMatch(value);
@@ -282,6 +283,8 @@ class ToolAgentService {
 
   Future<void> stop() async {
     _stopped = true;
+    final stopSignal = _stopSignal;
+    if (stopSignal != null && !stopSignal.isCompleted) stopSignal.complete();
     for (final client in _specialistClients.toList()) { client.close(); }
     _specialistClients.clear();
     // Interrupção encerra a missão; o journal registra cancelamento sem apagar histórico.
@@ -569,7 +572,10 @@ class ToolAgentService {
         _sessionClient = http.Client();
         if (identical(_activeClient, previousClient)) _activeClient = null;
         previousClient.close();
-        await Future<void>.delayed(delay);
+        await Future.any<void>([
+          Future<void>.delayed(delay),
+          _stopSignal?.future ?? Future<void>.value(),
+        ]);
         if (_stopped) throw StateError('Execução interrompida pelo usuário.');
         return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,retryCount:retryCount + 1);
       }
@@ -1410,6 +1416,7 @@ class ToolAgentService {
     required Future<String> Function(String) openAppFeature,
   }) async {
     _stopped = false;
+    _stopSignal = Completer<void>();
     _activeUserPrompt = prompt;
     final taskLatency = Stopwatch()..start();
     AgentPerformanceMetrics.beginRun();
