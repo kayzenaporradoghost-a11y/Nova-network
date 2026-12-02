@@ -538,7 +538,7 @@ class ToolAgentService {
     // O endpoint/modelo configurados são a única origem de inferência.
     if (_stopped) throw StateError('Execução interrompida pelo usuário.');
     try {
-      return await _streamTurn(
+      final result = await _streamTurn(
         endpoint: endpoint,
         model: model,
         token: token,
@@ -546,6 +546,12 @@ class ToolAgentService {
         tools: tools,
         onTextChunk: onTextChunk,
       );
+      final responseText = result['content']?.toString().trim() ?? '';
+      final responseCalls = (result['tool_calls'] as List?) ?? const [];
+      if (responseText.isEmpty && responseCalls.isEmpty) {
+        throw StateError('O provedor encerrou a resposta sem enviar texto nem ações. Verifique a disponibilidade do modelo configurado.');
+      }
+      return result;
     } catch (error) {
       if (_stopped) rethrow;
       final errorText = error.toString();
@@ -566,7 +572,8 @@ class ToolAgentService {
       final transientHttpError = status == 408 || status == 425 ||
           status == 429 || status == 500 || status == 502 ||
           status == 503 || status == 504;
-      if ((transientNetworkError || transientHttpError) && status != 429 && true) {
+      if ((transientNetworkError || transientHttpError) && status != 429 && retryCount < 2) {
+        onProgress('Conexão com o provedor interrompida; reconectando (tentativa ${retryCount + 2} de 3)…');
         final previousClient = _sessionClient;
         _sessionClient = http.Client();
         if (identical(_activeClient, previousClient)) _activeClient = null;
