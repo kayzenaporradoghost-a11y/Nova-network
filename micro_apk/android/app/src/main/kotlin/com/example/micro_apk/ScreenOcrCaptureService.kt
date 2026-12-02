@@ -49,6 +49,9 @@ class ScreenOcrCaptureService : Service() {
     private var reader: ImageReader? = null
     private var receiver: ResultReceiver? = null
     private var startedAt = 0L
+    private var captureWidth = 0
+    private var captureHeight = 0
+    private var captureDensityDpi = 0
     private var finished = false
     private var capturePending = false
 
@@ -106,30 +109,13 @@ class ScreenOcrCaptureService : Service() {
             }, handler)
 
             val metrics = resources.displayMetrics
-            val width = metrics.widthPixels.coerceAtLeast(1)
-            val height = metrics.heightPixels.coerceAtLeast(1)
-            reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-            // Drain idle frames so ImageReader never stalls at maxImages; when a request
-            // arrives, captureFrame owns the next latest frame and writes it to disk.
-            reader?.setOnImageAvailableListener({ source ->
-                if (!capturePending || finished) {
-                    try { source.acquireLatestImage()?.close() } catch (_: Exception) {}
-                }
-            }, handler)
-            display = projection?.createVirtualDisplay(
-                "NETWORK-screen-ocr",
-                width,
-                height,
-                metrics.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader!!.surface,
-                null,
-                handler
-            ) ?: throw IllegalStateException("Não foi possível criar a tela virtual para OCR.")
-
+            captureWidth = metrics.widthPixels.coerceAtLeast(1)
+            captureHeight = metrics.heightPixels.coerceAtLeast(1)
+            captureDensityDpi = metrics.densityDpi
+            attachCaptureSurface()
             startedAt = System.currentTimeMillis()
             capturePending = true
-            handler.postDelayed(::captureFrame, 350)
+            handler.post(::captureFrame)
         } catch (error: Exception) {
             finishWithError(error.message ?: "Falha ao iniciar a captura OCR.")
         }
@@ -139,10 +125,53 @@ class ScreenOcrCaptureService : Service() {
     private fun queueCapture(nextReceiver: ResultReceiver): Boolean {
         if (finished || projection == null || capturePending) return false
         receiver = nextReceiver
+        try {
+            if (reader == null) attachCaptureSurface()
+        } catch (error: Exception) {
+            receiver = null
+            detachCaptureSurface()
+            nextReceiver.send(Activity.RESULT_CANCELED, Bundle().apply {
+                putString("error", error.message ?: "Não foi possível reativar a captura.")
+            })
+            return true
+        }
         capturePending = true
         startedAt = System.currentTimeMillis()
-        handler.postDelayed(::captureFrame, 100)
+        handler.post(::captureFrame)
         return true
+    }
+
+    private fun attachCaptureSurface() {
+        val currentProjection = projection ?: throw IllegalStateException("Sessão de captura encerrada.")
+        val newReader = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 2)
+        newReader.setOnImageAvailableListener({ source ->
+            if (!capturePending || finished) {
+                try { source.acquireLatestImage()?.close() } catch (_: Exception) {}
+            }
+        }, handler)
+        reader = newReader
+        val currentDisplay = display
+        if (currentDisplay == null) {
+            display = currentProjection.createVirtualDisplay(
+                "NETWORK-screen-ocr",
+                captureWidth,
+                captureHeight,
+                captureDensityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                newReader.surface,
+                null,
+                handler
+            ) ?: throw IllegalStateException("Não foi possível criar a tela virtual para OCR.")
+        } else {
+            currentDisplay.setSurface(newReader.surface)
+        }
+    }
+
+    private fun detachCaptureSurface() {
+        try { display?.setSurface(null) } catch (_: Exception) {}
+        try { reader?.setOnImageAvailableListener(null, null) } catch (_: Exception) {}
+        try { reader?.close() } catch (_: Exception) {}
+        reader = null
     }
 
     private fun captureFrame() {
@@ -167,6 +196,7 @@ class ScreenOcrCaptureService : Service() {
             finishWithError(error.message ?: "Falha ao salvar a imagem para OCR.")
         } finally {
             image.close()
+            if (!finished) detachCaptureSurface()
         }
     }
 

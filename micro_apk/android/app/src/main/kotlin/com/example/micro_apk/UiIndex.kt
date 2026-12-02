@@ -5,26 +5,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import java.security.MessageDigest
 import java.util.Locale
 
-internal data class UiSelector(
-    val cls: String = "",
-    val rid: String? = null,
-    val label: String? = null,
-    val bounds: Rect = Rect()
-) {
-    fun score(element: UiElement): Int {
-        var score = 0
-        if (!rid.isNullOrBlank() && element.rid == rid) score += 60
-        if (!label.isNullOrBlank()) {
-            if (element.label.equals(label, true)) score += 40
-            else if (element.label?.contains(label, true) == true) score += 20
-        }
-        if (cls.isNotBlank() && element.cls == cls) score += 10
-        if (!bounds.isEmpty && Rect.intersects(bounds, element.bounds)) score += 15
-        if (element.clickable || element.editable) score += 5
-        return score
-    }
-}
-
 internal data class UiElement(
     val cls: String,
     val rid: String?,
@@ -41,7 +21,6 @@ internal data class UiElement(
     val actionBounds: Rect?
 ) {
     val label: String? get() = text ?: description
-    fun selector() = UiSelector(cls, rid, label, Rect(bounds))
 }
 
 internal object UiVolatile {
@@ -98,14 +77,6 @@ internal class UiIndex(private val root: AccessibilityNodeInfo?) {
         walk(root, 0)
         rawNodeCount = raw
         elements = output.sortedBy { it.bounds.top }
-    }
-
-    fun resolve(selector: UiSelector, minimum: Int = 45): Pair<UiElement?, Int> {
-        val matches = elements.map { it to selector.score(it) }.filter { it.second >= minimum }
-        if (matches.isEmpty()) return null to 0
-        val bestScore = matches.maxOf { it.second }
-        val best = matches.filter { it.second == bestScore }
-        return (if (best.size == 1) best[0].first else null) to best.size
     }
 
     fun skeleton(): String = digest(elements.filterNot { it.volatile }.joinToString("|") {

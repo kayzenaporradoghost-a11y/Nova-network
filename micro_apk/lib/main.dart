@@ -104,12 +104,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (prefs.getBool(runtimePermissionKey) != true) {
       // Solicita as permissões comuns declaradas no manifesto no primeiro acesso.
       await <Permission>[
-        Permission.camera,
         Permission.microphone,
-        Permission.contacts,
-        Permission.storage,
-        Permission.photos,
-        Permission.videos,
         Permission.notification,
       ].request();
       await prefs.setBool(runtimePermissionKey, true);
@@ -172,7 +167,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       }
       await channel.invokeMethod<String>('request_screen_capture_permission');
     } catch (e) {
-      await prefs.setBool(_screenReadingPreferenceKey, false);
+      // Falha transitória ou recusa não apaga a preferência: o usuário pode
+      // autorizar novamente sem precisar reativar a opção manualmente.
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Leitura de tela não autorizada: $e')));
     }
   }
@@ -189,9 +185,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     try {
       await channel.invokeMethod<String>('request_screen_capture_permission');
     } catch (e) {
-      await prefs.setBool(_screenReadingPreferenceKey, false);
+      // Mantém a opção ligada para permitir nova tentativa da autorização.
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível ativar a leitura da tela: $e')));
-      rethrow;
     }
   }
 
@@ -312,12 +307,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     final savedMessages = active['messages'];
     if (savedMessages is List) _messages.addAll(savedMessages.map((e) => Map<String, dynamic>.from(e as Map)));
     await _persist();
-    final pending = await _agent.pendingTask();
-    if (pending != null && mounted) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _resumePendingTask(pending));
-    } else if (mounted) {
-      setState(() {});
-    }
+    // Checkpoints de execuções anteriores são descartados na inicialização.
+    // Reabrir o NETWORK nunca retoma uma missão antiga automaticamente.
+    await _agent.discardPendingTask();
+    if (mounted) setState(() {});
   }
 
   String _conversationTitle(List<Map<String, dynamic>> messages) {
@@ -348,71 +341,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     });
     await _persist();
     _scrollToEnd();
-  }
-
-  Future<void> _resumePendingTask(Map<String,dynamic> pending) async {
-    if (!mounted || _running) return;
-    final prompt = pending['prompt']?.toString() ?? '';
-    final rawMessages = pending['messages'];
-    if (prompt.isEmpty || rawMessages is! List) return;
-    final resumeMessages = rawMessages.map((e) => Map<String,dynamic>.from(e as Map)).toList();
-    setState(() {
-      if (_messages.isEmpty || _messages.last['role'] != 'assistant') {
-        _messages.add({'role':'assistant','content':''});
-      }
-      _running = true;
-      _toolActivities.clear();
-      _activity = 'RETOMANDO TAREFA SALVA';
-    });
-    var lastStreamPersist = DateTime.fromMillisecondsSinceEpoch(0);
-    var lastUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
-    final liveResponse = StringBuffer(_messages.isNotEmpty ? _messages.last['content']?.toString() ?? '' : '');
-    try {
-      final result = await _agent.run(
-        prompt: prompt,
-        executionMode: _executionMode,
-        accessMode: _accessMode,
-        history: const [],
-        images: const [],
-        resumeMessages: resumeMessages,
-        confirmDangerous: _confirmDangerous,
-        onProgress: (value) {
-          if (mounted) setState(() => _activity = value.toUpperCase());
-        },
-        onToolActivity: _onToolActivity,
-        onTextChunk: (chunk) {
-          if (!mounted || _messages.isEmpty) return;
-          liveResponse.write(chunk);
-          if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
-          final now = DateTime.now();
-          if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
-            lastUiUpdate = now;
-            setState(() => _messages.last['content'] = liveResponse.toString());
-            _scrollToEnd();
-          }
-          if (now.difference(lastStreamPersist) >= const Duration(seconds:1)) {
-            lastStreamPersist = now;
-            _persist();
-          }
-        },
-        openAppFeature: _openFeature,
-      );
-      if (mounted) setState(() => _messages.last['content'] = result);
-    } catch (error) {
-      if (mounted) setState(() {
-        final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
-        final failure = 'TAREFA PAUSADA — será retomada quando você iniciar novamente.\\n\\n$error';
-        _messages.last['content'] = previous.trim().isEmpty
-            ? failure
-            : previous.contains(error.toString())
-                ? previous
-                : '$previous\\n\\n$failure';
-      });
-    } finally {
-      if (mounted) setState(() { _running = false; _activity = 'SISTEMA PRONTO'; });
-      await _persist();
-      _scrollToEnd();
-    }
   }
 
   Future<bool> _ensureSpeechInitialized() async {
@@ -621,7 +549,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _voicePlayer.dispose();
     _composer.dispose();
     _chatScroll.dispose();
-    // Keep the agent alive when the chat view is disposed; resume from checkpoint after process death.
     super.dispose();
   }
 
@@ -699,7 +626,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           liveResponse.write(chunk);
           if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
-          if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
+          if (now.difference(lastUiUpdate) >= const Duration(milliseconds:100)) {
             lastUiUpdate = now;
             setState(() => _messages.last['content'] = liveResponse.toString());
             _scrollToEnd();
@@ -952,10 +879,17 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_chatScroll.hasClients) _chatScroll.animateTo(
-        _chatScroll.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 220), curve: Curves.easeOut,
-      );
+      if (!_chatScroll.hasClients) return;
+      final target = _chatScroll.position.maxScrollExtent;
+      if (_running) {
+        // Durante o streaming, evita empilhar animações de rolagem a cada trecho.
+        _chatScroll.jumpTo(target);
+      } else {
+        _chatScroll.animateTo(
+          target,
+          duration: const Duration(milliseconds: 120), curve: Curves.easeOut,
+        );
+      }
     });
   }
 

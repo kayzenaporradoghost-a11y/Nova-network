@@ -15,9 +15,9 @@ permissions:
   contents: write
 
 concurrency:
-  # Apenas a compilação mais recente da branch principal deve consumir runner.
-  # Um push novo cancela builds antigos e evita gastar cota em APKs obsoletos.
-  group: network-apk-main
+  # Separa push e pull_request: o build de validação do PR não pode cancelar
+  # a compilação de APK disparada pelo push da mesma branch.
+  group: network-apk-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:

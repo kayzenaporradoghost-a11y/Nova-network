@@ -9,6 +9,8 @@ import android.app.AppOpsManager
 import java.text.Normalizer
 import java.util.Locale
 import android.content.Intent
+import android.media.AudioManager
+import kotlin.math.roundToInt
 import android.app.PendingIntent
 import android.app.Activity
 import android.media.projection.MediaProjectionManager
@@ -26,7 +28,6 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.EventChannel
-import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val channel = "micro/runtime"
@@ -34,8 +35,6 @@ class MainActivity : FlutterActivity() {
     @Volatile private var installedAppsCacheAtMs = 0L
     private var voiceEventSink: EventChannel.EventSink? = null
     private var screenCaptureResult: MethodChannel.Result? = null
-    private val screenCaptureHandler = Handler(Looper.getMainLooper())
-    private var screenCaptureTimeout: Runnable? = null
     private var voiceReceiverRegistered = false
     private var termuxReceiverRegistered = false
     private val termuxCallbacks = ConcurrentHashMap<String, MethodChannel.Result>()
@@ -123,7 +122,7 @@ class MainActivity : FlutterActivity() {
             return mapOf(
                 "success" to false,
                 "error" to if (matches.isEmpty()) "Nenhum aplicativo inicializável corresponde a '$appQuery'." else "Nome ambíguo; não abri nenhum aplicativo.",
-                "candidates" to matches.take(12).map { mapOf("name" to it["name"], "package" to it["package"]) }
+                "candidates" to matches.map { mapOf("name" to it["name"], "package" to it["package"]) }
             )
         }
         val chosen = matches.single()
@@ -195,6 +194,49 @@ class MainActivity : FlutterActivity() {
         )
     }
 
+    private fun setMediaVolume(args: Map<*, *>): Map<String, Any?> {
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val streamName = args["stream"]?.toString()?.trim()?.lowercase() ?: "media"
+        val stream = when (streamName) {
+            "media", "music", "mídia", "midia" -> AudioManager.STREAM_MUSIC
+            "ring", "ringer", "toque", "campainha" -> AudioManager.STREAM_RING
+            "alarm", "alarme" -> AudioManager.STREAM_ALARM
+            "notification", "notificação", "notificacao" -> AudioManager.STREAM_NOTIFICATION
+            "system", "sistema" -> AudioManager.STREAM_SYSTEM
+            else -> throw IllegalArgumentException("Tipo de volume desconhecido: $streamName")
+        }
+        val maximum = audio.getStreamMaxVolume(stream).coerceAtLeast(1)
+        val previous = audio.getStreamVolume(stream)
+        val operation = args["operation"]?.toString()?.trim()?.lowercase() ?: "down"
+        val prefs = getSharedPreferences("network_audio_state", Context.MODE_PRIVATE)
+        val savedKey = "last_nonzero_" + streamName + "_volume"
+        when (operation) {
+            "down", "lower", "diminuir", "baixar" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0)
+            "up", "raise", "aumentar", "subir" -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
+            "mute", "silence", "silenciar" -> {
+                if (previous > 0) prefs.edit().putInt(savedKey, previous).apply()
+                audio.setStreamVolume(stream, 0, 0)
+            }
+            "unmute", "unsilence", "dessilenciar" -> {
+                val restore = prefs.getInt(savedKey, (maximum / 2).coerceAtLeast(1))
+                audio.setStreamVolume(stream, restore.coerceIn(1, maximum), 0)
+            }
+            "set", "percent", "definir" -> {
+                val percent = (args["value"] as? Number)?.toInt()
+                    ?: throw IllegalArgumentException("Informe value de 0 a 100 para definir o volume.")
+                require(percent in 0..100) { "O volume percentual precisa estar entre 0 e 100." }
+                val target = ((maximum * percent) / 100.0).roundToInt().coerceIn(0, maximum)
+                if (target > 0) prefs.edit().putInt(savedKey, target).apply()
+                audio.setStreamVolume(stream, target, 0)
+            }
+            else -> throw IllegalArgumentException("Operação de volume inválida: $operation")
+        }
+        val current = audio.getStreamVolume(stream)
+        return mapOf("success" to true, "stream" to streamName, "operation" to operation,
+            "previous" to previous, "current" to current, "maximum" to maximum,
+            "percent" to ((current * 100.0) / maximum).roundToInt())
+    }
+
     override fun onDestroy() {
         if (voiceReceiverRegistered) {
             try { unregisterReceiver(voiceCommandReceiver) } catch (_: Exception) {}
@@ -206,8 +248,6 @@ class MainActivity : FlutterActivity() {
         }
         termuxCallbacks.values.forEach { it.error("ACTIVITY_CLOSED", "NETWORK foi encerrado antes do retorno do Termux.", null) }
         termuxCallbacks.clear()
-        screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-        screenCaptureTimeout = null
         screenCaptureResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a captura de tela.", null)
         screenCaptureResult = null
         super.onDestroy()
@@ -391,6 +431,8 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "stop_screen_capture" -> {
+                    screenCaptureResult?.error("CAPTURE_STOPPED", "A leitura visual foi desativada nas personalizações.", null)
+                    screenCaptureResult = null
                     stopService(Intent(this, ScreenOcrCaptureService::class.java))
                     result.success(true)
                 }
@@ -412,8 +454,8 @@ class MainActivity : FlutterActivity() {
                 "local_shell_exec" -> {
                     val command = call.argument<String>("command")?.trim().orEmpty()
                     val workdir = call.argument<String>("workdir")?.trim().orEmpty()
-                    if (command.isEmpty() || command.length > 8000 || command.contains('\u0000')) {
-                        result.error("LOCAL_SHELL_ARGUMENT", "Comando vazio, inválido ou acima de 8000 caracteres.", null)
+                    if (command.isEmpty() || command.contains('\u0000')) {
+                        result.error("LOCAL_SHELL_ARGUMENT", "Comando vazio ou inválido.", null)
                         return@setMethodCallHandler
                     }
                     val requestId = UUID.randomUUID().toString()
@@ -484,14 +526,19 @@ class MainActivity : FlutterActivity() {
                     val args = call.arguments as? Map<*, *> ?: emptyMap<String, Any?>()
                     val query = args["text"]?.toString().orEmpty()
                     try {
-                        NetworkAccessibilityService.waitForText(query, { accepted ->
-                            result.success(accepted)
-                        }, (args["timeoutMs"] as? Number)?.toLong() ?: 0L)
+                        // Busca semântica imediata; se a árvore não expuser o alvo,
+                        // o Flutter pode usar OCR e bounds visuais sem ficar pendurado.
+                        result.success(NetworkAccessibilityService.execute("phone_tap_text", mapOf("text" to query)))
                     } catch (e: Exception) {
                         result.error("PHONE_ACTION", e.message ?: "Falha ao localizar elemento.", null)
                     }
                 }
-                "phone_screen_read", "phone_tap", "phone_scroll", "phone_long_press", "phone_swipe", "phone_type_text", "phone_press_back", "phone_home", "phone_recents", "phone_notifications", "phone_quick_settings", "phone_power_dialog", "phone_lock_screen", "phone_take_screenshot", "phone_split_screen", "phone_open_app", "phone_open_app_window", "phone_window_capabilities", "phone_window_list", "phone_window_read", "phone_window_tap_text", "phone_window_type_text", "phone_window_scroll" -> {
+                "phone_volume" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<String, Any?>()
+                    try { result.success(setMediaVolume(args)) }
+                    catch (e: Exception) { result.error("PHONE_VOLUME", e.message ?: "Falha ao alterar volume.", null) }
+                }
+                "phone_screen_read", "phone_tap", "phone_double_tap", "phone_scroll", "phone_long_press", "phone_swipe", "phone_drag", "phone_key", "phone_edit_action", "phone_type_text", "phone_press_back", "phone_home", "phone_recents", "phone_notifications", "phone_quick_settings", "phone_power_dialog", "phone_lock_screen", "phone_take_screenshot", "phone_split_screen", "phone_open_app", "phone_open_app_window", "phone_window_capabilities", "phone_window_list", "phone_window_read", "phone_window_tap_text", "phone_window_type_text", "phone_window_scroll" -> {
                     @Suppress("UNCHECKED_CAST")
                     val args = call.arguments as? Map<String, Any?> ?: emptyMap()
                     try {
@@ -499,79 +546,6 @@ class MainActivity : FlutterActivity() {
                     } catch (e: Exception) {
                         result.error("PHONE_ACTION", e.message ?: "Falha na ação de acessibilidade.", null)
                     }
-                }
-                "isArm64" -> result.success(Build.SUPPORTED_ABIS.any { it == "arm64-v8a" })
-                "installBundled" -> {
-                    val prefix = call.argument<String>("prefix")
-                    if (prefix.isNullOrBlank()) {
-                        result.error("ARGUMENT", "Destino ausente", null)
-                        return@setMethodCallHandler
-                    }
-                    // A cópia do modelo tem cerca de 9 GB: nunca executar na thread da interface.
-                    Thread {
-                        try {
-                            val root = File(prefix)
-                            val binary = File(root, "bin/ollama")
-                            val modelManifests = File(filesDir, "models/manifests")
-                            val marker = File(filesDir, "bundle-installed.marker")
-                            if (!marker.exists() || !binary.exists() || !modelManifests.exists()) {
-                                marker.delete()
-                                copyAssetTree("flutter_assets/assets/bundle/runtime", root)
-                                copyAssetTree("flutter_assets/assets/bundle/models", File(filesDir, "models"))
-                                if (!binary.exists() || !modelManifests.exists()) {
-                                    throw IllegalStateException("Runtime ou manifestos do modelo não foram copiados")
-                                }
-                                marker.writeText("CODEX bundle v1")
-                            }
-                            Handler(Looper.getMainLooper()).post { result.success(true) }
-                        } catch (e: Exception) {
-                            Handler(Looper.getMainLooper()).post {
-                                result.error("BUNDLE_INSTALL", e.message, null)
-                            }
-                        }
-                    }.start()
-                }
-                "startAgentKeepAlive" -> {
-                    val intent = Intent(this, MicroRuntimeService::class.java).apply {
-                        action = MicroRuntimeService.ACTION_AGENT_START
-                    }
-                    if (Build.VERSION.SDK_INT >= 33 &&
-                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4104)
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
-                    result.success(true)
-                }
-                "stopAgentKeepAlive" -> {
-                    val intent = Intent(this, MicroRuntimeService::class.java).apply {
-                        action = MicroRuntimeService.ACTION_AGENT_STOP
-                    }
-                    startService(intent)
-                    result.success(true)
-                }
-                "startOllama" -> {
-                    val prefix = call.argument<String>("prefix")
-                    if (prefix.isNullOrBlank()) {
-                        result.error("ARGUMENT", "Prefix ausente", null)
-                        return@setMethodCallHandler
-                    }
-                    val intent = Intent(this, MicroRuntimeService::class.java).apply {
-                        action = MicroRuntimeService.ACTION_START
-                        putExtra(MicroRuntimeService.EXTRA_PREFIX, prefix)
-                    }
-                    if (Build.VERSION.SDK_INT >= 33 &&
-                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4103)
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
-                    result.success(true)
-                }
-                "stopOllama" -> {
-                    val intent = Intent(this, MicroRuntimeService::class.java).apply {
-                        action = MicroRuntimeService.ACTION_STOP
-                    }
-                    startService(intent)
-                    result.success(true)
                 }
                 else -> result.notImplemented()
             }
@@ -582,8 +556,6 @@ class MainActivity : FlutterActivity() {
         object : ResultReceiver(Handler(Looper.getMainLooper())) {
             override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
                 val callback = screenCaptureResult
-                screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-                screenCaptureTimeout = null
                 screenCaptureResult = null
                 if (callback == null) return
                 if (resultCode == Activity.RESULT_OK) {
@@ -602,21 +574,14 @@ class MainActivity : FlutterActivity() {
             return
         }
         screenCaptureResult = result
-        screenCaptureTimeout = Runnable {
-            screenCaptureResult?.error("CAPTURE_TIMEOUT", "O Android não concluiu a autorização/captura em 15 segundos. Tente novamente.", null)
-            screenCaptureResult = null
-            screenCaptureTimeout = null
-            stopService(Intent(this, ScreenOcrCaptureService::class.java))
-        }
-        screenCaptureHandler.postDelayed(screenCaptureTimeout!!, 15000)
+        // A autorização é uma decisão do usuário: não expirar enquanto o diálogo
+        // do Android estiver aberto. O serviço informa falhas reais de captura.
         val receiver = createScreenCaptureReceiver()
         if (ScreenOcrCaptureService.requestCapture(receiver)) return
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         try {
             startActivityForResult(manager.createScreenCaptureIntent(), 4199)
         } catch (e: Exception) {
-            screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-            screenCaptureTimeout = null
             screenCaptureResult = null
             result.error("CAPTURE_PERMISSION", "Não foi possível solicitar permissão de captura: ${e.message}", null)
         }
@@ -628,8 +593,6 @@ class MainActivity : FlutterActivity() {
         if (requestCode != 4199) return
         val callback = screenCaptureResult ?: return
         if (resultCode != Activity.RESULT_OK || data == null) {
-            screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-            screenCaptureTimeout = null
             screenCaptureResult = null
             callback.error("CAPTURE_DENIED", "Permissão de captura de tela negada.", null)
             return
@@ -642,25 +605,9 @@ class MainActivity : FlutterActivity() {
                 .putExtra(ScreenOcrCaptureService.EXTRA_RECEIVER, receiver)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(service) else startService(service)
         } catch (e: Exception) {
-            screenCaptureTimeout?.let { screenCaptureHandler.removeCallbacks(it) }
-            screenCaptureTimeout = null
             screenCaptureResult = null
             callback.error("CAPTURE_FAILED", e.message ?: "Falha ao iniciar o serviço OCR.", null)
         }
     }
 
-    private fun copyAssetTree(assetPath: String, destination: File) {
-        destination.mkdirs()
-        val children = assets.list(assetPath) ?: emptyArray()
-        if (children.isEmpty()) {
-            assets.open(assetPath).use { input ->
-                destination.outputStream().use { output -> input.copyTo(output, 1024 * 1024) }
-            }
-            destination.setExecutable(true, false)
-            return
-        }
-        for (child in children) {
-            copyAssetTree("$assetPath/$child", File(destination, child))
-        }
-    }
 }

@@ -31,7 +31,7 @@ jobs:
           scan-ref: .
           scanners: vuln,misconfig,secret
           format: table
-          exit-code: '0'
+          exit-code: '1'
           ignore-unfixed: true
           severity: HIGH,CRITICAL
 

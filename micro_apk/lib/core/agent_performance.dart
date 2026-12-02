@@ -35,7 +35,7 @@ class AgentPerformanceMetrics {
       final sorted = List<int>.from(entry.value)..sort();
       result[entry.key] = {
         'count': sorted.length,
-        'lastMs': sorted.isEmpty ? 0 : sorted.last / 1000.0,
+        'lastMs': entry.value.isEmpty ? 0 : entry.value.last / 1000.0,
         'p50Ms': _percentile(sorted, 0.50) / 1000.0,
         'p95Ms': _percentile(sorted, 0.95) / 1000.0,
         'minMs': sorted.isEmpty ? 0 : sorted.first / 1000.0,
