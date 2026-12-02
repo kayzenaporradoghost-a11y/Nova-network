@@ -1808,8 +1808,25 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
         ),
       ])),
       const Divider(height: 1),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _sectionTitle('Acessibilidade Android', '06'),
+        const Text('Necessária para localizar campos, ler a tela e controlar outros aplicativos. O Android solicita a ativação uma única vez; você pode voltar a esta opção quando quiser.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () async {
+            try {
+              await const MethodChannel('micro/runtime').invokeMethod('openAccessibilitySettings');
+            } catch (error) {
+              if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível abrir as configurações: $error')));
+            }
+          },
+          icon: const Icon(Icons.accessibility_new_rounded, size: 16),
+          label: const Text('CONFIGURAR ACESSIBILIDADE'),
+        ),
+      ])),
+      const Divider(height: 1),
       Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _sectionTitle('Leitura da tela', '06'),
+        _sectionTitle('Leitura da tela', '07'),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text('Permitir leitura de tela (OCR)', style: TextStyle(fontSize: 11)),
@@ -1820,7 +1837,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       ])),
       const Divider(height: 1),
       Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _sectionTitle('Janelas de aplicativos', '07'),
+        _sectionTitle('Janelas de aplicativos', '08'),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text('Abrir em janelas flutuantes', style: TextStyle(fontSize: 11)),
