@@ -553,7 +553,7 @@ class ToolAgentService {
         // Em 429 respeita Retry-After quando informado; sem cabeçalho usa
         // backoff progressivo para não martelar o limite por IP do gateway.
         final exponent = retryCount > 5 ? 5 : retryCount;
-        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\\d+)').firstMatch(errorText);
+        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\d+)').firstMatch(errorText);
         final retryAfterSeconds = retryAfterMatch == null
             ? null
             : int.tryParse(retryAfterMatch.group(1)!);
