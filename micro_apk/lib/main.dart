@@ -111,11 +111,14 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       await prefs.setBool(runtimePermissionKey, true);
     }
 
-    // Sobreposição exige autorização especial nas configurações do Android.
+    // Sobreposição é uma autorização especial: apresentar a orientação uma vez
+    // na configuração inicial, sem interromper o usuário a cada abertura do app.
     if (!mounted) return;
     const channel = MethodChannel('micro/runtime');
     final hasOverlay = await channel.invokeMethod<bool>('hasOverlayPermission') ?? false;
-    if (!hasOverlay && mounted) {
+    const overlayPromptKey = 'network_overlay_prompted_v1';
+    if (!hasOverlay && mounted && prefs.getBool(overlayPromptKey) != true) {
+      await prefs.setBool(overlayPromptKey, true);
       final shouldOpenSettings = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -249,6 +252,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       return;
     }
     if (!showPrompt || !mounted) return;
+    const promptKey = 'network_accessibility_prompted_v1';
+    if (prefs.getBool(promptKey) == true) return;
+    // Registra antes do diálogo para não repetir a solicitação em todo início.
+    await prefs.setBool(promptKey, true);
     await showDialog<void>(
       context: context,
       barrierDismissible: true,
