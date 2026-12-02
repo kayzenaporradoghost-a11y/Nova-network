@@ -222,7 +222,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       final hasOverlay = await channel.invokeMethod<bool>('hasOverlayPermission') ?? false;
       if (!hasOverlay) {
         await channel.invokeMethod<bool>('requestOverlayPermission');
-        throw StateError('Autorize a sobreposição do NETWORK nas configurações do Android e volte ao app.');
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Ative “Permitir sobreposição a outros apps” e volte ao NETWORK; a bolinha será iniciada automaticamente.')),
+        );
+        // Mantém a preferência ligada: ao retornar das configurações, o
+        // ciclo de vida revalida a permissão e inicia a bolinha sem novo toque.
+        return;
       }
       await channel.invokeMethod<bool>('startFloatingBubble');
     } catch (e) {
