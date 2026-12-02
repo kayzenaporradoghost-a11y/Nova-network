@@ -1636,8 +1636,10 @@ class ToolAgentService {
       await _saveCheckpoint(prompt, messages);
       final calls = (message['tool_calls'] as List?) ?? const [];
       if (calls.isEmpty) {
+        var hasActionEvidence = false;
+        try { hasActionEvidence = await _journal.hasVerifiedAction(); } catch (_) {}
         if (NetworkExecutionPolicy.requiresActionEvidence(prompt) &&
-            !await _journal.hasVerifiedAction()) {
+            !hasActionEvidence) {
           if (!finalEvidencePromptSent) {
             finalEvidencePromptSent = true;
             messages.add({'role':'system','content':'VERIFICAÇÃO OBRIGATÓRIA: o pedido contém uma ação, mas o executor ainda não registrou nenhuma ação concluída com resultado verificável. Não diga que concluiu. Execute a ferramenta adequada agora; se houver bloqueio real, explique-o sem alegar sucesso.'});
