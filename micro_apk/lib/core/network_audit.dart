@@ -34,6 +34,7 @@ class NetworkAuditRecorder {
     _sessionId = id;
     _eventCount = 0;
     _startedAt = DateTime.now();
+    await File('${root.path}/latest.txt').writeAsString(file.path, flush: true);
     await _append({
       'type': 'session_started',
       'sessionId': id,
