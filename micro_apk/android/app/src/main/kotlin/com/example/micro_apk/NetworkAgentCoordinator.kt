@@ -24,9 +24,15 @@ internal class NetworkAgentCoordinator {
     fun execute(action: String, args: Map<String, Any?>, operation: () -> Any): Any {
         val plan = navigator.prepare(ids.incrementAndGet(), action, args)
         val started = System.nanoTime()
-        val result = executor.run(plan, operation)
-        verifier.observe(plan, result, System.nanoTime() - started)
-        return result
+        return try {
+            val result = executor.run(plan, operation)
+            verifier.observe(plan, result, System.nanoTime() - started)
+            result
+        } catch (error: Exception) {
+            // Falhas lançadas também entram nas métricas do Verifier antes de subir.
+            verifier.observe(plan, mapOf("success" to false), System.nanoTime() - started)
+            throw error
+        }
     }
 
     fun snapshot(): Map<String, Any?> = verifier.snapshot()
