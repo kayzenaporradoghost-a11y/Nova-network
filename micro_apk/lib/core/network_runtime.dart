@@ -574,7 +574,7 @@ class ToolAgentService {
           }
           rethrow;
         }
-        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\\d+)').firstMatch(errorText);
+        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\d+)').firstMatch(errorText);
         final retryAfterSeconds = retryAfterMatch == null ? null : int.tryParse(retryAfterMatch.group(1)!);
         // Sem Retry-After: primeira reconexão imediata; se o provedor continuar limitando,
         // backoff progressivo de 1s, 2s e 4s. Com cabeçalho, respeitamos o intervalo informado.
