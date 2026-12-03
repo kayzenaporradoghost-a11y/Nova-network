@@ -1311,6 +1311,8 @@ class ToolAgentService {
     final results = await Future.wait(profiles.map((profile) async {
       final specialist = profile!;
       final elapsed = Stopwatch()..start();
+      // Sem teto de tentativas ou duração: falhas transitórias preservam esta consulta
+      // até a API responder, ocorrer erro permanente ou o usuário interromper.
       var retryCount = 0;
       while (true) {
         final client = http.Client();
