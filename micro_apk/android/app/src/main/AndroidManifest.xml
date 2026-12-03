@@ -20,6 +20,7 @@
         </intent>
     </queries>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <!-- Inventário amplo de apps instalado solicitado para automação local; lê apenas metadados de pacotes. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
     <uses-permission android:name="com.termux.permission.RUN_COMMAND"/>
