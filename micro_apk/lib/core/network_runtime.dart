@@ -1441,7 +1441,7 @@ class ToolAgentService {
     final name = fn['name']?.toString() ?? 'unknown';
     final latency = Stopwatch()..start();
     final rawArguments = fn['arguments'];
-    _audit.record('tool_call_started', {'callId':id ?? '', 'tool':name, 'rawArguments':rawArguments?.toString() ?? '', 'parallelGroup':null});
+    _audit.record('tool_call_started', {'callId':id ?? '', 'tool':name, 'argumentFingerprint':NetworkTaskJournal.fingerprint(rawArguments?.toString() ?? ''), 'parallelGroup':null});
     final journalCallId = (id != null && id.isNotEmpty)
         ? id
         : '$name-${NetworkTaskJournal.fingerprint(rawArguments?.toString() ?? '')}';
@@ -1466,7 +1466,7 @@ class ToolAgentService {
       try { await _journal.recordToolFinished(journalCallId, NetworkActionVerifier.classify(safeOutput)); } catch (_) {}
       return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode(safeOutput)};
     } catch (error, stack) {
-      _audit.record('tool_call_exception', {'callId':id ?? '', 'tool':name, 'durationMs':latency.elapsedMilliseconds, 'error':error.toString(), 'stackTrace':stack.toString(), 'arguments':rawArguments?.toString() ?? ''});
+      _audit.record('tool_call_exception', {'callId':id ?? '', 'tool':name, 'durationMs':latency.elapsedMilliseconds, 'error':error.toString(), 'stackTrace':stack.toString(), 'argumentFingerprint':NetworkTaskJournal.fingerprint(rawArguments?.toString() ?? '')});
       try { await _journal.recordToolFinished(journalCallId, 'failed'); } catch (_) {}
       return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode({'error':error.toString(),'tool':name})};
     } finally {
@@ -1489,7 +1489,7 @@ class ToolAgentService {
     final taskLatency = Stopwatch()..start();
     AgentPerformanceMetrics.beginRun();
     try { await _journal.begin(prompt); } catch (_) {}
-    try { await _audit.startSession(prompt: prompt, model: 'configured-provider', endpoint: await ai.endpoint, accessMode: accessMode, executionMode: executionMode); } catch (_) {}
+    try { await _audit.startSession(prompt: prompt, model: 'configured-provider', endpoint: 'configured-endpoint', accessMode: accessMode, executionMode: executionMode); } catch (_) {}
     final localGreeting = resumeMessages == null && images.isEmpty && history.isEmpty
         ? NetworkExecutionPolicy.simpleGreetingReply(prompt)
         : null;
@@ -1510,7 +1510,9 @@ class ToolAgentService {
     if (directVolume != null) {
       onProgress('Ajustando o volume diretamente no Android');
       try {
+        _audit.record('direct_action_started', {'action':'phone_volume','arguments':directVolume});
         final rawResult = await _channel.invokeMethod<dynamic>('phone_volume', directVolume);
+        _audit.record('direct_action_finished', {'action':'phone_volume','result':rawResult,'durationMs':taskLatency.elapsedMilliseconds});
         if (rawResult is! Map) throw StateError('O Android não retornou o novo nível de volume.');
         final volume = Map<String,dynamic>.from(rawResult);
         try { await _journal.complete(); } catch (_) {}
@@ -1571,10 +1573,12 @@ class ToolAgentService {
         // Abrir um aplicativo é uma ação comum e reversível; não criar espera por confirmação redundante.
         onProgress('Abrindo $directApp diretamente');
         try {
+          _audit.record('direct_action_started', {'action':'open_app','app':directApp});
           final opened = await _executePhoneBatch([
             {'tool':'open_app','args':{'app':directApp}},
           ]);
           final ok = opened['success'] == true;
+          _audit.record('direct_action_finished', {'action':'open_app','success':ok,'result':opened});
           final screen = opened['screen']?.toString() ?? '';
           await _screenSubscription?.cancel();
           _screenSubscription = null;
@@ -1584,7 +1588,9 @@ class ToolAgentService {
           return ok
               ? 'Abri $directApp e confirmei a janela acessível.\n$screen'
               : 'Não consegui confirmar a abertura de $directApp. Resultado real: ${jsonEncode(opened)}';
-        } catch (error) {
+        } catch (error, stack) {
+          _audit.record('direct_action_exception', {'action':'open_app','error':error.toString(),'stackTrace':stack.toString()});
+          try { await _audit.finishSession(status:'failed',error:error.toString()); } catch (_) {}
           await _screenSubscription?.cancel();
           _screenSubscription = null;
           try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
@@ -1696,6 +1702,7 @@ class ToolAgentService {
         tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
       );
       _audit.record('model_inference_finished', {'round':inferenceRounds,'durationMs':inferenceLatency.elapsedMilliseconds,'responseChars':message['content']?.toString().length ?? 0,'toolCalls':((message['tool_calls'] as List?) ?? const []).length,'usage':message['usage']});
+      _audit.record('assistant_decision', {'round':inferenceRounds,'visibleContent':message['content']?.toString() ?? '', 'toolCalls':message['tool_calls'] ?? const []});
       // O checkpoint será gravado uma vez com a resposta do modelo; evita serializar
       // novamente o mesmo histórico antes de acrescentar a mensagem recebida.
       if (_stopped) throw StateError('Execução interrompida pelo usuário.');
