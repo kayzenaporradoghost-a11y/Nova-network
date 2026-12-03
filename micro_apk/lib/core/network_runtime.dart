@@ -521,16 +521,18 @@ class ToolAgentService {
 
   Duration _aiRetryDelay(Object error, int retryCount) {
     // Respeita Retry-After (segundos ou data HTTP) para não agravar 429/503.
-    final header = RegExp(r'Retry-After:\\s*([^\\r\\n]+)', caseSensitive:false)
+    final header = RegExp(r'Retry-After:\s*([^\r\n]+)', caseSensitive:false)
         .firstMatch(error.toString())?.group(1)?.trim();
     if (header != null && header.isNotEmpty) {
       final seconds = num.tryParse(header);
       if (seconds != null && seconds > 0) {
         return Duration(milliseconds:(seconds * 1000).ceil());
       }
-      final date = DateTime.tryParse(header);
+      DateTime? date;
+      try { date = HttpDate.parse(header).toUtc(); }
+      catch (_) { date = DateTime.tryParse(header)?.toUtc(); }
       if (date != null) {
-        final remaining = date.toUtc().difference(DateTime.now().toUtc());
+        final remaining = date.difference(DateTime.now().toUtc());
         if (remaining > Duration.zero) return remaining;
       }
     }
@@ -568,7 +570,7 @@ class ToolAgentService {
       } catch (error) {
         if (_stopped) rethrow;
         final errorText = error.toString();
-        final match = RegExp(r'IA HTTP (\\d{3})').firstMatch(errorText);
+        final match = RegExp(r'IA HTTP (\d{3})').firstMatch(errorText);
         final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
         final lowerError = errorText.toLowerCase();
         final transientNetworkError = error is TimeoutException ||
