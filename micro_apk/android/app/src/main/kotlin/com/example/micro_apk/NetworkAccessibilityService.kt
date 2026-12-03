@@ -141,7 +141,7 @@ class NetworkAccessibilityService : AccessibilityService() {
     private var screenEventPending: Runnable? = null
     private var lastScreenSnapshot = ""
     private var screenEventSequence = 0L
-    private data class PendingSamsungPopup(val packageName: String, val appLabel: String, var stage: Int, val timeout: Runnable)
+    private data class PendingSamsungPopup(val packageName: String, val appLabel: String, var stage: Int)
     @Volatile private var pendingSamsungPopup: PendingSamsungPopup? = null
 
     // Ações aguardam eventos reais da interface em vez de devolver "false" e
@@ -177,13 +177,11 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         cancelPendingActions()
-        pendingSamsungPopup?.let { mainHandler.removeCallbacks(it.timeout) }
         pendingSamsungPopup = null
     }
 
     override fun onDestroy() {
         cancelPendingActions()
-        pendingSamsungPopup?.let { mainHandler.removeCallbacks(it.timeout) }
         pendingSamsungPopup = null
         screenEventPending?.let { mainHandler.removeCallbacks(it) }
         screenEventPending = null
@@ -1131,7 +1129,6 @@ class NetworkAccessibilityService : AccessibilityService() {
         val opened = independentAppWindows().any { it.first == pending.packageName }
         if (opened) {
             pendingSamsungPopup = null
-            mainHandler.removeCallbacks(pending.timeout)
             return
         }
         val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return
@@ -1176,14 +1173,9 @@ class NetworkAccessibilityService : AccessibilityService() {
             // launchBounds/freeform flags do not reliably invoke Samsung's native pop-up UI.
             if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
                 val appLabel = packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
-                pendingSamsungPopup?.let { mainHandler.removeCallbacks(it.timeout) }
-                lateinit var timeout: Runnable
-                timeout = Runnable {
-                    if (pendingSamsungPopup?.packageName == packageName) pendingSamsungPopup = null
-                }
-                pendingSamsungPopup = PendingSamsungPopup(packageName, appLabel, 0, timeout)
-        // Impede que eventos tardios executem toques em uma tela que já não pertence à missão.
-        mainHandler.postDelayed(timeout, 12_000L)
+                        // A sequência é conduzida pelos eventos de Acessibilidade, sem
+                // timeout artificial. Não há espera pelo carregamento visual completo.
+                pendingSamsungPopup = PendingSamsungPopup(packageName, appLabel, 0)
                 // Os eventos conduzem a sequência; a expiração impede toques obsoletos.
                 startActivity(launch)
                 if (active === this && pendingSamsungPopup?.packageName == packageName) {
