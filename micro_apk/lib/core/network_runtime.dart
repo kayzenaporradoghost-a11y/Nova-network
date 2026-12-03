@@ -596,7 +596,7 @@ class ToolAgentService {
       } catch (error) {
         if (_stopped) rethrow;
         final errorText = error.toString();
-        final match = RegExp(r'HTTP\\s+(\\d{3})', caseSensitive:false).firstMatch(errorText);
+        final match = RegExp(r'HTTP\s+(\d{3})', caseSensitive:false).firstMatch(errorText);
         final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
         final lowerError = errorText.toLowerCase();
         if (_isTransientAiError(error)) {
