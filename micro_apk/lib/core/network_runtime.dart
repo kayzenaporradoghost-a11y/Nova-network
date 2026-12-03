@@ -1331,8 +1331,8 @@ class ToolAgentService {
         Object? failure;
         try {
           final specialistMessages = [
-            {'role':'system','content':'Você é o especialista \${specialist.name}. \${specialist.guidance}\nAnalise somente a tarefa e o contexto fornecidos. Não execute ferramentas, não invente verificações e não assuma controle do usuário. Retorne riscos, fatos que precisam ser validados e uma recomendação objetiva em português.'},
-            {'role':'user','content':'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n\${context.length > 12000 ? context.substring(0,12000) : context}'},
+            {'role':'system','content':'Você é o especialista ${specialist.name}. ${specialist.guidance}\nAnalise somente a tarefa e o contexto fornecidos. Não execute ferramentas, não invente verificações e não assuma controle do usuário. Retorne riscos, fatos que precisam ser validados e uma recomendação objetiva em português.'},
+            {'role':'user','content':'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n${context.length > 12000 ? context.substring(0,12000) : context}'},
           ];
           response = await _streamTurn(
             endpoint:endpoint,model:model,token:token,
@@ -1353,7 +1353,7 @@ class ToolAgentService {
         if (failure != null && _isTransientAiError(failure) && retryCount < 5) {
           final delay = _aiRetryDelay(failure,retryCount);
           retryCount++;
-          onProgress('Especialista \${specialist.name}: conexão temporária interrompida; mantendo a consulta e tentando novamente em \${delay.inSeconds}s (tentativa \${retryCount + 1}).');
+          onProgress('Especialista ${specialist.name}: conexão temporária interrompida; mantendo a consulta e tentando novamente em ${delay.inSeconds}s (tentativa ${retryCount + 1}).');
           await Future<void>.delayed(delay);
           if (_stopped) {
             return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount,'error':'Consulta interrompida pelo usuário.'};
