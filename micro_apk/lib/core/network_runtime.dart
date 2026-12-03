@@ -15,6 +15,7 @@ import 'agent_performance.dart';
 import 'app_knowledge.dart';
 import 'agent_intent_router.dart';
 import 'agent_execution_core.dart';
+import 'network_audit.dart';
 
 /// Classifica falhas estruturais sem confundir "error": null com erro.
 bool _toolResultHasFailure(String raw) =>
@@ -203,6 +204,7 @@ class ToolAgentService {
   final NetworkWebTools _web = NetworkWebTools();
   final AppKnowledgeStore _appKnowledge = AppKnowledgeStore();
   final NetworkTaskJournal _journal = NetworkTaskJournal();
+  final NetworkAuditRecorder _audit = NetworkAuditRecorder.instance;
   http.Client _sessionClient = http.Client();
   http.Client? _activeClient;
   final Set<http.Client> _specialistClients = <http.Client>{};
@@ -1141,6 +1143,7 @@ class ToolAgentService {
             throw ArgumentError('Ação não permitida no lote: $name');
         }
       } catch (error) {
+        _audit.record('android_action_step', {'step':index + 1,'tool':name,'success':false,'arguments':args,'error':error.toString()});
         completed.add({'step':index + 1,'tool':name,'success':false,'error':error.toString()});
         success = false;
         break;
@@ -1148,6 +1151,7 @@ class ToolAgentService {
       final failed = result == false ||
           (result is Map && result['success'] == false) ||
           (result is String && (result.startsWith('ERRO:') || result.startsWith('APP_NAO_DISPONIBILIZOU_JANELA') || result.startsWith('JANELA_NAO_ENCONTRADA') || result.startsWith('JANELA_FLUTUANTE_NAO_SUPORTADA')));
+      _audit.record('android_action_step', {'step':index + 1,'tool':name,'success':!failed,'arguments':args,'result':result});
       completed.add({'step':index + 1,'tool':name,'success':!failed,'result':result});
       if (failed) { success = false; break; }
     }
@@ -1437,6 +1441,7 @@ class ToolAgentService {
     final name = fn['name']?.toString() ?? 'unknown';
     final latency = Stopwatch()..start();
     final rawArguments = fn['arguments'];
+    _audit.record('tool_call_started', {'callId':id ?? '', 'tool':name, 'rawArguments':rawArguments?.toString() ?? '', 'parallelGroup':null});
     final journalCallId = (id != null && id.isNotEmpty)
         ? id
         : '$name-${NetworkTaskJournal.fingerprint(rawArguments?.toString() ?? '')}';
@@ -1457,9 +1462,11 @@ class ToolAgentService {
               ? AgentPerformanceMetrics.snapshot()
               : await _executeTool(name,args,accessMode:accessMode,confirmDangerous:confirmDangerous,openAppFeature:openAppFeature);
       final safeOutput = await _resolveJsonValue(output);
+      _audit.record('tool_call_finished', {'callId':id ?? '', 'tool':name, 'classification':NetworkActionVerifier.classify(safeOutput), 'durationMs':latency.elapsedMilliseconds, 'arguments':args, 'result':safeOutput});
       try { await _journal.recordToolFinished(journalCallId, NetworkActionVerifier.classify(safeOutput)); } catch (_) {}
       return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode(safeOutput)};
-    } catch (error) {
+    } catch (error, stack) {
+      _audit.record('tool_call_exception', {'callId':id ?? '', 'tool':name, 'durationMs':latency.elapsedMilliseconds, 'error':error.toString(), 'stackTrace':stack.toString(), 'arguments':rawArguments?.toString() ?? ''});
       try { await _journal.recordToolFinished(journalCallId, 'failed'); } catch (_) {}
       return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode({'error':error.toString(),'tool':name})};
     } finally {
@@ -1482,10 +1489,13 @@ class ToolAgentService {
     final taskLatency = Stopwatch()..start();
     AgentPerformanceMetrics.beginRun();
     try { await _journal.begin(prompt); } catch (_) {}
+    try { await _audit.startSession(prompt: prompt, model: 'configured-provider', endpoint: await ai.endpoint, accessMode: accessMode, executionMode: executionMode); } catch (_) {}
     final localGreeting = resumeMessages == null && images.isEmpty && history.isEmpty
         ? NetworkExecutionPolicy.simpleGreetingReply(prompt)
         : null;
     if (localGreeting != null) {
+      _audit.record('local_fast_path', {'path':'simple_greeting','durationMs':taskLatency.elapsedMilliseconds});
+      try { await _audit.finishSession(status:'completed'); } catch (_) {}
       try { await _journal.complete(); } catch (_) {}
       AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
       return localGreeting;
@@ -1518,6 +1528,7 @@ class ToolAgentService {
       if (event is Map) {
         final ingestLatency = Stopwatch()..start();
         _latestScreenEvent = Map<String,dynamic>.from(event);
+        _audit.record('accessibility_event', Map<String,dynamic>.from(event));
         AgentPerformanceMetrics.recordMilliseconds('accessibility.event_age', (event['eventAgeMs'] as num?) ?? 0);
         AgentPerformanceMetrics.recordMilliseconds('accessibility.snapshot_build', (event['snapshotBuildMs'] as num?) ?? 0);
         _screenRevision++;
@@ -1678,10 +1689,13 @@ class ToolAgentService {
       final screenRevisionAtStart = _screenRevision;
       final packageAtInferenceStart = _latestScreenEvent?['package']?.toString();
       onProgress('Raciocinando');
+      final inferenceLatency = Stopwatch()..start();
+      _audit.record('model_inference_started', {'round':inferenceRounds,'model':model,'endpointHost':Uri.tryParse(endpoint)?.host ?? '', 'messageCount':messages.length,'toolCount':availableTools.length,'promptChars':messages.fold<int>(0,(sum,m)=>sum+(m['content']?.toString().length ?? 0))});
       final message = await _streamTurnWithRetry(
         endpoint:endpoint,model:model,token:token,messages:messages,
         tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
       );
+      _audit.record('model_inference_finished', {'round':inferenceRounds,'durationMs':inferenceLatency.elapsedMilliseconds,'responseChars':message['content']?.toString().length ?? 0,'toolCalls':((message['tool_calls'] as List?) ?? const []).length,'usage':message['usage']});
       // O checkpoint será gravado uma vez com a resposta do modelo; evita serializar
       // novamente o mesmo histórico antes de acrescentar a mensagem recebida.
       if (_stopped) throw StateError('Execução interrompida pelo usuário.');
@@ -1744,6 +1758,7 @@ class ToolAgentService {
         }
         await _screenSubscription?.cancel();
         _screenSubscription = null;
+        try { await _audit.finishSession(status:'completed'); } catch (_) {}
         try { await _journal.complete(); } catch (_) {}
         await _clearCheckpoint();
         try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
