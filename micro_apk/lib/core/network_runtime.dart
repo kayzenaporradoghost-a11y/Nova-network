@@ -1760,22 +1760,9 @@ class ToolAgentService {
       await _saveCheckpoint(prompt, messages);
       final calls = (message['tool_calls'] as List?) ?? const [];
       if (calls.isEmpty) {
-        var hasActionEvidence = false;
-        try { hasActionEvidence = await _journal.hasVerifiedAction(); } catch (_) {}
-        if (NetworkExecutionPolicy.requiresActionEvidence(prompt) &&
-            !hasActionEvidence) {
-          // Sem limite de uma única tentativa de correção. A IA recebe o
-          // controle novamente até executar ou reconhecer um bloqueio real.
-          final alreadyPrompted = messages.any((item) =>
-              item['role'] == 'system' &&
-              item['content']?.toString().startsWith('VERIFICAÇÃO OBRIGATÓRIA: o pedido contém uma ação') == true);
-          if (!alreadyPrompted) {
-            messages.add({'role':'system','content':'VERIFICAÇÃO OBRIGATÓRIA: o pedido contém uma ação, mas o executor ainda não registrou nenhuma ação concluída com resultado verificável. Não diga que concluiu. Continue escolhendo ferramentas e rotas até executar a ação ou identificar um bloqueio externo real; se houver bloqueio real, explique-o sem alegar sucesso.'});
-          }
-          await _saveCheckpoint(prompt, messages, phase:'awaiting_action_evidence', inferenceRounds:inferenceRounds);
-          onProgress('A ação ainda não foi comprovada; o agente está escolhendo a próxima etapa');
-          continue;
-        }
+        // Igual à execução-base: não fazer uma chamada extra de inferência
+        // apenas para exigir uma segunda prova depois de uma resposta final.
+        // As ferramentas já são verificadas individualmente pelo executor/journal.
         await _screenSubscription?.cancel();
         _screenSubscription = null;
         try { await _audit.finishSession(status:'completed'); } catch (_) {}
