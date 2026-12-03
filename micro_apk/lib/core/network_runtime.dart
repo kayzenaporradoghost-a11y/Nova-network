@@ -465,7 +465,7 @@ class ToolAgentService {
         final body = await response.stream.bytesToString();
         final retryAfter = response.headers['retry-after'];
         final requestId = response.headers['x-request-id'];
-        final retryHint = retryAfter == null ? '' : ' Aguarde pelo menos $retryAfter antes de tentar novamente.';
+        final retryHint = retryAfter == null ? '' : ' Retry-After: $retryAfter.';
         final requestHint = requestId == null ? '' : ' ID da solicitação: $requestId.';
         throw HttpException('IA HTTP '+response.statusCode.toString()+': '+body+retryHint+requestHint);
       }
@@ -571,7 +571,7 @@ class ToolAgentService {
       } catch (error) {
         if (_stopped) rethrow;
         final errorText = error.toString();
-        final match = RegExp(r'IA HTTP (\d{3})').firstMatch(errorText);
+        final match = RegExp(r'HTTP\s+(\d{3})', caseSensitive:false).firstMatch(errorText);
         final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
         final lowerError = errorText.toLowerCase();
         final transientNetworkError = error is TimeoutException ||
@@ -585,9 +585,13 @@ class ToolAgentService {
             lowerError.contains('bad state') ||
             lowerError.contains('failed host lookup') ||
             lowerError.contains('network is unreachable');
-        final transientHttpError = status == 408 || status == 425 ||
-            status == 429 || status == 500 || status == 502 ||
-            status == 503 || status == 504;
+        final permanentQuotaError = status == 503 &&
+            (lowerError.contains('insufficient balance') ||
+             lowerError.contains('credit') || lowerError.contains('trial') ||
+             lowerError.contains('plan') || lowerError.contains('quota exhausted'));
+        final transientHttpError = !permanentQuotaError &&
+            (status == 408 || status == 425 || status == 429 ||
+             status == 500 || status == 502 || status == 503 || status == 504);
         if (transientNetworkError || transientHttpError) {
           final previousClient = _sessionClient;
           _sessionClient = http.Client();
@@ -618,6 +622,9 @@ class ToolAgentService {
             break;
           case 402:
             explanation = 'saldo/créditos insuficientes no provedor';
+            break;
+          case 503:
+            explanation = 'o provedor informou que a cota, os créditos ou o plano estão indisponíveis; verifique a conta do provedor';
             break;
           case 413:
             explanation = 'solicitação grande demais; reduza anexos ou histórico';
