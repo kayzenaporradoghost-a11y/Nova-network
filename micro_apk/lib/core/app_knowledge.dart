@@ -7,8 +7,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// and revalidated by the live accessibility controller before execution.
 class AppKnowledgeStore {
   static const storageKey = 'network_app_knowledge_v1';
-  static const maxEntries = 80;
-  static const maxSteps = 12;
 
   static String _normalize(String value) => value
       .toLowerCase()
@@ -39,11 +37,11 @@ class AppKnowledgeStore {
     final package = packageName.trim();
     final title = task.trim();
     final cleanSteps = steps.map((step) => step.trim())
-        .where((step) => step.isNotEmpty).take(maxSteps).toList();
+        .where((step) => step.isNotEmpty).toList();
     if (package.isEmpty || package.length > 200) {
       throw ArgumentError('Pacote Android inválido.');
     }
-    if (title.isEmpty || title.length > 240 || cleanSteps.isEmpty) {
+    if (title.isEmpty || cleanSteps.isEmpty) {
       throw ArgumentError('Informe a tarefa e ao menos uma etapa reutilizável.');
     }
     if (!verified) {
@@ -65,7 +63,6 @@ class AppKnowledgeStore {
       'updatedAt': DateTime.now().toIso8601String(),
     };
     entries.insert(0, entry);
-    if (entries.length > maxEntries) entries.removeRange(maxEntries, entries.length);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(storageKey, jsonEncode(entries));
     return Map<String, dynamic>.from(entry);
@@ -74,7 +71,6 @@ class AppKnowledgeStore {
   Future<List<Map<String, dynamic>>> search({
     required String packageName,
     required String task,
-    int limit = 4,
   }) async {
     final package = packageName.trim().toLowerCase();
     if (package.isEmpty) return <Map<String, dynamic>>[];
@@ -94,12 +90,12 @@ class AppKnowledgeStore {
       return ((b.entry['successCount'] as num?)?.toInt() ?? 0)
           .compareTo((a.entry['successCount'] as num?)?.toInt() ?? 0);
     });
-    return matches.take(limit.clamp(1, 10).toInt())
+    return matches
         .map((match) => Map<String, dynamic>.from(match.entry)..['matchScore'] = match.score)
         .toList();
   }
 
-  Future<List<Map<String, dynamic>>> list({int limit = 80}) async {
-    return (await _read()).take(limit.clamp(1, maxEntries).toInt()).toList();
+  Future<List<Map<String, dynamic>>> list() async {
+    return await _read();
   }
 }
