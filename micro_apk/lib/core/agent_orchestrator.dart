@@ -45,7 +45,7 @@ class AgentOrchestrator {
   }
 
   /// Fast local routing; no model call, network request, or UI wait.
-  static List<SpecialistProfile> route(String task, {int limit = 130}) {
+  static List<SpecialistProfile> route(String task, {int limit = 12}) {
     final normalized = _normalize(task);
     final tokens = normalized.split(RegExp(r'[^a-z0-9]+')).where((t) => t.length > 2).toSet();
     final scored = <({SpecialistProfile profile, int score})>[];
