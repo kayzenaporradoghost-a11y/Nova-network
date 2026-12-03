@@ -1734,7 +1734,9 @@ class ToolAgentService {
       final returnedCalls = (message['tool_calls'] as List?) ?? const [];
       final effectiveCalls = returnedCalls;
       final latestScreenPackage = _latestScreenEvent?['package']?.toString();
-      final packageChangedDuringInference = packageAtInferenceStart != latestScreenPackage;
+      final packageChangedDuringInference = packageAtInferenceStart != null &&
+          latestScreenPackage != null &&
+          packageAtInferenceStart != latestScreenPackage;
       final hasCoordinatePhoneAction = effectiveCalls.any((raw) {
         try {
           final call = Map<String,dynamic>.from(raw as Map);
@@ -1757,8 +1759,9 @@ class ToolAgentService {
       // Texto/foco são resolvidos contra a árvore atual no instante da ação.
       // Mudanças de conteúdo não devem desperdiçar outra inferência. Só
       // descartamos coordenadas antigas ou ações quando o app ativo mudou.
-      if (returnedCalls.isNotEmpty && hasCoordinatePhoneAction &&
-          (packageChangedDuringInference || _screenRevision != screenRevisionAtStart)) {
+      if (returnedCalls.isNotEmpty &&
+          (packageChangedDuringInference ||
+           (_screenRevision != screenRevisionAtStart && hasCoordinatePhoneAction))) {
         final latest = _latestScreenEvent;
         messages.add({'role':'system','content':'O app ativo mudou ou a tela mudou durante uma ação por coordenadas. A ação potencialmente obsoleta foi descartada. Estado mais recente: pacote=${latest?['package'] ?? 'desconhecido'}; ${latest?['screen'] ?? 'tela alterada; leia novamente com phone_screen_read'}. Reavalie somente o alvo necessário.'});
         _lastScreenRevisionSent = _screenRevision;
