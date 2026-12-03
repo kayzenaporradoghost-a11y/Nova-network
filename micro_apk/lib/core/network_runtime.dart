@@ -209,6 +209,7 @@ class ToolAgentService {
   http.Client? _activeClient;
   final Set<http.Client> _specialistClients = <http.Client>{};
   bool _stopped = false;
+  bool _runInProgress = false;
   Completer<void>? _stopSignal;
   String _activeUserPrompt = '';
   bool get _userExplicitlyRequestedSend => RegExp(r'\b(envi\w*|mand\w*|dispar\w*|public\w*|post\w*|send)\b',caseSensitive:false).hasMatch(_activeUserPrompt);
@@ -449,7 +450,14 @@ class ToolAgentService {
         final body = await response.stream.bytesToString();
         final retryAfter = response.headers['retry-after'];
         final requestId = response.headers['x-request-id'];
-        final retryHint = retryAfter == null ? '' : ' Aguarde pelo menos $retryAfter antes de tentar novamente.';
+        var retryAfterSeconds = 0;
+        if (retryAfter != null) {
+          retryAfterSeconds = int.tryParse(retryAfter.trim()) ?? 0;
+          if (retryAfterSeconds <= 0) {
+            try { retryAfterSeconds = HttpDate.parse(retryAfter).difference(DateTime.now().toUtc()).inSeconds; } catch (_) {}
+          }
+        }
+        final retryHint = retryAfterSeconds > 0 ? ' Aguarde pelo menos $retryAfterSeconds antes de tentar novamente.' : '';
         final requestHint = requestId == null ? '' : ' ID da solicitação: $requestId.';
         throw HttpException('IA HTTP '+response.statusCode.toString()+': '+body+retryHint+requestHint);
       }
@@ -512,6 +520,7 @@ class ToolAgentService {
     required List<Map<String,dynamic>> tools,
     required void Function(String) onTextChunk,
     required void Function(String) onProgress,
+    int retryCount = 0,
   }) async {
     // Nunca encaminhe silenciosamente conversas, arquivos ou dados do usuário
     // para um provedor terceiro que não foi escolhido nas configurações.
@@ -556,30 +565,40 @@ class ToolAgentService {
           status == 429 || status == 500 || status == 502 ||
           status == 503 || status == 504;
       if (transientNetworkError || transientHttpError) {
-        // Não há backoff criado pelo aplicativo: falhas de conexão reconectam
-        // imediatamente. HTTP 429 respeita apenas o Retry-After do provedor.
-        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\d+)').firstMatch(errorText);
-        final retryAfterSeconds = retryAfterMatch == null
-            ? null
-            : int.tryParse(retryAfterMatch.group(1)!);
-        if (status == 429 && (retryAfterSeconds == null || retryAfterSeconds <= 0)) {
-          throw StateError('O provedor recusou novas chamadas (HTTP 429) sem informar Retry-After. Esse é um limite externo, não um timeout da NETWORK.');
+        final isRateLimited = status == 429;
+        final maxRetries = isRateLimited ? 2 : 3;
+        if (retryCount >= maxRetries) {
+          _audit.record('provider_retry_exhausted', {'status':status,'attempts':retryCount + 1,'error':errorText});
+          if (isRateLimited) {
+            throw StateError('IA HTTP 429: o provedor continuou limitando as chamadas após ${retryCount} tentativas de recuperação. A missão foi preservada para retomada.');
+          }
+          rethrow;
         }
-        onProgress(status == 429
-            ? 'O provedor informou Retry-After de ${retryAfterSeconds}s; respeitando a restrição externa.'
+        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\\d+)').firstMatch(errorText);
+        final retryAfterSeconds = retryAfterMatch == null ? null : int.tryParse(retryAfterMatch.group(1)!);
+        // 429 sem Retry-After recebe duas tentativas curtas e limitadas (0,8s e 1,6s).
+        // Nunca fazemos retry infinito nem encaminhamos os dados a outro provedor.
+        final delay = isRateLimited
+            ? (retryAfterSeconds != null && retryAfterSeconds > 0
+                ? Duration(seconds: retryAfterSeconds)
+                : Duration(milliseconds: 800 * (1 << retryCount)))
+            : Duration.zero;
+        _audit.record('provider_retry_scheduled', {'status':status,'attempt':retryCount + 1,'maxRetries':maxRetries,'delayMs':delay.inMilliseconds,'retryAfterPresent':retryAfterSeconds != null});
+        onProgress(isRateLimited
+            ? 'Limite temporário do provedor (429); nova tentativa controlada ${retryCount + 1}/$maxRetries…'
             : 'Conexão interrompida; reconectando imediatamente…');
         final previousClient = _sessionClient;
         _sessionClient = http.Client();
         if (identical(_activeClient, previousClient)) _activeClient = null;
         previousClient.close();
-        if (status == 429) {
+        if (delay > Duration.zero) {
           await Future.any<void>([
-            Future<void>.delayed(Duration(seconds: retryAfterSeconds!)),
+            Future<void>.delayed(delay),
             _stopSignal?.future ?? Future<void>.value(),
           ]);
         }
         if (_stopped) throw StateError('Execução interrompida pelo usuário.');
-        return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress);
+        return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,retryCount:retryCount + 1);
       }
       String explanation;
       switch (status) {
@@ -1466,6 +1485,33 @@ class ToolAgentService {
     required void Function(String, String, String?) onToolActivity,
     required Future<String> Function(String) openAppFeature,
   }) async {
+    if (_runInProgress) {
+      _audit.record('concurrent_run_rejected', {'promptLength':prompt.length});
+      return 'Já existe uma missão em execução. Aguarde a resposta atual para enviar outra solicitação.';
+    }
+    _runInProgress = true;
+    try {
+      return await _runInternal(
+        prompt:prompt, executionMode:executionMode, accessMode:accessMode,
+        history:history, images:images, resumeMessages:resumeMessages,
+        confirmDangerous:confirmDangerous, onProgress:onProgress,
+        onTextChunk:onTextChunk, onToolActivity:onToolActivity,
+        openAppFeature:openAppFeature,
+      );
+    } finally {
+      _runInProgress = false;
+    }
+  }
+
+  Future<String> _runInternal({
+    required String prompt, required String executionMode, required String accessMode,
+    required List<Map<String,String>> history, required List<Map<String,String>> images,
+    List<Map<String,dynamic>>? resumeMessages,
+    required Future<bool> Function(String) confirmDangerous,
+    required void Function(String) onProgress, required void Function(String) onTextChunk,
+    required void Function(String, String, String?) onToolActivity,
+    required Future<String> Function(String) openAppFeature,
+  }) async {
     _stopped = false;
     _stopSignal = Completer<void>();
     _activeUserPrompt = prompt;
@@ -1707,10 +1753,10 @@ class ToolAgentService {
           try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
           AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
           throw StateError(
-            'O provedor atingiu o limite de chamadas (HTTP 429). '
+            'O provedor manteve o limite de chamadas (HTTP 429) após tentativas automáticas controladas. '
             'A missão e o histórico foram preservados para retomada; '
             'nenhuma ação concluída será repetida automaticamente. '
-            'Aguarde a liberação da cota ou configure outro provedor/modelo.',
+            'Tente novamente quando a cota liberar ou configure outro provedor/modelo.',
           );
         }
         rethrow;
