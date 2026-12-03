@@ -527,7 +527,7 @@ class ToolAgentService {
     // O endpoint/modelo configurados são a única origem de inferência.
     if (_stopped) throw StateError('Execução interrompida pelo usuário.');
     try {
-      final result = await _streamTurn(
+      return await _streamTurn(
         endpoint: endpoint,
         model: model,
         token: token,
@@ -535,12 +535,6 @@ class ToolAgentService {
         tools: tools,
         onTextChunk: onTextChunk,
       );
-      final responseText = result['content']?.toString().trim() ?? '';
-      final responseCalls = (result['tool_calls'] as List?) ?? const [];
-      if (responseText.isEmpty && responseCalls.isEmpty) {
-        throw StateError('O provedor encerrou a resposta sem enviar texto nem ações. Verifique a disponibilidade do modelo configurado.');
-      }
-      return result;
     } catch (error) {
       if (_stopped) rethrow;
       final errorText = error.toString();
@@ -557,48 +551,17 @@ class ToolAgentService {
           lowerError.contains('stream was closed') ||
           lowerError.contains('bad state') ||
           lowerError.contains('failed host lookup') ||
-          lowerError.contains('network is unreachable') ||
-          lowerError.contains('sem enviar texto nem ações') ||
-          lowerError.contains('empty response') ||
-          lowerError.contains('response body was empty');
+          lowerError.contains('network is unreachable');
       final transientHttpError = status == 408 || status == 425 ||
           status == 429 || status == 500 || status == 502 ||
           status == 503 || status == 504;
       if (transientNetworkError || transientHttpError) {
-        final isRateLimited = status == 429;
-        final maxRetries = isRateLimited ? 4 : 3;
-        if (retryCount >= maxRetries) {
-          _audit.record('provider_retry_exhausted', {'status':status,'attempts':retryCount + 1,'error':errorText});
-          if (isRateLimited) {
-            throw StateError('IA HTTP 429: o provedor continuou limitando as chamadas após ${retryCount} tentativas de recuperação. A missão foi preservada para retomada.');
-          }
-          rethrow;
-        }
-        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\d+)').firstMatch(errorText);
-        final retryAfterSeconds = retryAfterMatch == null ? null : int.tryParse(retryAfterMatch.group(1)!);
-        // Sem Retry-After: primeira reconexão imediata; se o provedor continuar limitando,
-        // backoff progressivo de 1s, 2s e 4s. Com cabeçalho, respeitamos o intervalo informado.
-        final delay = isRateLimited
-            ? (retryAfterSeconds != null && retryAfterSeconds > 0
-                ? Duration(seconds: retryAfterSeconds)
-                : retryCount == 0
-                    ? Duration.zero
-                    : Duration(seconds: 1 << (retryCount - 1)))
-            : Duration.zero;
-        _audit.record('provider_retry_scheduled', {'status':status,'attempt':retryCount + 1,'maxRetries':maxRetries,'delayMs':delay.inMilliseconds,'retryAfterPresent':retryAfterSeconds != null});
-        onProgress(isRateLimited
-            ? 'Limite temporário do provedor (429); nova tentativa controlada ${retryCount + 1}/$maxRetries…'
-            : 'Conexão interrompida; reconectando imediatamente…');
         final previousClient = _sessionClient;
         _sessionClient = http.Client();
         if (identical(_activeClient, previousClient)) _activeClient = null;
         previousClient.close();
-        if (delay > Duration.zero) {
-          await Future.any<void>([
-            Future<void>.delayed(delay),
-            _stopSignal?.future ?? Future<void>.value(),
-          ]);
-        }
+        // Sem pausa artificial entre tentativas: recria a conexão e tenta imediatamente.
+        // Sem espera artificial: a próxima tentativa começa imediatamente.
         if (_stopped) throw StateError('Execução interrompida pelo usuário.');
         return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,retryCount:retryCount + 1);
       }
