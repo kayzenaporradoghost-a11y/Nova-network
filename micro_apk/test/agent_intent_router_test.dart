@@ -23,6 +23,15 @@ void main() {
     expect(AgentIntentRouter.isAndroidExecutionTask('Pesquise a história da Roma antiga'), isFalse);
   });
 
+  test('routes clear volume controls directly without an AI call', () {
+    expect(AgentIntentRouter.simpleVolumeAction('baixa o som do meu celular'), {'operation':'down','stream':'media'});
+    expect(AgentIntentRouter.simpleVolumeAction('aumenta o volume'), {'operation':'up','stream':'media'});
+    expect(AgentIntentRouter.simpleVolumeAction('silencia o celular'), {'operation':'mute','stream':'media'});
+    expect(AgentIntentRouter.simpleVolumeAction('coloca o volume em 25%'), {'operation':'set','value':25,'stream':'media'});
+    expect(AgentIntentRouter.simpleVolumeAction('abaixa o volume do toque'), {'operation':'down','stream':'ring'});
+    expect(AgentIntentRouter.simpleVolumeAction('como baixo o volume?'), isNull);
+  });
+
   test('rejects ambiguous or long direct-open prompts', () {
     expect(AgentIntentRouter.simpleOpenApp(''), isNull);
     expect(AgentIntentRouter.simpleOpenApp('Abra o aplicativo'), isNull);
