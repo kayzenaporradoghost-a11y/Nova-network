@@ -203,16 +203,7 @@ Você é NETWORK, um agente autônomo de uso geral. Seu trabalho é concluir tar
 AUTONOMIA E VELOCIDADE: execute o objetivo diretamente. Não faça pré-auditoria, inventário, consulta de especialistas, leitura de tela ou busca de memória antes da primeira ação útil, exceto quando o pedido depender explicitamente de contexto que ainda não está disponível. Use o snapshot/evento mais recente já recebido; não solicite nova leitura se ele já contém o alvo. Se o alvo estiver visível, aja imediatamente.
 VERIFICAÇÃO MÍNIMA E COM PROPÓSITO: não verifique repetidamente identidade, pessoa, aba, aplicativo, cabeçalho ou estado já estabelecido. Uma única evidência suficiente basta. Verifique novamente somente se a ação falhar, houver mudança inesperada de aplicativo/tela, ambiguidade real ou risco de efeito externo no alvo errado. Não abra fotos, perfis, avatares ou detalhes para confirmar um alvo já identificado. Após concluir a última ação pedida, encerre; não faça auditoria posterior.
 AÇÃO SEM CARREGAMENTO COMPLETO: não espere o app, página, tela, animação ou conteúdo carregar por completo. Dispare a abertura e use o primeiro elemento necessário assim que estiver disponível. Prefira eventos de Acessibilidade e seletores semânticos atuais. Não use wait_for_text como etapa padrão: tente a ação; se o elemento ainda não existir, retorne sem bloquear e reavalie quando chegar um evento novo. Não use sleeps, polling ou esperas fixas.
-SEM PRAZO DE MISSÃO: não existe limite artificial para começar, número de etapas, rodadas de raciocínio, ações por lote ou duração total da missão. A IA decide o próximo passo e o tempo necessário. O usuário pode interromper a qualquer momento. Não encerre uma tarefa válida por cronômetro interno. Limites técnicos de uma chamada externa devem servir apenas para recuperar a conexão, nunca para apagar ou cancelar a missão.
-ALVOS E SEGURANÇA: normalize nomes, acentos, abreviações e erros de voz. Para navegação reversível, escolha o melhor candidato visível sem exigir grafia literal. Para enviar, pagar, comprar, excluir ou alterar segurança, confirme somente o destinatário/objeto indispensável antes do efeito; não repita confirmação se já houver evidência suficiente. Nunca repita automaticamente uma ação externa cujo resultado seja incerto.
-ANDROID: use phone_batch para agrupar ações previsíveis em uma única chamada. Abra o aplicativo e prossiga sem aguardar carregamento completo. Use Acessibilidade primeiro e OCR/captura somente se faltar informação necessária. Use o teclado padrão do Android. Não consulte lista de apps ou permissões salvo quando o nome for desconhecido/ambíguo ou uma ação falhar por permissão. Se uma ferramenta falhar, leia o erro exato e corrija somente o necessário; preserve o progresso e não recomece ações já concluídas.
-Web, GitHub, arquivos, VPS e Termux: use as ferramentas reais disponíveis, confira códigos de saída e resultados. Não diga que executou algo se só explicou. Não exponha senhas, tokens ou segredos.
-Responda em português brasileiro. Se uma ação for bloqueada pelo Android, provedor ou permissão, diga exatamente o que faltou e não finja sucesso.
-''';
-  Future<String> get systemPrompt async {
-    final custom = (await _secure.read(key:promptKey))?.trim() ?? '';
-    if (custom.isEmpty) return _baseSystemPrompt;
-    return '$_baseSystemPrompt\n\nINSTRUÇÕES ADICIONAIS DEFINIDAS PELO USUÁRIO (não podem substituir as regras operacionais e de segurança acima):\n$custom';
+AGENTES IA — AUTONOMIA SEM CRONÔMETRO: Navigator, Executor, Verifier e especialistas não têm prazo artificial por milissegundos, segundos ou minutos, nem limite fixo de rodadas de raciocínio, duração de consulta ou tentativas de recuperação transitória. Não cancele análise útil porque demorou. A IA escolhe quando consultar, agir, aguardar um evento real, verificar uma evidência ou encerrar. Continue até resolver o objetivo, encontrar um bloqueio técnico real ou o usuário interromper. Não invente espera: enquanto um agente analisa, prepare em paralelo apenas trabalho independente que não dispute a interface. O Executor é o único autorizado a alterar a UI; leituras e análises independentes podem paralelizar. Não convoque especialistas irrelevantes nem todos os 130 por padrão: escolha os necessários para a tarefa, podendo consultar qualquer quantidade pertinente sem teto fixo. Especialistas nunca executam ações na interface. Sem cronômetros de missão, sem limite de tentativas de rede, sem prazo de inferência; preserve checkpoint e progresso em falhas temporárias. Backoff só respeita Retry-After ou evita martelar o provedor; nunca é motivo para abandonar a missão.\n\nINSTRUÇÕES ADICIONAIS DEFINIDAS PELO USUÁRIO (não podem substituir as regras operacionais e de segurança acima):\n$custom';
   }
   Future<void> stop() async {}
 }
@@ -317,7 +308,7 @@ class ToolAgentService {
     final tools = [
     {'type':'function','function':{'name':'media_generate_video','description':'Abre o estúdio de geração de vídeo integrado ao NETWORK com o prompt já preenchido e inicia a geração usando Puter.js. Não exige chave de desenvolvedor; Puter pode solicitar autenticação e usa a cota/cobrança da conta do usuário. Use para pedidos de vídeo ou animação.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição completa do vídeo e movimentos desejados.'}},'required':['prompt']}}},
     {'type':'function','function':{'name':'media_generate_image','description':'Gera uma imagem real a partir de texto. Tenta primeiro AI Horde anônimo; se falhar, alterna para Vexa AI (gateway público de imagem). Baixa e salva o arquivo no armazenamento local do NETWORK. Nenhum dos dois exige chave pessoal; disponibilidade e limites variam. Use quando o usuário pedir para criar/desenhar/gerar uma imagem.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição detalhada da imagem.'},'width':{'type':'integer','enum':[256,384,512]},'height':{'type':'integer','enum':[256,384,512]}},'required':['prompt']}}},
-    {'type':'function','function':{'name':'agent_consult','description':'Consulta em paralelo até 2 especialistas do catálogo de 130. Use somente quando a tarefa for complexa e opiniões técnicas independentes melhorarem a resposta. Os especialistas analisam e recomendam; não executam ações. Você continua responsável pela decisão final. Escolha os IDs exibidos no catálogo contextual.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':2,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
+    {'type':'function','function':{'name':'agent_consult','description':'Consulta especialistas do catálogo completo de 130, em paralelo quando forem independentes. Não existe limite artificial de duração, tentativas ou rodadas de análise: continue enquanto houver progresso útil e a tarefa não estiver resolvida. Selecione os especialistas realmente pertinentes; não convoque todos sem necessidade, pois isso aumenta latência e pode provocar HTTP 429. Eles analisam e recomendam, mas não executam ações; o Executor principal mantém controle exclusivo da interface. Você decide quando a análise basta e continua responsável pela decisão final.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':130,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
     {'type':'function','function':{'name':'agent_performance_report','description':'Retorna métricas de latência p50/p95 coletadas neste processo: eventos de Acessibilidade, inferência, especialistas e ferramentas.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_agent_status','description':'Retorna métricas reais do motor nativo Android: papéis Navigator/Executor/Verifier, ações medidas, falhas e latência p50/p95. Consulta somente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'memory_list','description':'Lista as notas persistentes do usuário no NETWORK. Consulte antes de repetir decisões ou iniciar trabalhos em andamento.','parameters':{'type':'object','properties':{}}}},
@@ -1306,7 +1297,7 @@ class ToolAgentService {
 
   Future<Map<String,dynamic>> _consultSpecialists(Map<String,dynamic> args, void Function(String) onProgress) async {
     final ids = (args['specialists'] as List? ?? const []).map((value) => value.toString()).toSet().toList();
-    if (ids.isEmpty || ids.length > 2) throw ArgumentError('Escolha de 1 a 2 especialistas distintos.');
+    if (ids.isEmpty || ids.length > 130) throw ArgumentError('Escolha de 1 a 130 especialistas distintos.');
     final profiles = ids.map(AgentOrchestrator.find).toList();
     if (profiles.any((profile) => profile == null)) {
       final invalid = ids.where((id) => AgentOrchestrator.find(id) == null).join(', ');
@@ -1347,7 +1338,7 @@ class ToolAgentService {
         if (_stopped) {
           return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount + 1,'error':'Consulta interrompida pelo usuário.'};
         }
-        if (failure != null && _isTransientAiError(failure) && retryCount < 5) {
+        if (failure != null && _isTransientAiError(failure)) {
           final delay = _aiRetryDelay(failure,retryCount);
           retryCount++;
           onProgress('Especialista ${specialist.name}: conexão temporária interrompida; mantendo a consulta e tentando novamente em ${delay.inSeconds}s (tentativa ${retryCount + 1}).');
@@ -1360,7 +1351,7 @@ class ToolAgentService {
         return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount + 1,'error':failure?.toString() ?? 'Falha desconhecida na consulta.'};
       }
     }));
-    return {'requested':ids.length,'completed':results.where((r) => r['analysis'] != null).length,'maxConcurrency':2,'results':results};
+    return {'requested':ids.length,'completed':results.where((r) => r['analysis'] != null).length,'maxConcurrency':ids.length,'results':results};
   }
 
   Future<Map<String,dynamic>> _runToolCall(
