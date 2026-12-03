@@ -63,10 +63,7 @@ class NetworkAuditRecorder {
     };
     // Queue disk writes outside the action path; never await this from a UI action.
     _queue = _queue.catchError((Object _) {}).then((_) async {
-      final file = _activeFile;
-      if (file != null) {
-        await file.writeAsString(jsonEncode(event) + '\n', mode: FileMode.append, flush: false);
-      }
+      await file.writeAsString(jsonEncode(event) + '\n', mode: FileMode.append, flush: false);
     });
   }
 
@@ -162,8 +159,13 @@ class NetworkAuditRecorder {
     return _clip(value.toString(), 4000);
   }
 
-  String _clip(String value, int limit) =>
-      value.length <= limit ? value : '${value.substring(0, limit)}…[truncated]';
+  String _clip(String value, int limit) {
+    final redacted = value.replaceAll(
+      RegExp(r'(?i)(password|passwd|senha|token|api[_ -]?key|authorization|secret)\\s*[:=]\\s*[^\\s,;]+'),
+      r'$1=[REDACTED]',
+    );
+    return redacted.length <= limit ? redacted : '${redacted.substring(0, limit)}…[truncated]';
+  }
 
   String _safeHost(String endpoint) {
     final uri = Uri.tryParse(endpoint);
