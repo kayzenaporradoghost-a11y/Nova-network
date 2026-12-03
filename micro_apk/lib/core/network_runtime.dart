@@ -579,7 +579,7 @@ class ToolAgentService {
           ]);
         }
         if (_stopped) throw StateError('Execução interrompida pelo usuário.');
-        return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,usedFreeFallback:usedFreeFallback);
+        return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress);
       }
       String explanation;
       switch (status) {
