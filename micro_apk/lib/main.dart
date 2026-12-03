@@ -18,6 +18,7 @@ import 'design/void_design_system.dart';
 import 'core/network_runtime.dart';
 import 'core/agent_orchestrator.dart';
 import 'core/agent_performance.dart';
+import 'core/network_audit.dart';
 import 'workspaces/advanced_workspaces.dart';
 
 void main() => runApp(const NetworkApplication());
@@ -1726,6 +1727,23 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       if (mounted) setState(() => _screenReadingEnabled = false);
     }
   }
+  Future<void> _exportAudit({required bool html}) async {
+    try {
+      final report = await NetworkAuditRecorder.instance.exportLatest();
+      final source = File((html ? report['htmlPath'] : report['jsonPath']).toString());
+      final bytes = await source.readAsBytes();
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Exportar auditoria do NETWORK',
+        fileName: html ? 'NETWORK-auditoria.html' : 'NETWORK-auditoria.json',
+        bytes: bytes,
+      );
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(path == null ? 'Exportação cancelada.' : 'Relatório exportado: $path'),
+      ));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Auditoria: $error')));
+    }
+  }
   Future<void> _save() async {
     setState(() => _saving = true);
     try {
@@ -1864,6 +1882,16 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
           value: _multiWindowEnabled,
           onChanged: _setMultiWindowEnabled,
         ),
+      ])),
+      const Divider(height: 1),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _sectionTitle('Auditoria completa de execução', '09'),
+        const Text('Registra decisões, chamadas de ferramentas, argumentos com dados sensíveis ocultados, resultados, tempos, eventos de Acessibilidade e erros técnicos. Exporte durante ou depois de uma tarefa.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
+        const SizedBox(height: 10),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          OutlinedButton.icon(onPressed: () => _exportAudit(html: true), icon: const Icon(Icons.article_outlined, size: 15), label: const Text('EXPORTAR HTML')),
+          OutlinedButton.icon(onPressed: () => _exportAudit(html: false), icon: const Icon(Icons.data_object, size: 15), label: const Text('EXPORTAR JSON')),
+        ]),
       ])),
       SizedBox(width: double.infinity, child: FilledButton(onPressed: _saving ? null : _save,
         child: Text(_saving ? 'SALVANDO…' : 'SALVAR ALTERAÇÕES', style: const TextStyle(fontSize: 10, letterSpacing: .8)))),
