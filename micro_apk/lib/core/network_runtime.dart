@@ -1687,38 +1687,10 @@ class ToolAgentService {
       onProgress('Raciocinando');
       final inferenceLatency = Stopwatch()..start();
       _audit.record('model_inference_started', {'round':inferenceRounds,'model':model,'endpointHost':Uri.tryParse(endpoint)?.host ?? '', 'messageCount':messages.length,'toolCount':availableTools.length,'promptChars':messages.fold<int>(0,(sum,m)=>sum+(m['content']?.toString().length ?? 0))});
-      Map<String,dynamic> message;
-      try {
-        message = await _streamTurnWithRetry(
-          endpoint:endpoint,model:model,token:token,messages:messages,
-          tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
-        );
-      } catch (error) {
-        final detail = error.toString();
-        if (RegExp(r'IA HTTP 429|HTTP 429|limite de requisições', caseSensitive:false).hasMatch(detail)) {
-          // A cota do provedor não pode ser contornada pela aplicação. Preserve
-          // o histórico e o ponto atual para que o usuário retome sem reexecutar
-          // ações já concluídas nem gerar novas chamadas em loop.
-          await _saveCheckpoint(
-            prompt, messages,
-            phase:'provider_rate_limited',
-            inferenceRounds:inferenceRounds,
-          );
-          await _markCheckpointPaused();
-          await _screenSubscription?.cancel();
-          _screenSubscription = null;
-          try { await _audit.finishSession(status:'paused',error:detail); } catch (_) {}
-          try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
-          AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
-          throw StateError(
-            'O provedor manteve o limite de chamadas (HTTP 429) após tentativas automáticas controladas. '
-            'A missão e o histórico foram preservados para retomada; '
-            'nenhuma ação concluída será repetida automaticamente. '
-            'Tente novamente quando a cota liberar ou configure outro provedor/modelo.',
-          );
-        }
-        rethrow;
-      }
+      final message = await _streamTurnWithRetry(
+        endpoint:endpoint,model:model,token:token,messages:messages,
+        tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
+      );
       _audit.record('model_inference_finished', {'round':inferenceRounds,'durationMs':inferenceLatency.elapsedMilliseconds,'responseChars':message['content']?.toString().length ?? 0,'toolCalls':((message['tool_calls'] as List?) ?? const []).length,'usage':message['usage']});
       _audit.record('assistant_decision', {'round':inferenceRounds,'visibleContent':message['content']?.toString() ?? '', 'toolNames':((message['tool_calls'] as List?) ?? const []).map((raw) { try { return Map<String,dynamic>.from(Map<String,dynamic>.from(raw as Map)['function'] as Map)['name']?.toString() ?? 'unknown'; } catch (_) { return 'unknown'; } }).toList()});
       // O checkpoint será gravado uma vez com a resposta do modelo; evita serializar
