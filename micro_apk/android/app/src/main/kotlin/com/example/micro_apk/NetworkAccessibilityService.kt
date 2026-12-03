@@ -204,14 +204,14 @@ class NetworkAccessibilityService : AccessibilityService() {
         if (currentPackage == packageName) { callback("APP_JA_ATIVO\\n${readScreen()}"); return }
         val launch = packageManager.getLaunchIntentForPackage(packageName)
         if (launch == null) { callback("ERRO: aplicativo não instalado ou sem atividade inicializável: $packageName"); return }
-        // Register the expected package BEFORE launching, otherwise a fast window event
-        // can arrive before the pending read exists and the agent will inspect the old app.
-        waitForPackageWindow(packageName, callback)
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             startActivity(launch)
+            // Retorna assim que o Android aceita o despacho. A missão acompanha
+            // os eventos da janela e não fica bloqueada pelo carregamento completo.
+            callback("APP_LAUNCH_DISPATCHED: $packageName")
         } catch (error: Exception) {
-            cancelPendingWindowRead("ERRO AO ABRIR APLICATIVO: ${error.message}")
+            callback("ERRO AO ABRIR APLICATIVO: ${error.message}")
         }
     }
     private fun openBrowserSearch(query: String, callback: (String) -> Unit) {
@@ -263,19 +263,22 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun waitForVisibleText(query: String, tap: Boolean, callback: (Boolean) -> Unit, timeoutMs: Long = 20000L) {
         val target = query.trim()
-        if (target.isEmpty() || target.length > 300 || pendingTextTap != null) {
+        if (target.isEmpty() || target.length > 300) {
             callback(false)
             return
         }
-        val timeout = Runnable {
-            val pending = pendingTextTap
-            if (pending != null && pending.callback === callback) {
-                pendingTextTap = null
-                pending.callback(false)
-            }
+        // Esta ferramenta é uma consulta/ação imediata, não uma espera bloqueante.
+        // Se o elemento ainda não existe, devolve false; o agente só tenta de novo
+        // após receber um evento real de Acessibilidade ou executar outra etapa útil.
+        val root = rootInActiveWindow
+        if (root == null) {
+            callback(false)
+            return
         }
-        pendingTextTap = PendingTextTap(target, callback, timeout, tap)
-        if (!resolvePendingTextTap()) { /* Mantém a ação pendente até o elemento surgir ou o usuário cancelar. */ }
+        val matched = agentCoordinator.execute("phone_wait_for_text", mapOf("text" to target)) {
+            if (tap) tapTextInRoot(root, target) else hasVisibleTextInRoot(root, target)
+        } as? Boolean ?: false
+        callback(matched)
     }
 
     private fun cancelPendingActions(): Boolean {
@@ -303,20 +306,10 @@ class NetworkAccessibilityService : AccessibilityService() {
 
 
     private fun waitForEditableFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 3000L) {
-        if (pendingInputFocus != null) { callback(false); return }
+        // Tenta focar imediatamente. Não prende a missão esperando o campo aparecer.
         if (hasFocusedEditable()) { callback(true); return }
         focusInput()
-        if (hasFocusedEditable()) { callback(true); return }
-        lateinit var timeout: Runnable
-        timeout = Runnable {
-            val pending = pendingInputFocus
-            if (pending != null && pending.callback === callback) {
-                pendingInputFocus = null
-                pending.callback(false)
-            }
-        }
-        pendingInputFocus = PendingInputFocus(callback, timeout)
-        // Mantém o foco pendente até o campo editável surgir ou o usuário cancelar.
+        callback(hasFocusedEditable())
     }
 
     private fun resolvePendingInputFocus(): Boolean {
