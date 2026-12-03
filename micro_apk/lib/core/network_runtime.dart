@@ -481,8 +481,9 @@ class ToolAgentService {
         // o padrão da API continua sendo escolha automática de ferramenta.
         final rejectsToolChoice = response.statusCode == 400 &&
             (lowerBody.contains('tool_choice') || lowerBody.contains('tool choice')) &&
-            (lowerBody.contains('unsupported') || lowerBody.contains('unknown') ||
-             lowerBody.contains('unrecognized') || lowerBody.contains('not allowed'));
+            (lowerBody.contains('unsupported') || lowerBody.contains('not supported') ||
+             lowerBody.contains('unknown') || lowerBody.contains('unrecognized') ||
+             lowerBody.contains('not allowed') || lowerBody.contains('invalid parameter'));
         if (allowToolChoiceFallback && tools.isNotEmpty && rejectsToolChoice) {
           _audit.record('provider_400_compat_retry', {
             'feature':'tool_choice',
@@ -1447,11 +1448,16 @@ class ToolAgentService {
         client ??= http.Client();
         _specialistClients.add(client);
         try {
-          return await _streamTurn(
+          final response = await _streamTurn(
             endpoint:endpoint, model:model, token:token,
             messages:messages, tools:const [], onTextChunk:(_) {},
             requestClient:client,
           );
+          final content = response['content']?.toString().trim() ?? '';
+          if (content.isEmpty) {
+            throw StateError('O especialista encerrou a resposta vazia (empty response).');
+          }
+          return response;
         } catch (error) {
           if (_stopped) rethrow;
           final errorText = error.toString();
