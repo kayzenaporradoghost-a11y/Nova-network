@@ -1515,12 +1515,15 @@ class ToolAgentService {
         _audit.record('direct_action_finished', {'action':'phone_volume','result':rawResult,'durationMs':taskLatency.elapsedMilliseconds});
         if (rawResult is! Map) throw StateError('O Android não retornou o novo nível de volume.');
         final volume = Map<String,dynamic>.from(rawResult);
+        try { await _audit.finishSession(status:'completed'); } catch (_) {}
         try { await _journal.complete(); } catch (_) {}
         AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
         return 'Volume ' + volume['stream'].toString() + ' ajustado para ' +
             volume['percent'].toString() + '% (nível ' + volume['current'].toString() +
             '/' + volume['maximum'].toString() + ').';
-      } catch (error) {
+      } catch (error, stack) {
+        _audit.record('direct_action_exception', {'action':'phone_volume','error':error.toString(),'stackTrace':stack.toString()});
+        try { await _audit.finishSession(status:'failed',error:error.toString()); } catch (_) {}
         AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
         return 'Não consegui ajustar o volume: $error';
       }
@@ -1583,6 +1586,7 @@ class ToolAgentService {
           await _screenSubscription?.cancel();
           _screenSubscription = null;
           try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
+          try { await _audit.finishSession(status:ok ? 'completed' : 'failed'); } catch (_) {}
           if (ok) { try { await _journal.complete(); } catch (_) {} }
           AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
           return ok
