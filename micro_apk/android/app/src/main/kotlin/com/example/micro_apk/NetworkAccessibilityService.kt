@@ -106,12 +106,18 @@ class NetworkAccessibilityService : AccessibilityService() {
 
         fun openAppAndRead(packageName: String, callback: (String) -> Unit) {
             val service = active ?: run { callback("ERRO: Acessibilidade do NETWORK não está ativa."); return }
-            service.openAppAndReadWindow(packageName, callback)
+            service.agentCoordinator.execute("phone_open_app_and_read", mapOf("package" to packageName)) {
+                service.openAppAndReadWindow(packageName, callback)
+                true
+            }
         }
 
         fun browserSearch(query: String, callback: (String) -> Unit) {
             val service = active ?: run { callback("ERRO: Acessibilidade do NETWORK não está ativa."); return }
-            service.openBrowserSearch(query, callback)
+            service.agentCoordinator.execute("phone_browser_search", mapOf("query" to query)) {
+                service.openBrowserSearch(query, callback)
+                true
+            }
         }
 
         fun waitForText(query: String, callback: (Boolean) -> Unit, timeoutMs: Long = 3000L) {
