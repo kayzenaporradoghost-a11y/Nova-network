@@ -968,6 +968,12 @@ class ToolAgentService {
           ? Map<String,dynamic>.from(rawArgs)
           : <String,dynamic>{...step}..remove('tool')..remove('action')..remove('name')..remove('args');
       dynamic result;
+      final stepLatency = Stopwatch()..start();
+      final screenBefore = _latestScreenEvent == null ? null : {
+        'package':_latestScreenEvent!['package'],
+        'screen':_latestScreenEvent!['screen'],
+        'revision':_screenRevision,
+      };
       try {
         switch (name) {
           case 'tap':
@@ -1143,7 +1149,7 @@ class ToolAgentService {
             throw ArgumentError('Ação não permitida no lote: $name');
         }
       } catch (error) {
-        _audit.record('android_action_step', {'step':index + 1,'tool':name,'success':false,'arguments':args,'error':error.toString()});
+        _audit.record('android_action_step', {'step':index + 1,'tool':name,'success':false,'durationMs':stepLatency.elapsedMilliseconds,'screenBefore':screenBefore,'screenAfter':_latestScreenEvent == null ? null : {'package':_latestScreenEvent!['package'],'screen':_latestScreenEvent!['screen'],'revision':_screenRevision},'arguments':args,'error':error.toString()});
         completed.add({'step':index + 1,'tool':name,'success':false,'error':error.toString()});
         success = false;
         break;
@@ -1151,7 +1157,7 @@ class ToolAgentService {
       final failed = result == false ||
           (result is Map && result['success'] == false) ||
           (result is String && (result.startsWith('ERRO:') || result.startsWith('APP_NAO_DISPONIBILIZOU_JANELA') || result.startsWith('JANELA_NAO_ENCONTRADA') || result.startsWith('JANELA_FLUTUANTE_NAO_SUPORTADA')));
-      _audit.record('android_action_step', {'step':index + 1,'tool':name,'success':!failed,'arguments':args,'result':result});
+      _audit.record('android_action_step', {'step':index + 1,'tool':name,'success':!failed,'durationMs':stepLatency.elapsedMilliseconds,'screenBefore':screenBefore,'screenAfter':_latestScreenEvent == null ? null : {'package':_latestScreenEvent!['package'],'screen':_latestScreenEvent!['screen'],'revision':_screenRevision},'arguments':args,'result':result});
       completed.add({'step':index + 1,'tool':name,'success':!failed,'result':result});
       if (failed) { success = false; break; }
     }
