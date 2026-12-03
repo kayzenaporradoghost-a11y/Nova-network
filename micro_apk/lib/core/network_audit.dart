@@ -35,8 +35,7 @@ class NetworkAuditRecorder {
     _eventCount = 0;
     _startedAt = DateTime.now();
     await File('${root.path}/latest.txt').writeAsString(file.path, flush: true);
-    await _append({
-      'type': 'session_started',
+    record('session_started', {
       'sessionId': id,
       'prompt': _clip(prompt, 12000),
       'model': model,
@@ -46,11 +45,14 @@ class NetworkAuditRecorder {
       'startedAt': _startedAt!.toIso8601String(),
       'device': Platform.operatingSystem,
     });
+    await _queue;
   }
 
   void record(String type, Map<String, dynamic> data) {
     if (_activeFile == null || _eventCount >= _maxEvents) return;
     _eventCount++;
+    final file = _activeFile;
+    if (file == null) return;
     final event = <String, dynamic>{
       'type': type,
       'at': DateTime.now().toIso8601String(),
