@@ -321,10 +321,11 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun resolvePendingInputFocus(): Boolean {
         val pending = pendingInputFocus ?: return false
-        if (!hasFocusedEditable()) {
-            focusInput()
-            if (!hasFocusedEditable()) return false
-        }
+        val focused = agentCoordinator.execute("phone_focus_input", emptyMap()) {
+            if (!hasFocusedEditable()) focusInput()
+            hasFocusedEditable()
+        } as? Boolean ?: false
+        if (!focused) return false
         pendingInputFocus = null
         mainHandler.removeCallbacks(pending.timeout)
         pending.callback(true)
@@ -391,7 +392,11 @@ class NetworkAccessibilityService : AccessibilityService() {
     private fun resolvePendingTextTap(): Boolean {
         val pending = pendingTextTap ?: return false
         val root = rootInActiveWindow ?: return false
-        val matched = if (pending.tap) tapTextInRoot(root, pending.query) else hasVisibleTextInRoot(root, pending.query)
+        // O clique que nasce de um evento assíncrono também passa pelo único Executor.
+        val matched = agentCoordinator.execute("phone_wait_for_text", mapOf("text" to pending.query)) {
+            if (pending.tap) tapTextInRoot(root, pending.query)
+            else hasVisibleTextInRoot(root, pending.query)
+        } as? Boolean ?: false
         if (matched) {
             pendingTextTap = null
             mainHandler.removeCallbacks(pending.timeout)
@@ -1241,6 +1246,14 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun advanceSamsungPopupAutomation() {
         val pending = pendingSamsungPopup ?: return
+        agentCoordinator.execute("phone_popup_automation", mapOf("package" to pending.packageName, "stage" to pending.stage)) {
+            advanceSamsungPopupAutomationLocked(pending)
+            true
+        }
+    }
+
+    private fun advanceSamsungPopupAutomationLocked(pending: PendingSamsungPopup) {
+        if (pendingSamsungPopup !== pending) return
         val opened = independentAppWindows().any { it.first == pending.packageName }
         if (opened) {
             pendingSamsungPopup = null
@@ -1265,8 +1278,7 @@ class NetworkAccessibilityService : AccessibilityService() {
                 }
             }
             2 -> {
-                // Wait for One UI to create the independent window; the timeout below
-                // clears the state without reporting a false success.
+                // Aguarda o evento real de criação da janela independente.
             }
         }
     }
