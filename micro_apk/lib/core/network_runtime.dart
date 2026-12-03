@@ -1706,7 +1706,7 @@ class ToolAgentService {
         tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
       );
       _audit.record('model_inference_finished', {'round':inferenceRounds,'durationMs':inferenceLatency.elapsedMilliseconds,'responseChars':message['content']?.toString().length ?? 0,'toolCalls':((message['tool_calls'] as List?) ?? const []).length,'usage':message['usage']});
-      _audit.record('assistant_decision', {'round':inferenceRounds,'visibleContent':message['content']?.toString() ?? '', 'toolCalls':message['tool_calls'] ?? const []});
+      _audit.record('assistant_decision', {'round':inferenceRounds,'visibleContent':message['content']?.toString() ?? '', 'toolNames':((message['tool_calls'] as List?) ?? const []).map((raw) { try { return Map<String,dynamic>.from(Map<String,dynamic>.from(raw as Map)['function'] as Map)['name']?.toString() ?? 'unknown'; } catch (_) { return 'unknown'; } }).toList()});
       // O checkpoint será gravado uma vez com a resposta do modelo; evita serializar
       // novamente o mesmo histórico antes de acrescentar a mensagem recebida.
       if (_stopped) throw StateError('Execução interrompida pelo usuário.');
