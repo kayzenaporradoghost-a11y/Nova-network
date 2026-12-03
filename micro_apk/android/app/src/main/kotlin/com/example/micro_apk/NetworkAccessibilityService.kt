@@ -111,19 +111,19 @@ class NetworkAccessibilityService : AccessibilityService() {
             service.openBrowserSearch(query, callback)
         }
 
-        fun waitForText(query: String, callback: (Boolean) -> Unit, timeoutMs: Long = 3000L) {
+        fun waitForText(query: String, callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
             val service = active ?: throw IllegalStateException("Ative NETWORK - Controle do celular nas configurações de Acessibilidade.")
             service.waitForVisibleText(query, true, callback, timeoutMs)
         }
 
-        fun waitForTextVisible(query: String, callback: (Boolean) -> Unit, timeoutMs: Long = 20000L) {
+        fun waitForTextVisible(query: String, callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
             val service = active ?: throw IllegalStateException("Ative NETWORK - Controle do celular nas configurações de Acessibilidade.")
             service.waitForVisibleText(query, false, callback, timeoutMs)
         }
 
-        fun waitForInputFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 3000L) {
+        fun waitForInputFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 0L, purpose: String = "") {
             val service = active ?: throw IllegalStateException("Ative NETWORK - Controle do celular nas configurações de Acessibilidade.")
-            service.waitForEditableFocus(callback, timeoutMs)
+            service.waitForEditableFocus(callback, timeoutMs, purpose)
         }
 
         fun cancelPendingActions(): Boolean {
@@ -137,24 +137,21 @@ class NetworkAccessibilityService : AccessibilityService() {
         if (screenEventSink != null) publishCurrentScreenState()
     }
 
-    private data class PendingTextTap(
-        val query: String,
-        val callback: (Boolean) -> Unit,
-        val timeout: Runnable,
-        val tap: Boolean
-    )
-
     private val mainHandler = Handler(Looper.getMainLooper())
     private var screenEventPending: Runnable? = null
     private var lastScreenSnapshot = ""
     private var screenEventSequence = 0L
-    private data class PendingWindowRead(val packageName: String, val callback: (String) -> Unit, val timeout: Runnable, val requireContentChange: Boolean)
-    @Volatile private var pendingWindowRead: PendingWindowRead? = null
-    @Volatile private var pendingTextTap: PendingTextTap? = null
-    private data class PendingInputFocus(val callback: (Boolean) -> Unit, val timeout: Runnable)
-    @Volatile private var pendingInputFocus: PendingInputFocus? = null
-    private data class PendingSamsungPopup(val packageName: String, val appLabel: String, var stage: Int, val timeout: Runnable)
+    private data class PendingSamsungPopup(val packageName: String, val appLabel: String, var stage: Int)
     @Volatile private var pendingSamsungPopup: PendingSamsungPopup? = null
+
+    // Ações aguardam eventos reais da interface em vez de devolver "false" e
+    // obrigar o agente a repetir chamadas/inferências enquanto a tela muda.
+    private data class PendingWindowRead(val packageName: String, val callback: (String) -> Unit)
+    @Volatile private var pendingWindowRead: PendingWindowRead? = null
+    private data class PendingTextWait(val query: String, val tap: Boolean, val callback: (Boolean) -> Unit)
+    @Volatile private var pendingTextWait: PendingTextWait? = null
+    @Volatile private var pendingInputFocus: ((Boolean) -> Unit)? = null
+    @Volatile private var pendingInputFocusPurpose: String = ""
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
@@ -172,42 +169,80 @@ class NetworkAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT) {
             scheduleScreenStateEvent(event.eventType, event.eventTime, event.packageName?.toString())
         }
-        if (pendingWindowRead != null) resolvePendingWindowRead(event)
-        if (pendingInputFocus != null) resolvePendingInputFocus()
         if (pendingSamsungPopup != null) advanceSamsungPopupAutomation()
-        if (pendingTextTap == null) return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_SELECTED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
-            resolvePendingTextTap()
-        }
+        if (pendingWindowRead != null) resolvePendingWindowRead()
+        if (pendingTextWait != null) resolvePendingTextWait()
+        if (pendingInputFocus != null) resolvePendingInputFocus()
+    }
+
+    override fun onInterrupt() {
+        cancelPendingActions()
+        pendingSamsungPopup = null
+    }
+
+    override fun onDestroy() {
+        cancelPendingActions()
+        pendingSamsungPopup = null
+        screenEventPending?.let { mainHandler.removeCallbacks(it) }
+        screenEventPending = null
+        if (active === this) active = null
+        super.onDestroy()
     }
 
     private fun openAppAndReadWindow(packageName: String, callback: (String) -> Unit) {
         if (packageName.isBlank() || packageName.length > 200) { callback("ERRO: pacote inválido."); return }
-        val currentPackage = rootInActiveWindow?.packageName?.toString()
-        if (currentPackage == packageName) { callback("APP_JA_ATIVO\\n${readScreen()}"); return }
+        if (rootInActiveWindow?.packageName?.toString() == packageName) {
+            callback("APP_JA_ATIVO\\n${readScreen()}")
+            return
+        }
         val launch = packageManager.getLaunchIntentForPackage(packageName)
         if (launch == null) { callback("ERRO: aplicativo não instalado ou sem atividade inicializável: $packageName"); return }
-        // Register the expected package BEFORE launching, otherwise a fast window event
-        // can arrive before the pending read exists and the agent will inspect the old app.
-        waitForPackageWindow(packageName, callback)
+        if (pendingWindowRead != null) pendingWindowRead?.callback?.invoke("ABERTURA SUBSTITUÍDA POR NOVA SOLICITAÇÃO")
+        pendingWindowRead = PendingWindowRead(packageName, callback)
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             startActivity(launch)
+            resolvePendingWindowRead()
         } catch (error: Exception) {
-            cancelPendingWindowRead("ERRO AO ABRIR APLICATIVO: ${error.message}")
+            pendingWindowRead = null
+            callback("ERRO AO ABRIR APLICATIVO: ${error.message}")
         }
+    }
+
+    private fun resolvePendingWindowRead(): Boolean {
+        val pending = pendingWindowRead ?: return false
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != pending.packageName) return false
+        pendingWindowRead = null
+        pending.callback("APP_ABERTO_TELA_DETECTADA\\n${readScreen()}")
+        return true
+    }
+
+    private fun resolvePendingTextWait(): Boolean {
+        val pending = pendingTextWait ?: return false
+        val root = rootInActiveWindow ?: return false
+        val matched = if (pending.tap) tapTextInRoot(root, pending.query) else hasVisibleTextInRoot(root, pending.query)
+        if (matched) {
+            pendingTextWait = null
+            pending.callback(true)
+        }
+        return matched
+    }
+
+    private fun resolvePendingInputFocus(): Boolean {
+        if (pendingInputFocus == null) return false
+        val purpose = pendingInputFocusPurpose
+        if (!hasFocusedEditable(purpose)) focusInput(purpose)
+        if (!hasFocusedEditable(purpose)) return false
+        val callback = pendingInputFocus
+        pendingInputFocus = null
+        pendingInputFocusPurpose = ""
+        callback?.invoke(true)
+        return true
     }
     private fun openBrowserSearch(query: String, callback: (String) -> Unit) {
         val value = query.trim()
-        if (value.isEmpty() || value.length > 1000) { callback("ERRO: pesquisa vazia ou muito longa."); return }
+        if (value.isEmpty()) { callback("ERRO: pesquisa vazia ou muito longa."); return }
         val uri = Uri.parse("https://www.google.com/search?q=${Uri.encode(value)}")
         val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val target = intent.resolveActivity(packageManager)?.packageName
@@ -216,115 +251,83 @@ class NetworkAccessibilityService : AccessibilityService() {
             startActivity(intent)
             callback("PESQUISA_DISPARADA: navegador acionado. Continue pela tela assim que os elementos necessários surgirem nos eventos de Acessibilidade.")
         } catch (error: Exception) {
-            cancelPendingWindowRead("ERRO AO ABRIR PESQUISA NO NAVEGADOR: ${error.message}")
+            callback("ERRO AO ABRIR PESQUISA NO NAVEGADOR: ${error.message}")
         }
     }
 
-    private fun waitForPackageWindow(packageName: String, callback: (String) -> Unit, requireContentChange: Boolean = false) {
-        if (pendingWindowRead != null) { callback("ERRO: já existe uma abertura de aplicativo aguardando a tela."); return }
-        lateinit var timeout: Runnable
-        timeout = Runnable {
-            val pending = pendingWindowRead
-            if (pending != null && pending.callback === callback) {
-                pendingWindowRead = null
-                pending.callback("APP_NAO_DISPONIBILIZOU_JANELA: o Android não enviou uma janela acessível para o aplicativo dentro do prazo de segurança.\n${readScreen()}")
-            }
-        }
-        pendingWindowRead = PendingWindowRead(packageName, callback, timeout, requireContentChange)
-        // Sem timeout artificial: aguarda o evento real da janela, até o usuário cancelar.
-    }
-
-    private fun resolvePendingWindowRead(event: AccessibilityEvent? = null): Boolean {
-        val pending = pendingWindowRead ?: return false
-        if (pending.requireContentChange && event?.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return false
-        val root = rootInActiveWindow ?: return false
-        if (root.packageName?.toString() != pending.packageName) return false
-        pendingWindowRead = null
-        mainHandler.removeCallbacks(pending.timeout)
-        pending.callback("APP_ABERTO_TELA_DETECTADA\n${readScreen()}")
-        return true
-    }
-
-    private fun cancelPendingWindowRead(message: String) {
-        val pending = pendingWindowRead ?: return
-        pendingWindowRead = null
-        mainHandler.removeCallbacks(pending.timeout)
-        pending.callback(message)
-    }
-
-    private fun waitForVisibleText(query: String, tap: Boolean, callback: (Boolean) -> Unit, timeoutMs: Long = 20000L) {
+    private fun waitForVisibleText(query: String, tap: Boolean, callback: (Boolean) -> Unit, timeoutMs: Long = 0L) {
         val target = query.trim()
-        if (target.isEmpty() || target.length > 300 || pendingTextTap != null) {
+        if (target.isEmpty() || pendingTextWait != null) {
             callback(false)
             return
         }
-        val timeout = Runnable {
-            val pending = pendingTextTap
-            if (pending != null && pending.callback === callback) {
-                pendingTextTap = null
-                pending.callback(false)
-            }
+        val root = rootInActiveWindow
+        if (root != null && (if (tap) tapTextInRoot(root, target) else hasVisibleTextInRoot(root, target))) {
+            callback(true)
+            return
         }
-        pendingTextTap = PendingTextTap(target, callback, timeout, tap)
-        if (!resolvePendingTextTap()) { /* Mantém a ação pendente até o elemento surgir ou o usuário cancelar. */ }
+        // Fica inscrito nos eventos; não faz polling nem consome novas inferências.
+        pendingTextWait = PendingTextWait(target, tap, callback)
     }
 
     private fun cancelPendingActions(): Boolean {
         var cancelled = false
-        if (pendingWindowRead != null) {
-            cancelPendingWindowRead("EXECUÇÃO INTERROMPIDA PELO USUÁRIO")
-            cancelled = true
-        }
-        val pending = pendingTextTap
-        if (pending != null) {
-            pendingTextTap = null
-            mainHandler.removeCallbacks(pending.timeout)
-            pending.callback(false)
-            cancelled = true
-        }
-        val focus = pendingInputFocus
-        if (focus != null) {
-            pendingInputFocus = null
-            mainHandler.removeCallbacks(focus.timeout)
-            focus.callback(false)
+        pendingWindowRead?.let { pendingWindowRead = null; it.callback("EXECUÇÃO INTERROMPIDA PELO USUÁRIO"); cancelled = true }
+        pendingTextWait?.let { pendingTextWait = null; it.callback(false); cancelled = true }
+        pendingInputFocus?.let { pendingInputFocus = null; pendingInputFocusPurpose = ""; it(false); cancelled = true }
+        val popup = pendingSamsungPopup
+        if (popup != null) {
+            pendingSamsungPopup = null
             cancelled = true
         }
         return cancelled
     }
 
-
-    private fun waitForEditableFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 3000L) {
+    private fun waitForEditableFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 0L, purpose: String = "") {
+        if (hasFocusedEditable(purpose)) { callback(true); return }
+        focusInput(purpose)
+        if (hasFocusedEditable(purpose)) { callback(true); return }
         if (pendingInputFocus != null) { callback(false); return }
-        if (hasFocusedEditable()) { callback(true); return }
-        focusInput()
-        if (hasFocusedEditable()) { callback(true); return }
-        lateinit var timeout: Runnable
-        timeout = Runnable {
-            val pending = pendingInputFocus
-            if (pending != null && pending.callback === callback) {
-                pendingInputFocus = null
-                pending.callback(false)
-            }
-        }
-        pendingInputFocus = PendingInputFocus(callback, timeout)
-        // Mantém o foco pendente até o campo editável surgir ou o usuário cancelar.
+        // O foco é concluído pelo primeiro evento de Acessibilidade que o disponibilizar.
+        pendingInputFocusPurpose = purpose
+        pendingInputFocus = callback
     }
 
-    private fun resolvePendingInputFocus(): Boolean {
-        val pending = pendingInputFocus ?: return false
-        if (!hasFocusedEditable()) {
-            focusInput()
-            if (!hasFocusedEditable()) return false
-        }
-        pendingInputFocus = null
-        mainHandler.removeCallbacks(pending.timeout)
-        pending.callback(true)
-        return true
-    }
-
-    private fun hasFocusedEditable(): Boolean {
+    private fun hasFocusedEditable(purpose: String = ""): Boolean {
         val root = rootInActiveWindow ?: return false
-        return root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isEditable == true
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?.takeIf { it.isEditable && it.isVisibleToUser && it.isEnabled } ?: return false
+        return inputMatchesPurpose(focused, purpose)
+    }
+
+    private fun inputMatchesPurpose(node: AccessibilityNodeInfo, purpose: String): Boolean {
+        val intent = normalizedUiText(purpose)
+        if (intent.isBlank()) return true
+        val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString().orEmpty() else ""
+        val label = normalizedUiText(listOf(
+            hint, node.text?.toString().orEmpty(),
+            node.contentDescription?.toString().orEmpty(),
+            node.viewIdResourceName.orEmpty()
+        ).joinToString(" "))
+        val groups = listOf(
+            listOf("pesquisa", "pesquisar", "busca", "buscar", "search", "localizar", "procurar") to
+                listOf("search", "pesquisa", "pesquisar", "busca", "buscar", "query"),
+            listOf("mensagem", "message", "chat", "conversa") to
+                listOf("mensagem", "message", "chat", "conversa", "digite", "escreva"),
+            listOf("nome", "name", "contato", "contact", "destinatario") to
+                listOf("nome", "name", "contato", "contact", "destinatario"),
+            listOf("telefone", "phone", "celular", "numero") to
+                listOf("telefone", "phone", "celular", "numero"),
+            listOf("email", "e mail") to listOf("email", "e mail"),
+            listOf("endereco", "address") to listOf("endereco", "address"),
+            listOf("senha", "password") to listOf("senha", "password"),
+            listOf("usuario", "username", "login") to listOf("usuario", "username", "login"),
+        )
+        val aliases = groups.firstOrNull { group ->
+            group.first.any { intent.contains(it) }
+        }?.second ?: intent.split(Regex("\\s+")).filter { it.length > 2 }
+        return aliases.any { label.contains(it) } ||
+            intent.split(Regex("\\s+")).any { it.length > 2 && label.contains(it) }
     }
 
     private fun normalizedUiText(value: String): String =
@@ -368,8 +371,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         val targets = query.split('|').map { it.trim() }.filter { it.isNotEmpty() }
         if (targets.isEmpty()) return false
         fun find(node: AccessibilityNodeInfo, depth: Int): Boolean {
-            if (depth > 24) return false
-            if (node.isVisibleToUser && matchesWaitTarget(node, targets)) return true
+                        if (node.isVisibleToUser && matchesWaitTarget(node, targets)) return true
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
                 if (find(child, depth + 1)) return true
@@ -379,51 +381,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         return find(root, 0)
     }
 
-    private fun resolvePendingTextTap(): Boolean {
-        val pending = pendingTextTap ?: return false
-        val root = rootInActiveWindow ?: return false
-        val matched = if (pending.tap) tapTextInRoot(root, pending.query) else hasVisibleTextInRoot(root, pending.query)
-        if (matched) {
-            pendingTextTap = null
-            mainHandler.removeCallbacks(pending.timeout)
-            pending.callback(true)
-        }
-        return matched
-    }
 
-    override fun onInterrupt() {
-        cancelPendingWindowRead("ERRO: serviço de Acessibilidade foi interrompido.")
-        val pending = pendingTextTap
-        pendingTextTap = null
-        if (pending != null) {
-            mainHandler.removeCallbacks(pending.timeout)
-            pending.callback(false)
-        }
-        val focus = pendingInputFocus
-        pendingInputFocus = null
-        if (focus != null) {
-            mainHandler.removeCallbacks(focus.timeout)
-            focus.callback(false)
-        }
-    }
-
-    override fun onDestroy() {
-        cancelPendingWindowRead("ERRO: serviço de Acessibilidade foi encerrado.")
-        val pending = pendingTextTap
-        pendingTextTap = null
-        if (pending != null) {
-            mainHandler.removeCallbacks(pending.timeout)
-            pending.callback(false)
-        }
-        val focus = pendingInputFocus
-        pendingInputFocus = null
-        if (focus != null) {
-            mainHandler.removeCallbacks(focus.timeout)
-            focus.callback(false)
-        }
-        if (active === this) active = null
-        super.onDestroy()
-    }
 
     private fun number(args: Map<String, Any?>, key: String, fallback: Float = 0f): Float =
         (args[key] as? Number)?.toFloat() ?: fallback
@@ -434,8 +392,7 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun gesturePath(points: List<Pair<Float, Float>>, duration: Long): Boolean {
         require(points.size >= 2) { "Um gesto precisa de pelo menos dois pontos." }
-        require(points.size <= 100) { "O caminho do gesto excede 100 pontos." }
-        val metrics = resources.displayMetrics
+                val metrics = resources.displayMetrics
         require(points.all { (x, y) -> x >= 0f && y >= 0f && x < metrics.widthPixels && y < metrics.heightPixels }) {
             "O gesto contém coordenadas fora da tela."
         }
@@ -444,7 +401,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             points.drop(1).forEach { (x, y) -> lineTo(x, y) }
             if (points.distinct().size == 1) lineTo(points.first().first + 0.1f, points.first().second + 0.1f)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0, duration.coerceIn(50, 10000))
+        val stroke = GestureDescription.StrokeDescription(path, 0, duration)
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : AccessibilityService.GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) { super.onCompleted(gestureDescription) }
             override fun onCancelled(gestureDescription: GestureDescription?) { super.onCancelled(gestureDescription) }
@@ -464,9 +421,6 @@ class NetworkAccessibilityService : AccessibilityService() {
     private fun perform(action: String, args: Map<String, Any?>): Any {
         return when (action) {
             "phone_screen_read" -> readScreen()
-            "phone_ui_index" -> UiIndex(rootInActiveWindow).summary()
-            "phone_execute_batch" -> { if (!featureFlag("FF_BATCH")) throw IllegalStateException("FF_BATCH está desligada."); executeBatch(args) }
-            "phone_set_perf_flags" -> setPerformanceFlags(args)
             "phone_list_apps" -> listApps()
             "phone_tap" -> gesture(number(args, "x"), number(args, "y"), number(args, "x"), number(args, "y"), 90)
             "phone_double_tap" -> doubleTap(number(args, "x"), number(args, "y"))
@@ -494,7 +448,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             }
             "phone_edit_action" -> editFocusedText(args["operation"]?.toString() ?: "")
             "phone_key" -> pressKey(args["key"]?.toString() ?: "")
-            "phone_focus_input" -> focusInput()
+            "phone_focus_input" -> focusInput(args["purpose"]?.toString() ?: args["query"]?.toString() ?: "")
             "phone_type_text" -> typeText(args["text"]?.toString() ?: "")
             "phone_press_back" -> performGlobalAction(GLOBAL_ACTION_BACK)
             "phone_home" -> performGlobalAction(GLOBAL_ACTION_HOME)
@@ -523,7 +477,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             .map { it.activityInfo.applicationInfo to it.activityInfo.packageName }
             .distinctBy { it.second }
             .sortedBy { it.first.loadLabel(packageManager).toString().lowercase() }
-        return apps.take(250).joinToString("\n") { (info, packageName) ->
+        return apps.joinToString("\n") { (info, packageName) ->
             "${info.loadLabel(packageManager)} | $packageName"
         }.ifEmpty { "Nenhum aplicativo inicializável foi encontrado." }
     }
@@ -566,160 +520,13 @@ class NetworkAccessibilityService : AccessibilityService() {
         mainHandler.post(task)
     }
 
-    private fun featureFlag(name: String): Boolean =
-        getSharedPreferences("network_perf_flags", MODE_PRIVATE).getBoolean(name, false)
 
     private fun readScreen(): String {
-        if (!featureFlag("FF_INDEX")) return readScreenLegacy()
-        val root = rootInActiveWindow ?: return "A janela atual não disponibilizou elementos para acessibilidade.\\nNODE_COUNT_RAW: 0\\nNODE_COUNT_FILTERED: 0"
+        val root = rootInActiveWindow
+            ?: return "A janela atual não disponibilizou elementos para leitura.\\nNODE_COUNT_RAW: 0\\nNODE_COUNT_FILTERED: 0"
         return UiIndex(root).summary()
     }
 
-    private fun readScreenLegacy(): String {
-        val root = rootInActiveWindow ?: return "A janela atual não disponibilizou elementos para acessibilidade."
-        val output = StringBuilder()
-        output.append("APP: ").append(root.packageName ?: "desconhecido").append('\n')
-        var count = 0
-        fun walk(node: AccessibilityNodeInfo, depth: Int) {
-            if (count >= 120 || depth > 18) return
-            val text = node.text?.toString()?.trim().orEmpty()
-            val description = node.contentDescription?.toString()?.trim().orEmpty()
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
-            if ((text.isNotEmpty() || description.isNotEmpty() || node.isClickable || node.isEditable || node.isScrollable) && !bounds.isEmpty) {
-                output.append("ELEMENTO ").append(count + 1)
-                    .append(" texto=").append(text.take(240))
-                    .append(" descrição=").append(description.take(160))
-                    .append(" classe=").append(node.className ?: "")
-                    .append(" hint=").append(if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString()?.take(120).orEmpty() else "")
-                    .append(" id=").append(node.viewIdResourceName?.take(120).orEmpty())
-                    .append(" bounds=").append(bounds.left).append(',').append(bounds.top)
-                    .append(',').append(bounds.right).append(',').append(bounds.bottom)
-                     .append(" clicável=").append(node.isClickable)
-                    .append(" rolável=").append(node.isScrollable)
-                    .append(" editável=").append(node.isEditable)
-                    .append('\n')
-                count++
-            }
-            for (i in 0 until node.childCount) {
-                val child = node.getChild(i) ?: continue
-                walk(child, depth + 1)
-            }
-        }
-        walk(root, 0)
-        if (count == 0) output.append("Nenhum texto/elemento acessível exposto pelo app atual.")
-        return output.toString().take(16000)
-    }
-
-
-    private fun setPerformanceFlags(args: Map<String, Any?>): Map<String, Any?> {
-        val prefs = getSharedPreferences("network_perf_flags", MODE_PRIVATE)
-        val editor = prefs.edit()
-        listOf("FF_INDEX", "FF_BATCH").forEach { key ->
-            (args[key] as? Boolean)?.let { editor.putBoolean(key, it) }
-        }
-        editor.apply()
-        return mapOf("FF_INDEX" to prefs.getBoolean("FF_INDEX", false), "FF_BATCH" to prefs.getBoolean("FF_BATCH", false))
-    }
-
-    // Lotes pequenos executados na thread do AccessibilityService.
-    // Cada passo reconstrói o índice e resolve o seletor contra a árvore viva.
-    private fun executeBatch(args: Map<String, Any?>): Map<String, Any?> {
-        val steps = args["steps"] as? List<*> ?: throw IllegalArgumentException("steps precisa ser uma lista.")
-        require(steps.isNotEmpty() && steps.size <= 6) { "O lote deve conter de 1 a 6 passos." }
-        val completed = mutableListOf<String>()
-        for ((position, raw) in steps.withIndex()) {
-            val step = raw as? Map<*, *> ?: return mapOf("ok" to false, "step" to position, "reason" to "invalid_step", "completed" to completed)
-            val current = UiIndex(rootInActiveWindow)
-            if (!UiAssert.all(current, parseAssertions(step["before"]))) return mapOf("ok" to false, "step" to position, "reason" to "before_assertion", "completed" to completed, "package" to current.packageName)
-            val action = step["action"] as? Map<*, *> ?: return mapOf("ok" to false, "step" to position, "reason" to "invalid_action", "completed" to completed)
-            if (!performIndexedAction(action)) return mapOf("ok" to false, "step" to position, "reason" to "perform_failed_or_ambiguous", "completed" to completed)
-            val after = parseAssertions(step["after"])
-            if (after.isNotEmpty() && !UiAssert.all(UiIndex(rootInActiveWindow), after)) return mapOf("ok" to false, "step" to position, "reason" to "after_assertion", "completed" to completed)
-            completed += (step["label"] as? String)?.take(100) ?: "step_$position"
-        }
-        return mapOf("ok" to true, "completed" to completed, "package" to rootInActiveWindow?.packageName?.toString())
-    }
-
-    private fun parseSelector(raw: Any?): UiSelector {
-        val m = raw as? Map<*, *> ?: throw IllegalArgumentException("selector inválido.")
-        return UiSelector(
-            cls = m["cls"] as? String ?: "",
-            rid = m["rid"] as? String,
-            label = m["label"] as? String,
-            bounds = Rect((m["left"] as? Number)?.toInt() ?: 0, (m["top"] as? Number)?.toInt() ?: 0, (m["right"] as? Number)?.toInt() ?: 0, (m["bottom"] as? Number)?.toInt() ?: 0)
-        )
-    }
-
-    private fun parseAssertions(raw: Any?): List<UiAssertion> {
-        val list = raw as? List<*> ?: return emptyList()
-        return list.map { item ->
-            val m = item as? Map<*, *> ?: throw IllegalArgumentException("assertion inválida.")
-            when (m["kind"] as? String) {
-                "pkg" -> UiAssertion.PackageIs(m["value"]?.toString().orEmpty())
-                "text" -> UiAssertion.TextContains(m["value"]?.toString().orEmpty())
-                "editable" -> UiAssertion.EditableExists(m["value"] as? Boolean ?: false)
-                "exists" -> UiAssertion.ElementExists(parseSelector(m["selector"]))
-                "absent" -> UiAssertion.ElementAbsent(parseSelector(m["selector"]))
-                else -> throw IllegalArgumentException("Tipo de asserção desconhecido.")
-            }
-        }
-    }
-
-    private fun performIndexedAction(action: Map<*, *>): Boolean {
-        return when (action["type"] as? String) {
-            "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
-            "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
-            "open" -> {
-                val pkg = action["package"] as? String ?: return false
-                val launch = packageManager.getLaunchIntentForPackage(pkg) ?: return false
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(launch)
-                true
-            }
-            "tap", "type", "scroll" -> {
-                val selector = parseSelector(action["selector"])
-                val root = rootInActiveWindow ?: return false
-                val (element, ambiguity) = UiIndex(root).resolve(selector)
-                if (element == null || ambiguity != 1) return false
-                val node = findIndexedNode(root, element) ?: return false
-                when (action["type"] as String) {
-                    "tap" -> {
-                        var target: AccessibilityNodeInfo? = node
-                        var depth = 0
-                        while (target != null && depth++ < 12 && !target.isClickable) target = target.parent
-                        target?.takeIf { it.isEnabled && it.isVisibleToUser }?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
-                    }
-                    "type" -> {
-                        if (!node.isEditable || !node.isEnabled || !node.isVisibleToUser) return false
-                        val value = action["value"]?.toString() ?: ""
-                        require(value.length <= 5000) { "Texto excede 5000 caracteres." }
-                        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                        node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) })
-                    }
-                    else -> {
-                        if (!node.isScrollable) return false
-                        val forward = (action["direction"] as? String ?: "down").lowercase() in listOf("down", "forward")
-                        node.performAction(if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
-                    }
-                }
-            }
-            else -> false
-        }
-    }
-
-    private fun findIndexedNode(root: AccessibilityNodeInfo, element: UiElement, depth: Int = 0): AccessibilityNodeInfo? {
-        if (depth > 6) return null
-        val bounds = Rect().also { root.getBoundsInScreen(it) }
-        val rid = root.viewIdResourceName?.substringAfterLast('/')
-        val label = root.text?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: root.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        if (bounds == element.bounds && root.className?.toString().orEmpty() == element.cls && (element.rid == null || rid == element.rid) && (element.label == null || label == element.label)) return root
-        for (i in 0 until root.childCount) {
-            val child = root.getChild(i) ?: continue
-            findIndexedNode(child, element, depth + 1)?.let { return it }
-        }
-        return null
-    }
     private fun scroll(direction: String): Boolean {
         val forward = when (direction.lowercase()) {
             "down", "forward" -> true
@@ -729,8 +536,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return false
         val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Rect>>()
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 24) return
-            if (node.isScrollable) {
+                        if (node.isScrollable) {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
                 if (!bounds.isEmpty) candidates += node to bounds
@@ -763,7 +569,7 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun tapText(query: String): Boolean {
         val target = query.trim()
-        if (target.isEmpty() || target.length > 300) {
+        if (target.isEmpty()) {
             throw IllegalArgumentException("Texto-alvo vazio ou acima de 300 caracteres.")
         }
         val root = rootInActiveWindow ?: return false
@@ -806,8 +612,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         // Collapse them by their actual clickable ancestor before deciding ambiguity.
         val candidatesByAction = linkedMapOf<String, TapCandidate>()
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 24) return
-            val rawText = node.text?.toString().orEmpty()
+                        val rawText = node.text?.toString().orEmpty()
             val description = node.contentDescription?.toString().orEmpty()
             val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString().orEmpty() else ""
             val placeholderText = if (node.isEditable &&
@@ -908,7 +713,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             bounds.exactCenterX(), bounds.exactCenterY(), 90)
     }
 
-    private fun focusInput(): Boolean {
+    private fun focusInput(purpose: String = ""): Boolean {
         val root = rootInActiveWindow ?: return false
         fun currentFocusedEditable(): AccessibilityNodeInfo? {
             val currentRoot = rootInActiveWindow ?: return null
@@ -916,15 +721,58 @@ class NetworkAccessibilityService : AccessibilityService() {
             return currentRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?.takeIf { it.isEditable && it.isVisibleToUser && it.isEnabled }
         }
-        if (currentFocusedEditable() != null) return true
+        val intent = normalizedUiText(purpose)
+        val wantsSearch = Regex("\\b(pesquisa|pesquisar|busca|buscar|search|localizar|procurar)\\b").containsMatchIn(intent)
+        val wantsMessage = Regex("\\b(mensagem|message|chat|conversa)\\b").containsMatchIn(intent)
+        val aliases = when {
+            wantsSearch -> listOf("search", "pesquisa", "pesquisar", "busca", "buscar", "query")
+            wantsMessage -> listOf("mensagem", "message", "chat", "conversa", "digite", "escreva")
+            Regex("\\b(nome|name|contato|contact|destinatario)\\b").containsMatchIn(intent) ->
+                listOf("nome", "name", "contato", "contact", "destinatario")
+            Regex("\\b(telefone|phone|celular|numero)\\b").containsMatchIn(intent) ->
+                listOf("telefone", "phone", "celular", "numero")
+            Regex("\\b(email|e mail)\\b").containsMatchIn(intent) -> listOf("email", "e mail")
+            Regex("\\b(endereco|address)\\b").containsMatchIn(intent) -> listOf("endereco", "address")
+            Regex("\\b(senha|password)\\b").containsMatchIn(intent) -> listOf("senha", "password")
+            Regex("\\b(usuario|username|login)\\b").containsMatchIn(intent) -> listOf("usuario", "username", "login")
+            else -> intent.split(Regex("\\s+")).filter { it.length > 2 }
+        }
+        fun semanticMatch(label: String): Boolean =
+            aliases.any { alias -> label.contains(alias) }
+        val current = currentFocusedEditable()
+        if (current != null) {
+            if (inputMatchesPurpose(current, purpose)) return true
+        }
 
-        val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Rect>>()
+        val candidates = mutableListOf<Triple<AccessibilityNodeInfo, Rect, Int>>()
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 24) return
-            if (node.isVisibleToUser && node.isEnabled && node.isEditable) {
+                        if (node.isVisibleToUser && node.isEnabled && node.isEditable) {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
-                if (!bounds.isEmpty) candidates += node to bounds
+                if (!bounds.isEmpty) {
+                    val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString().orEmpty() else ""
+                    val label = normalizedUiText(listOf(
+                        hint, node.text?.toString().orEmpty(),
+                        node.contentDescription?.toString().orEmpty(),
+                        node.viewIdResourceName.orEmpty()
+                    ).joinToString(" "))
+                    var score = 0
+                    if (semanticMatch(label)) score += 100
+                    if (intent.isNotBlank()) {
+                        val matchingTokens = intent.split(Regex("\\s+"))
+                            .count { token -> token.length > 2 && label.contains(token) }
+                        score += matchingTokens * 25
+                    }
+                    if (wantsSearch && node.inputType and 0x0000000f == 1) score += 5
+                    if (wantsMessage && node.inputType and 0x0000000f == 1) score += 5
+                    if (hint.isNotBlank()) score += 10
+                    if (node.isFocused) score += 5
+                    // Favor a usable, substantial field; do not blindly select the
+                    // bottom-most editable control when several unrelated fields exist.
+                    score += (bounds.width().coerceAtMost(1200) / 120)
+                    score += if (bounds.height() >= 36) 5 else 0
+                    candidates += Triple(node, bounds, score)
+                }
             }
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
@@ -932,19 +780,21 @@ class NetworkAccessibilityService : AccessibilityService() {
             }
         }
         collect(root, 0)
-        for ((node, _) in candidates.sortedByDescending { it.second.bottom }) {
-            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            if (currentFocusedEditable() != null) return true
-        }
-        // A ação de clique pode abrir o teclado e gerar um evento depois.
-        // Nunca declare foco só porque ACTION_CLICK/ACTION_FOCUS retornou true.
-        return currentFocusedEditable() != null
+        if (candidates.isEmpty()) return false
+        val ranked = candidates.sortedByDescending { it.third }
+        val selected = ranked.first()
+        // If intent is specific and multiple fields exist, require semantic evidence
+        // rather than focusing an arbitrary password/name/message field.
+        if (intent.isNotBlank() && selected.third < 20) return false
+        val node = selected.first
+        if (!node.refresh() || !node.isVisibleToUser || !node.isEnabled || !node.isEditable) return false
+        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        return currentFocusedEditable()?.let { inputMatchesPurpose(it, purpose) } ?: false
     }
 
     private fun typeText(text: String): Boolean {
-        if (text.length > 5000) throw IllegalArgumentException("Texto excede 5000 caracteres.")
-        val root = rootInActiveWindow ?: throw IllegalStateException("Nenhuma janela Android está ativa.")
+                val root = rootInActiveWindow ?: throw IllegalStateException("Nenhuma janela Android está ativa.")
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("NETWORK", text))
@@ -992,6 +842,50 @@ class NetworkAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun clickImeActionButton(): Boolean {
+        val actionLabels = setOf(
+            "search", "pesquisar", "buscar", "go", "ir", "enter",
+            "done", "concluido", "concluir", "send", "enviar"
+        )
+        val inputRoots = mutableListOf<AccessibilityNodeInfo>()
+        try {
+            for (window in windows) {
+                if (window.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+                try { window.root?.let { inputRoots += it } } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+        if (inputRoots.isEmpty()) {
+            try { rootInActiveWindow?.let { inputRoots += it } } catch (_: Exception) {}
+        }
+        for (root in inputRoots) {
+            fun visit(node: AccessibilityNodeInfo, depth: Int): Boolean {
+                if (depth > 32) return false
+                val label = normalizedUiText(listOf(
+                    node.text?.toString().orEmpty(),
+                    node.contentDescription?.toString().orEmpty(),
+                    node.viewIdResourceName.orEmpty()
+                ).joinToString(" "))
+                val matches = actionLabels.any { label == it || label.endsWith(" " + it) }
+                if (matches && node.isVisibleToUser && node.isEnabled) {
+                    var candidate: AccessibilityNodeInfo? = node
+                    var level = 0
+                    while (candidate != null && level++ < 12) {
+                        if (candidate.isVisibleToUser && candidate.isEnabled && candidate.isClickable &&
+                            candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                        candidate = candidate.parent
+                    }
+                }
+                for (index in 0 until node.childCount) {
+                    val child = node.getChild(index) ?: continue
+                    if (visit(child, depth + 1)) return true
+                }
+                return false
+            }
+            if (visit(root, 0)) return true
+        }
+        return false
+    }
+
     private fun pressKey(key: String): Boolean {
         val normalized = key.trim().lowercase().replace("-", "_")
         when (normalized) {
@@ -1011,7 +905,10 @@ class NetworkAccessibilityService : AccessibilityService() {
         val parts = normalized.split("+").filter { it.isNotBlank() }
         val keyName = parts.lastOrNull() ?: throw IllegalArgumentException("Tecla vazia.")
         val modifiers = parts.dropLast(1)
-        if (keyName == "enter" || keyName == "return") throw IllegalStateException("Use o botão visível de enviar/pesquisar do aplicativo.")
+        if (keyName == "enter" || keyName == "return") {
+            if (clickImeActionButton()) return true
+            throw IllegalStateException("O teclado Android não expôs uma tecla de ação acessível (Pesquisar/Ir/Concluir/Enviar).")
+        }
         if (keyName == "escape" || keyName == "esc") return performGlobalAction(GLOBAL_ACTION_BACK)
         if (keyName == "delete" || keyName == "backspace") {
             val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
@@ -1089,15 +986,15 @@ class NetworkAccessibilityService : AccessibilityService() {
         val output = StringBuilder("APP: " + packageName + "\nJANELA: independente\n")
         var count = 0
         fun walk(node: AccessibilityNodeInfo, depth: Int) {
-            if (count >= 160 || depth > 22) return
+            
             val text = node.text?.toString()?.trim().orEmpty()
             val description = node.contentDescription?.toString()?.trim().orEmpty()
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
             if ((text.isNotEmpty() || description.isNotEmpty() || node.isClickable || node.isEditable || node.isScrollable) && !bounds.isEmpty) {
                 output.append("ELEMENTO ").append(count + 1)
-                    .append(" texto=").append(text.take(240))
-                    .append(" descrição=").append(description.take(160))
+                    .append(" texto=").append(text)
+                    .append(" descrição=").append(description)
                     .append(" classe=").append(node.className ?: "")
                     .append(" bounds=").append(bounds.left).append(',').append(bounds.top)
                     .append(',').append(bounds.right).append(',').append(bounds.bottom)
@@ -1113,25 +1010,23 @@ class NetworkAccessibilityService : AccessibilityService() {
         }
         walk(root, 0)
         if (count == 0) output.append("O aplicativo não expôs elementos acessíveis nesta janela.")
-        return output.toString().take(20000)
+        return output.toString()
     }
 
     private fun tapAppWindowText(packageName: String, text: String, windowId: Int? = null): Boolean {
         val root = appWindowRoot(packageName, windowId)
             ?: throw IllegalStateException("Janela independente não encontrada para " + packageName + ".")
         val target = text.trim()
-        if (target.isEmpty() || target.length > 300) throw IllegalArgumentException("Texto-alvo inválido.")
+        if (target.isEmpty()) throw IllegalArgumentException("Texto-alvo inválido.")
         return tapTextInRoot(root, target, allowScreenGesture = false)
     }
 
     private fun typeAppWindowText(packageName: String, text: String, windowId: Int? = null): Boolean {
-        if (text.length > 5000) throw IllegalArgumentException("Texto excede 5000 caracteres.")
-        val root = appWindowRoot(packageName, windowId)
+                val root = appWindowRoot(packageName, windowId)
             ?: throw IllegalStateException("Janela independente não encontrada para " + packageName + ".")
         val targets = mutableListOf<AccessibilityNodeInfo>()
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 24) return
-            if (node.isVisibleToUser && node.isEnabled && node.isEditable) targets += node
+                        if (node.isVisibleToUser && node.isEnabled && node.isEditable) targets += node
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
                 collect(child, depth + 1)
@@ -1160,8 +1055,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             ?: throw IllegalStateException("Janela independente não encontrada para " + packageName + ".")
         val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Rect>>()
         fun collect(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 24) return
-            if (node.isVisibleToUser && node.isScrollable) {
+                        if (node.isVisibleToUser && node.isScrollable) {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
                 if (!bounds.isEmpty) candidates += node to bounds
@@ -1234,7 +1128,6 @@ class NetworkAccessibilityService : AccessibilityService() {
         val opened = independentAppWindows().any { it.first == pending.packageName }
         if (opened) {
             pendingSamsungPopup = null
-            mainHandler.removeCallbacks(pending.timeout)
             return
         }
         val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return
@@ -1244,6 +1137,8 @@ class NetworkAccessibilityService : AccessibilityService() {
                 // Recent Apps must be visible before tapping the app icon; never tap the
                 // foreground app itself as a fallback if One UI did not open Recents.
                 if (currentPackage == pending.packageName || currentPackage.isBlank()) return
+                val recentsPackages = setOf("com.sec.android.app.launcher", "com.android.launcher3", "com.google.android.apps.nexuslauncher", "com.android.systemui")
+                if (currentPackage !in recentsPackages) return
                 if (tapTextInRoot(root, pending.appLabel, allowScreenGesture = false)) {
                     pending.stage = 1
                 }
@@ -1269,9 +1164,6 @@ class NetworkAccessibilityService : AccessibilityService() {
         if (openWindows.any { it.first == packageName }) {
             return "JANELA_JA_ABERTA: $packageName já possui uma janela independente acessível. Reutilize phone_window_list e phone_window_read."
         }
-        if (openWindows.size >= 5) {
-            return "LIMITE_JANELAS_ATINGIDO: já existem 5 janelas independentes abertas. Não abri $packageName; feche uma janela antes de abrir outra."
-        }
         val launch = packageManager.getLaunchIntentForPackage(packageName)
             ?: return "ERRO: aplicativo não instalado ou sem atividade inicializável: $packageName"
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1280,13 +1172,10 @@ class NetworkAccessibilityService : AccessibilityService() {
             // launchBounds/freeform flags do not reliably invoke Samsung's native pop-up UI.
             if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
                 val appLabel = packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
-                pendingSamsungPopup?.let { mainHandler.removeCallbacks(it.timeout) }
-                lateinit var timeout: Runnable
-                timeout = Runnable {
-                    if (pendingSamsungPopup?.packageName == packageName) pendingSamsungPopup = null
-                }
-                pendingSamsungPopup = PendingSamsungPopup(packageName, appLabel, 0, timeout)
-                // Sem expiração artificial do fluxo pop-up; o estado é resolvido pelos eventos da interface.
+                        // A sequência é conduzida pelos eventos de Acessibilidade, sem
+                // timeout artificial. Não há espera pelo carregamento visual completo.
+                pendingSamsungPopup = PendingSamsungPopup(packageName, appLabel, 0)
+                // Os eventos conduzem a sequência; a expiração impede toques obsoletos.
                 startActivity(launch)
                 if (active === this && pendingSamsungPopup?.packageName == packageName) {
                     performGlobalAction(GLOBAL_ACTION_RECENTS)
