@@ -512,7 +512,6 @@ class ToolAgentService {
     required List<Map<String,dynamic>> tools,
     required void Function(String) onTextChunk,
     required void Function(String) onProgress,
-    bool usedFreeFallback = false,
   }) async {
     // Nunca encaminhe silenciosamente conversas, arquivos ou dados do usuário
     // para um provedor terceiro que não foi escolhido nas configurações.
@@ -556,16 +555,6 @@ class ToolAgentService {
       final transientHttpError = status == 408 || status == 425 ||
           status == 429 || status == 500 || status == 502 ||
           status == 503 || status == 504;
-      if (status == 429 && endpoint.contains('ai-gateway.kilo.ai') &&
-          model != 'kilo-auto/free' && !usedFreeFallback) {
-        onProgress('Modelo atingiu limite; mudando automaticamente para o roteador de modelos gratuitos…');
-        if (_stopped) throw StateError('Execução interrompida pelo usuário.');
-        return _streamTurnWithRetry(
-          endpoint: endpoint, model: 'kilo-auto/free', token: token,
-          messages: messages, tools: tools, onTextChunk: onTextChunk,
-          onProgress: onProgress, usedFreeFallback: true,
-        );
-      }
       if (transientNetworkError || transientHttpError) {
         // Não há backoff criado pelo aplicativo: falhas de conexão reconectam
         // imediatamente. HTTP 429 respeita apenas o Retry-After do provedor.
@@ -1694,10 +1683,38 @@ class ToolAgentService {
       onProgress('Raciocinando');
       final inferenceLatency = Stopwatch()..start();
       _audit.record('model_inference_started', {'round':inferenceRounds,'model':model,'endpointHost':Uri.tryParse(endpoint)?.host ?? '', 'messageCount':messages.length,'toolCount':availableTools.length,'promptChars':messages.fold<int>(0,(sum,m)=>sum+(m['content']?.toString().length ?? 0))});
-      final message = await _streamTurnWithRetry(
-        endpoint:endpoint,model:model,token:token,messages:messages,
-        tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
-      );
+      Map<String,dynamic> message;
+      try {
+        message = await _streamTurnWithRetry(
+          endpoint:endpoint,model:model,token:token,messages:messages,
+          tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
+        );
+      } catch (error) {
+        final detail = error.toString();
+        if (RegExp(r'IA HTTP 429|HTTP 429|limite de requisições', caseSensitive:false).hasMatch(detail)) {
+          // A cota do provedor não pode ser contornada pela aplicação. Preserve
+          // o histórico e o ponto atual para que o usuário retome sem reexecutar
+          // ações já concluídas nem gerar novas chamadas em loop.
+          await _saveCheckpoint(
+            prompt, messages,
+            phase:'provider_rate_limited',
+            inferenceRounds:inferenceRounds,
+          );
+          await _markCheckpointPaused();
+          await _screenSubscription?.cancel();
+          _screenSubscription = null;
+          try { await _audit.finishSession(status:'paused',error:detail); } catch (_) {}
+          try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
+          AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
+          throw StateError(
+            'O provedor atingiu o limite de chamadas (HTTP 429). '
+            'A missão e o histórico foram preservados para retomada; '
+            'nenhuma ação concluída será repetida automaticamente. '
+            'Aguarde a liberação da cota ou configure outro provedor/modelo.',
+          );
+        }
+        rethrow;
+      }
       _audit.record('model_inference_finished', {'round':inferenceRounds,'durationMs':inferenceLatency.elapsedMilliseconds,'responseChars':message['content']?.toString().length ?? 0,'toolCalls':((message['tool_calls'] as List?) ?? const []).length,'usage':message['usage']});
       _audit.record('assistant_decision', {'round':inferenceRounds,'visibleContent':message['content']?.toString() ?? '', 'toolNames':((message['tool_calls'] as List?) ?? const []).map((raw) { try { return Map<String,dynamic>.from(Map<String,dynamic>.from(raw as Map)['function'] as Map)['name']?.toString() ?? 'unknown'; } catch (_) { return 'unknown'; } }).toList()});
       // O checkpoint será gravado uma vez com a resposta do modelo; evita serializar
