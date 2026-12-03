@@ -465,8 +465,8 @@ class ToolAgentService {
         final body = await response.stream.bytesToString();
         final retryAfter = response.headers['retry-after'];
         final requestId = response.headers['x-request-id'];
-        final retryHint = retryAfter == null ? '' : ' Retry-After: $retryAfter.';
-        final requestHint = requestId == null ? '' : ' ID da solicitação: $requestId.';
+        final retryHint = retryAfter == null ? '' : '\nRetry-After: $retryAfter\n';
+        final requestHint = requestId == null ? '' : 'ID da solicitação: $requestId.';
         throw HttpException('IA HTTP '+response.statusCode.toString()+': '+body+retryHint+requestHint);
       }
       final contentType = response.headers['content-type'] ?? '';
@@ -520,6 +520,31 @@ class ToolAgentService {
     }
   }
 
+  bool _isTransientAiError(Object error) {
+    final errorText = error.toString();
+    final match = RegExp(r'HTTP\s+(\d{3})', caseSensitive:false).firstMatch(errorText);
+    final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
+    final lowerError = errorText.toLowerCase();
+    final networkFailure = error is TimeoutException ||
+        error is SocketException || error is http.ClientException ||
+        error is HandshakeException || error is TlsException ||
+        lowerError.contains('connection closed') ||
+        lowerError.contains('connection reset') ||
+        lowerError.contains('broken pipe') ||
+        lowerError.contains('unexpected eof') ||
+        lowerError.contains('stream was closed') ||
+        lowerError.contains('failed host lookup') ||
+        lowerError.contains('network is unreachable');
+    final permanentQuotaError = status == 503 &&
+        (lowerError.contains('insufficient balance') ||
+         lowerError.contains('credit') || lowerError.contains('trial') ||
+         lowerError.contains('plan') || lowerError.contains('quota exhausted'));
+    final transientHttpError = !permanentQuotaError &&
+        (status == 408 || status == 425 || status == 429 ||
+         status == 500 || status == 502 || status == 503 || status == 504);
+    return networkFailure || transientHttpError;
+  }
+
   Duration _aiRetryDelay(Object error, int retryCount) {
     // Respeita Retry-After (segundos ou data HTTP) para não agravar 429/503.
     final header = RegExp(r'Retry-After:\s*([^\r\n]+)', caseSensitive:false)
@@ -571,28 +596,10 @@ class ToolAgentService {
       } catch (error) {
         if (_stopped) rethrow;
         final errorText = error.toString();
-        final match = RegExp(r'HTTP\s+(\d{3})', caseSensitive:false).firstMatch(errorText);
+        final match = RegExp(r'HTTP\\s+(\\d{3})', caseSensitive:false).firstMatch(errorText);
         final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
         final lowerError = errorText.toLowerCase();
-        final transientNetworkError = error is TimeoutException ||
-            error is SocketException || error is http.ClientException ||
-            error is HandshakeException || error is TlsException ||
-            lowerError.contains('connection closed') ||
-            lowerError.contains('connection reset') ||
-            lowerError.contains('broken pipe') ||
-            lowerError.contains('unexpected eof') ||
-            lowerError.contains('stream was closed') ||
-            lowerError.contains('bad state') ||
-            lowerError.contains('failed host lookup') ||
-            lowerError.contains('network is unreachable');
-        final permanentQuotaError = status == 503 &&
-            (lowerError.contains('insufficient balance') ||
-             lowerError.contains('credit') || lowerError.contains('trial') ||
-             lowerError.contains('plan') || lowerError.contains('quota exhausted'));
-        final transientHttpError = !permanentQuotaError &&
-            (status == 408 || status == 425 || status == 429 ||
-             status == 500 || status == 502 || status == 503 || status == 504);
-        if (transientNetworkError || transientHttpError) {
+        if (_isTransientAiError(error)) {
           final previousClient = _sessionClient;
           _sessionClient = http.Client();
           if (identical(_activeClient, previousClient)) _activeClient = null;
@@ -1315,28 +1322,45 @@ class ToolAgentService {
     onProgress('Consultando ${profiles.length} especialistas em paralelo');
     final results = await Future.wait(profiles.map((profile) async {
       final specialist = profile!;
-      final client = http.Client();
-      _specialistClients.add(client);
       final elapsed = Stopwatch()..start();
-      try {
-        final specialistMessages = [
-          {'role':'system','content':'Você é o especialista ${specialist.name}. ${specialist.guidance}\nAnalise somente a tarefa e o contexto fornecidos. Não execute ferramentas, não invente verificações e não assuma controle do usuário. Retorne riscos, fatos que precisam ser validados e uma recomendação objetiva em português.'},
-          {'role':'user','content':'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n${context.length > 12000 ? context.substring(0,12000) : context}'},
-        ];
-        // Especialistas usam o provedor configurado pelo usuário. Não percorra
-        // provedores públicos em cascata: isso triplica a latência e pode enviar
-        // contexto privado a serviços que não foram configurados.
-        final response = await _streamTurn(
-          endpoint:endpoint,model:model,token:token,
-          messages:specialistMessages,tools:const [],onTextChunk:(_) {},requestClient:client,
-        );
-        return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'analysis':response['content']?.toString() ?? ''};
-      } catch (error) {
-        return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'error':error.toString()};
-      } finally {
-        AgentPerformanceMetrics.record('specialist.${specialist.domain}', elapsed.elapsed);
-        _specialistClients.remove(client);
-        client.close();
+      var retryCount = 0;
+      while (true) {
+        final client = http.Client();
+        _specialistClients.add(client);
+        Map<String,dynamic>? response;
+        Object? failure;
+        try {
+          final specialistMessages = [
+            {'role':'system','content':'Você é o especialista \${specialist.name}. \${specialist.guidance}\nAnalise somente a tarefa e o contexto fornecidos. Não execute ferramentas, não invente verificações e não assuma controle do usuário. Retorne riscos, fatos que precisam ser validados e uma recomendação objetiva em português.'},
+            {'role':'user','content':'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n\${context.length > 12000 ? context.substring(0,12000) : context}'},
+          ];
+          response = await _streamTurn(
+            endpoint:endpoint,model:model,token:token,
+            messages:specialistMessages,tools:const [],onTextChunk:(_) {},requestClient:client,
+          );
+        } catch (error) {
+          failure = error;
+        } finally {
+          _specialistClients.remove(client);
+          client.close();
+        }
+        if (failure == null && response != null) {
+          return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount + 1,'analysis':response['content']?.toString() ?? ''};
+        }
+        if (_stopped) {
+          return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount + 1,'error':'Consulta interrompida pelo usuário.'};
+        }
+        if (failure != null && _isTransientAiError(failure) && retryCount < 5) {
+          final delay = _aiRetryDelay(failure,retryCount);
+          retryCount++;
+          onProgress('Especialista \${specialist.name}: conexão temporária interrompida; mantendo a consulta e tentando novamente em \${delay.inSeconds}s (tentativa \${retryCount + 1}).');
+          await Future<void>.delayed(delay);
+          if (_stopped) {
+            return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount,'error':'Consulta interrompida pelo usuário.'};
+          }
+          continue;
+        }
+        return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount + 1,'error':failure?.toString() ?? 'Falha desconhecida na consulta.'};
       }
     }));
     return {'requested':ids.length,'completed':results.where((r) => r['analysis'] != null).length,'maxConcurrency':2,'results':results};
