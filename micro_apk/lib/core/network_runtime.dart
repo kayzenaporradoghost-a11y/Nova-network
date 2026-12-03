@@ -450,14 +450,7 @@ class ToolAgentService {
         final body = await response.stream.bytesToString();
         final retryAfter = response.headers['retry-after'];
         final requestId = response.headers['x-request-id'];
-        var retryAfterSeconds = 0;
-        if (retryAfter != null) {
-          retryAfterSeconds = int.tryParse(retryAfter.trim()) ?? 0;
-          if (retryAfterSeconds <= 0) {
-            try { retryAfterSeconds = HttpDate.parse(retryAfter).difference(DateTime.now().toUtc()).inSeconds; } catch (_) {}
-          }
-        }
-        final retryHint = retryAfterSeconds > 0 ? ' Aguarde pelo menos $retryAfterSeconds antes de tentar novamente.' : '';
+        final retryHint = retryAfter == null ? '' : ' Aguarde pelo menos $retryAfter antes de tentar novamente.';
         final requestHint = requestId == null ? '' : ' ID da solicitação: $requestId.';
         throw HttpException('IA HTTP '+response.statusCode.toString()+': '+body+retryHint+requestHint);
       }
