@@ -512,7 +512,6 @@ class ToolAgentService {
     required List<Map<String,dynamic>> tools,
     required void Function(String) onTextChunk,
     required void Function(String) onProgress,
-    int retryCount = 0,
     bool usedFreeFallback = false,
   }) async {
     // Nunca encaminhe silenciosamente conversas, arquivos ou dados do usuário
@@ -564,13 +563,13 @@ class ToolAgentService {
         return _streamTurnWithRetry(
           endpoint: endpoint, model: 'kilo-auto/free', token: token,
           messages: messages, tools: tools, onTextChunk: onTextChunk,
-          onProgress: onProgress, retryCount: 0, usedFreeFallback: true,
+          onProgress: onProgress, usedFreeFallback: true,
         );
       }
       if (transientNetworkError || transientHttpError) {
         // Não há backoff criado pelo aplicativo: falhas de conexão reconectam
         // imediatamente. HTTP 429 respeita apenas o Retry-After do provedor.
-        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\\d+)').firstMatch(errorText);
+        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\d+)').firstMatch(errorText);
         final retryAfterSeconds = retryAfterMatch == null
             ? null
             : int.tryParse(retryAfterMatch.group(1)!);
@@ -591,7 +590,7 @@ class ToolAgentService {
           ]);
         }
         if (_stopped) throw StateError('Execução interrompida pelo usuário.');
-        return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,retryCount:retryCount + 1,usedFreeFallback:usedFreeFallback);
+        return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,usedFreeFallback:usedFreeFallback);
       }
       String explanation;
       switch (status) {
