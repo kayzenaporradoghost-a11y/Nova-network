@@ -566,7 +566,7 @@ class ToolAgentService {
           status == 503 || status == 504;
       if (transientNetworkError || transientHttpError) {
         final isRateLimited = status == 429;
-        final maxRetries = isRateLimited ? 2 : 3;
+        final maxRetries = isRateLimited ? 4 : 3;
         if (retryCount >= maxRetries) {
           _audit.record('provider_retry_exhausted', {'status':status,'attempts':retryCount + 1,'error':errorText});
           if (isRateLimited) {
@@ -574,14 +574,16 @@ class ToolAgentService {
           }
           rethrow;
         }
-        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\d+)').firstMatch(errorText);
+        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\\d+)').firstMatch(errorText);
         final retryAfterSeconds = retryAfterMatch == null ? null : int.tryParse(retryAfterMatch.group(1)!);
-        // 429 sem Retry-After recebe duas tentativas curtas e limitadas (0,8s e 1,6s).
-        // Nunca fazemos retry infinito nem encaminhamos os dados a outro provedor.
+        // Sem Retry-After: primeira reconexão imediata; se o provedor continuar limitando,
+        // backoff progressivo de 1s, 2s e 4s. Com cabeçalho, respeitamos o intervalo informado.
         final delay = isRateLimited
             ? (retryAfterSeconds != null && retryAfterSeconds > 0
                 ? Duration(seconds: retryAfterSeconds)
-                : Duration(milliseconds: 800 * (1 << retryCount)))
+                : retryCount == 0
+                    ? Duration.zero
+                    : Duration(seconds: 1 << (retryCount - 1)))
             : Duration.zero;
         _audit.record('provider_retry_scheduled', {'status':status,'attempt':retryCount + 1,'maxRetries':maxRetries,'delayMs':delay.inMilliseconds,'retryAfterPresent':retryAfterSeconds != null});
         onProgress(isRateLimited
