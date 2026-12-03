@@ -46,7 +46,7 @@ class NetworkWebTools {
 
   Future<void> _validatePublicDestination(Uri uri) async {
     if (!_isPublic(uri)) throw ArgumentError('URL não pública ou protocolo não permitido.');
-    final addresses = await _lookup(uri.host).timeout(const Duration(seconds: 8));
+    final addresses = await _lookup(uri.host);
     if (addresses.isEmpty || addresses.any((address) =>
         !_isPublic(Uri(scheme: uri.scheme, host: address.address)))) {
       throw ArgumentError('O domínio resolve para um endereço de rede privada.');
@@ -63,7 +63,7 @@ class NetworkWebTools {
           'User-Agent': _userAgent,
           'Accept': 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
         });
-      final streamed = await _client.send(request).timeout(const Duration(seconds: 25));
+      final streamed = await _client.send(request);
       if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
         final location = streamed.headers['location'];
         await streamed.stream.drain<void>();
@@ -72,7 +72,7 @@ class NetworkWebTools {
         continue;
       }
       final bytes = BytesBuilder(copy: false);
-      await for (final chunk in streamed.stream.timeout(const Duration(seconds: 25))) {
+      await for (final chunk in streamed.stream) {
         if (bytes.length + chunk.length > _maxPageBytes) {
           throw const HttpException('Página excede o limite de leitura de 2 MB.');
         }
@@ -109,7 +109,6 @@ class NetworkWebTools {
         'url': resultUri.toString(),
         'snippet': (item.querySelector('.result__snippet')?.text ?? '').trim(),
       });
-      if (results.length == 8) break;
     }
     return {'query': q, 'results': results, 'count': results.length};
   }
@@ -140,8 +139,8 @@ class NetworkWebTools {
       'url': uri.toString(),
       'title': title,
       'content_type': contentType,
-      'text': text.length > 18000 ? text.substring(0, 18000) : text,
-      'truncated': text.length > 18000,
+      'text': text,
+      'truncated': false,
     };
   }
 
