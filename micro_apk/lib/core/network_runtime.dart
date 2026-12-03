@@ -381,6 +381,48 @@ class ToolAgentService {
     return tools;
   }
 
+  void _normalizeToolCallIds(Map<String,dynamic> message) {
+    final rawCalls = message['tool_calls'];
+    if (rawCalls is! List) return;
+    final usedIds = <String>{};
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final normalized = <Map<String,dynamic>>[];
+    for (var index = 0; index < rawCalls.length; index++) {
+      final raw = rawCalls[index];
+      if (raw is! Map) {
+        throw const FormatException('O provedor retornou uma tool_call inválida.');
+      }
+      final call = Map<String,dynamic>.from(raw);
+      var id = call['id']?.toString().trim() ?? '';
+      if (id.isEmpty || usedIds.contains(id)) {
+        id = 'call_network_${stamp}_$index';
+        while (usedIds.contains(id)) {
+          id = '${id}_x';
+        }
+      }
+      usedIds.add(id);
+      call['id'] = id;
+      call['type'] = 'function';
+      final rawFunction = call['function'];
+      if (rawFunction is! Map) {
+        throw const FormatException('O provedor retornou uma função de ferramenta inválida.');
+      }
+      final function = Map<String,dynamic>.from(rawFunction);
+      final name = function['name']?.toString().trim() ?? '';
+      if (name.isEmpty) {
+        throw const FormatException('O provedor retornou uma ferramenta sem nome.');
+      }
+      function['name'] = name;
+      final arguments = function['arguments'];
+      function['arguments'] = arguments is Map || arguments is List
+          ? jsonEncode(arguments)
+          : arguments?.toString() ?? '{}';
+      call['function'] = function;
+      normalized.add(call);
+    }
+    message['tool_calls'] = normalized;
+  }
+
   List<Map<String,dynamic>> _providerCompatibleTools(
     List<Map<String,dynamic>> tools,
   ) {
@@ -410,6 +452,9 @@ class ToolAgentService {
     bool includeToolChoice = true,
     bool allowToolChoiceFallback = true,
   }) async {
+    for (final message in messages) {
+      _normalizeToolCallIds(message);
+    }
     final client = requestClient ?? _sessionClient;
     final latency = Stopwatch()..start();
     var firstTokenRecorded = false;
@@ -514,6 +559,7 @@ class ToolAgentService {
         final message = Map<String,dynamic>.from(choice['message'] as Map);
         final content = message['content']?.toString() ?? '';
         if (content.isNotEmpty) { recordFirstToken(); onTextChunk(content); }
+        _normalizeToolCallIds(message);
         return message;
       }
       final content = StringBuffer();
@@ -550,6 +596,7 @@ class ToolAgentService {
         final sorted = toolCalls.entries.toList()..sort((a,b)=>a.key.compareTo(b.key));
         message['tool_calls'] = sorted.map((e)=>e.value).toList();
       }
+      _normalizeToolCallIds(message);
       return message;
     } finally {
       AgentPerformanceMetrics.record(requestClient == null ? 'model.inference' : 'specialist.inference', latency.elapsed);
