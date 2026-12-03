@@ -104,7 +104,8 @@ class NetworkAuditRecorder {
       final path = (await latestFile.readAsString()).trim();
       if (path.isNotEmpty) source = File(path);
     }
-    source ??= (await reports()).firstOrNull;
+    final availableReports = await reports();
+    source ??= availableReports.isEmpty ? null : availableReports.first;
     if (source == null || !await source.exists()) {
       throw StateError('Ainda não existe uma sessão de auditoria concluída.');
     }
@@ -178,8 +179,4 @@ class NetworkAuditRecorder {
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;')
       .replaceAll("'", '&#39;');
-}
-
-extension _FirstOrNull<T> on List<T> {
-  T? get firstOrNull => isEmpty ? null : first;
 }
