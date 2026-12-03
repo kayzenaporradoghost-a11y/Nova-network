@@ -574,7 +574,7 @@ class ToolAgentService {
           }
           rethrow;
         }
-        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\\d+)').firstMatch(errorText);
+        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\d+)').firstMatch(errorText);
         final retryAfterSeconds = retryAfterMatch == null ? null : int.tryParse(retryAfterMatch.group(1)!);
         // 429 sem Retry-After recebe duas tentativas curtas e limitadas (0,8s e 1,6s).
         // Nunca fazemos retry infinito nem encaminhamos os dados a outro provedor.
