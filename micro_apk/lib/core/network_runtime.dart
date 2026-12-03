@@ -14,37 +14,12 @@ import 'agent_orchestrator.dart';
 import 'agent_performance.dart';
 import 'app_knowledge.dart';
 import 'agent_intent_router.dart';
+import 'agent_execution_core.dart';
+import 'network_audit.dart';
 
 /// Classifica falhas estruturais sem confundir "error": null com erro.
-bool _toolResultHasFailure(String raw) {
-  final value = raw.trim();
-  if (value.isEmpty) return false;
-  if (value.startsWith('ERRO:') ||
-      value.startsWith('APP_NAO_DISPONIBILIZOU_JANELA') ||
-      value.startsWith('JANELA_NAO_ENCONTRADA') ||
-      value.startsWith('JANELA_FLUTUANTE_NAO_SUPORTADA')) return true;
-  dynamic decoded;
-  try { decoded = jsonDecode(value); } catch (_) { return false; }
-  bool inspect(dynamic node, [int depth = 0]) {
-    if (depth > 8) return false;
-    if (node is List) return node.any((item) => inspect(item, depth + 1));
-    if (node is! Map) return false;
-    if (node['success'] == false) return true;
-    final error = node['error'];
-    if (error != null && error.toString().trim().isNotEmpty) return true;
-    for (final key in const ['completed_steps', 'result']) {
-      if (node.containsKey(key) && inspect(node[key], depth + 1)) return true;
-    }
-    for (final key in const ['rawResult', 'content']) {
-      final nested = node[key];
-      if (nested is String && nested.trim().isNotEmpty) {
-        try { if (inspect(jsonDecode(nested), depth + 1)) return true; } catch (_) {}
-      }
-    }
-    return false;
-  }
-  return inspect(decoded);
-}
+bool _toolResultHasFailure(String raw) =>
+    NetworkActionVerifier.failureReason(raw) != null;
 
 
 class VpsTarget {
@@ -228,10 +203,14 @@ class ToolAgentService {
   final GithubService github;
   final NetworkWebTools _web = NetworkWebTools();
   final AppKnowledgeStore _appKnowledge = AppKnowledgeStore();
+  final NetworkTaskJournal _journal = NetworkTaskJournal();
+  final NetworkAuditRecorder _audit = NetworkAuditRecorder.instance;
   http.Client _sessionClient = http.Client();
   http.Client? _activeClient;
   final Set<http.Client> _specialistClients = <http.Client>{};
   bool _stopped = false;
+  bool _runInProgress = false;
+  Completer<void>? _stopSignal;
   String _activeUserPrompt = '';
   bool get _userExplicitlyRequestedSend => RegExp(r'\b(envi\w*|mand\w*|dispar\w*|public\w*|post\w*|send)\b',caseSensitive:false).hasMatch(_activeUserPrompt);
   bool _isSendActionLabel(String value) => RegExp(r'\b(enviar|send|publicar|postar|submit)\b',caseSensitive:false).hasMatch(value);
@@ -307,9 +286,12 @@ class ToolAgentService {
 
   Future<void> stop() async {
     _stopped = true;
+    final stopSignal = _stopSignal;
+    if (stopSignal != null && !stopSignal.isCompleted) stopSignal.complete();
     for (final client in _specialistClients.toList()) { client.close(); }
     _specialistClients.clear();
-    // Interrupção encerra a missão; não deixar checkpoint para retomada automática.
+    // Interrupção encerra a missão; o journal registra cancelamento sem apagar histórico.
+    try { await _journal.cancel(); } catch (_) {}
     await _clearCheckpoint();
     try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
     _activeClient?.close();
@@ -341,14 +323,14 @@ class ToolAgentService {
     {'type':'function','function':{'name':'github_repositories','description':'Lista repositórios GitHub da conta conectada.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_open_app_and_read','description':'Abre o aplicativo e retorna sem bloquear. Se a opção Janelas flutuantes estiver ativada em Personalizar, o NETWORK solicita uma janela independente (limite de 5); caso contrário mantém a abertura normal.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_browser_search','description':'Dispara imediatamente a pesquisa no navegador padrão, sem esperar carregamento completo. Acompanhe a tela pelos eventos de Acessibilidade e interaja assim que o elemento necessário aparecer.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
-    {'type':'function','function':{'name':'phone_batch','description':'Executa ações Android sequenciais em UMA chamada. REGRA PRINCIPAL: se o alvo já estiver visível na tela atual, toque nele diretamente; não pesquise, não abra foto/perfil e não explore menus antes do toque. Para contato visível, toque na linha da conversa, confira o cabeçalho e siga ao campo de mensagem. Só use busca se uma leitura atualizada confirmar que o alvo não está visível. Não faça leituras ou verificações redundantes. PREFIRA esta ferramenta para sequências previsíveis sem nova inferência entre cada toque/digitação. Ações aceitas: tap_text (Acessibilidade com fallback para OCR e toque nos bounds visuais quando necessário), tap, double_tap, long_press, swipe, drag com caminho de pontos (arrastar e soltar), press_key com combinações Ctrl/Shift/Alt/Meta, edit_action, wait_for_text, type_text, focus_input, scroll, press_back, home, recents, notifications, quick_settings, power_dialog, lock_screen, take_screenshot, split_screen, volume, read_screen (Acessibilidade complementada por OCR quando necessário), open_app, browser_search e ferramentas de janela. Prefira rótulos acessíveis; use coordenadas apenas se a tela/OCR atual mostrar claramente a posição e nunca para ações sensíveis sem autorização. wait_for_text consulta a tela atual instantaneamente e retorna sem bloquear; use os eventos de tela para a próxima atualização. Agrupe ações com dependências claras usando os rótulos observados; não faça uma chamada separada do modelo para cada passo mecânico. A execução para no primeiro erro e retorna a tela atual ao final. Envio/publicação é permitido quando o usuário solicitou explicitamente e destinatário/conteúdo estão claros; não peça confirmação redundante. Pagamentos, transferências, compras, exclusões e concessões de permissões exigem autorização específica e nunca entram no lote.','parameters':{'type':'object','properties':{'actions':{'type':'array','minItems':1,'items':{'type':'object','properties':{'tool':{'type':'string','enum':['tap_text','tap','double_tap','long_press','swipe','drag','press_key','edit_action','type_text','focus_input','scroll','press_back','home','recents','notifications','quick_settings','power_dialog','lock_screen','take_screenshot','split_screen','volume','read_screen','open_app','browser_search','open_app_window','list_windows','window_read','window_tap_text','window_type_text','window_scroll']},'args':{'type':'object'}},'required':['tool','args']}}},'required':['actions']}}},
+    {'type':'function','function':{'name':'phone_batch','description':'Executa ações Android sequenciais em UMA chamada. REGRA PRINCIPAL: se o alvo já estiver visível na tela atual, toque nele diretamente; não pesquise, não abra foto/perfil e não explore menus antes do toque. Para contato visível, toque na linha da conversa, confira o cabeçalho e siga ao campo de mensagem. Só use busca se uma leitura atualizada confirmar que o alvo não está visível. Não faça leituras ou verificações redundantes. PREFIRA esta ferramenta para sequências previsíveis sem nova inferência entre cada toque/digitação. Ações aceitas: tap_text (Acessibilidade com fallback para OCR e toque nos bounds visuais quando necessário), tap, double_tap, long_press, swipe, drag com caminho de pontos (arrastar e soltar), press_key com combinações Ctrl/Shift/Alt/Meta, edit_action, wait_for_text, type_text, focus_input, scroll, press_back, home, recents, notifications, quick_settings, power_dialog, lock_screen, take_screenshot, split_screen, volume, read_screen (Acessibilidade complementada por OCR quando necessário), open_app, browser_search e ferramentas de janela. Prefira rótulos acessíveis; use coordenadas apenas se a tela/OCR atual mostrar claramente a posição e nunca para ações sensíveis sem autorização. wait_for_text só deve ser usado quando o alvo ainda não existe na árvore atual; ele acompanha eventos de Acessibilidade sem cronômetro, sem polling e sem esperar o carregamento completo. Se o alvo já estiver disponível, aja imediatamente. Agrupe ações com dependências claras usando os rótulos observados; não faça uma chamada separada do modelo para cada passo mecânico. A execução para no primeiro erro e retorna a tela atual ao final. Envio/publicação é permitido quando o usuário solicitou explicitamente e destinatário/conteúdo estão claros; não peça confirmação redundante. Pagamentos, transferências, compras, exclusões e concessões de permissões exigem autorização específica e nunca entram no lote.','parameters':{'type':'object','properties':{'actions':{'type':'array','minItems':1,'items':{'type':'object','properties':{'tool':{'type':'string','enum':['tap_text','tap','double_tap','long_press','swipe','drag','press_key','edit_action','type_text','focus_input','scroll','press_back','home','recents','notifications','quick_settings','power_dialog','lock_screen','take_screenshot','split_screen','volume','read_screen','open_app','browser_search','open_app_window','list_windows','window_read','window_tap_text','window_type_text','window_scroll']},'args':{'type':'object'}},'required':['tool','args']}}},'required':['actions']}}},
     {'type':'function','function':{'name':'phone_open_app','description':'Abre um aplicativo Android pelo pacote. Se Janelas flutuantes estiver ativada em Personalizar, solicita uma janela independente (até 5); caso contrário abre normalmente. WhatsApp: com.whatsapp; WhatsApp Business: com.whatsapp.w4b.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_open_app_window','description':'Abre um app em janela independente quando o sistema permitir. O gerenciador limita a no máximo 5 janelas independentes abertas. COMPATIBILIDADE ANDROID 10/SAMSUNG: o serviço de Acessibilidade tenta automaticamente abrir Recentes, tocar semanticamente no ícone do app e selecionar \'Abrir na exibição pop-up\' no menu One UI, sem coordenadas cegas. Depois confirme com phone_window_list. Se o menu não estiver exposto ou a janela não surgir, informe a falha claramente; não declare sucesso nem substitua silenciosamente por abertura em tela cheia. O usuário pode abrir manualmente o menu pop-up como alternativa. No Android 10, a automação da janela ativa funciona sem VirtualDisplay; janela independente depende do suporte One UI/multijanela. Nunca confunda execução com tela ativa com execução visual em segundo plano.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_list_apps','description':'Inventário de aplicativos instalados: nome humano, pacote e se possui lançador. Use para resolver nomes antes de abrir apps; não adivinhe pacotes.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_android_sensitivity','description':'Auditoria de permissões e capacidades do Android: permissões runtime do NETWORK, acessibilidade, sobreposição, notificações, acesso de uso, captura de tela temporária, versão Android e limitações. Consulta somente; não concede permissões.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual em qualquer aplicativo: usa Acessibilidade e complementa automaticamente com a captura visual/OCR ativada nas personalizações quando a árvore não expõe conteúdo suficiente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_screen_ocr_capture','description':'Captura e reconhece visualmente a tela atual de qualquer aplicativo usando a autorização de leitura de tela das personalizações; retorna textos e posições para interação visual.','parameters':{'type':'object','properties':{}}}},
-    {'type':'function','function':{'name':'phone_wait_for_text','description':'Aguarda eventos de Acessibilidade até o texto, campo editável ou controle semanticamente equivalente aparecer. Não dependa de placeholder literal; aceita alternativas separadas por | e timeout_ms opcional.','parameters':{'type':'object','properties':{'text':{'type':'string'},'timeout_ms':{'type':'integer','minimum':0}},'required':['text']}}},
+    {'type':'function','function':{'name':'phone_wait_for_text','description':'Aguarda somente eventos reais de Acessibilidade até o texto, campo editável ou controle semanticamente equivalente aparecer. Não usa cronômetro, polling nem espera de carregamento completo; use apenas quando o próximo alvo ainda não existe na árvore atual.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
     {'type':'function','function':{'name':'phone_tap_text','description':'Localiza e toca imediatamente texto com correspondência exata ou aproximada: ignora caixa/acentos/pontuação, entende abreviações, iniciais, fragmentos e erros comuns de digitação/transcrição. Tenta primeiro Acessibilidade; se o alvo não estiver exposto e a leitura visual estiver ativada, usa OCR e toca nos bounds únicos do texto reconhecido. Compara os candidatos visíveis e não exige grafia idêntica. Aceita alternativas separadas por |.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
     {'type':'function','function':{'name':'phone_tap','description':'Toca na tela usando coordenadas x e y lidas da tela.','parameters':{'type':'object','properties':{'x':{'type':'number'},'y':{'type':'number'}},'required':['x','y']}}},
     {'type':'function','function':{'name':'phone_long_press','description':'Pressiona e segura a tela nas coordenadas x e y.','parameters':{'type':'object','properties':{'x':{'type':'number'},'y':{'type':'number'},'duration':{'type':'integer'}},'required':['x','y']}}},
@@ -468,7 +450,14 @@ class ToolAgentService {
         final body = await response.stream.bytesToString();
         final retryAfter = response.headers['retry-after'];
         final requestId = response.headers['x-request-id'];
-        final retryHint = retryAfter == null ? '' : ' Aguarde pelo menos $retryAfter antes de tentar novamente.';
+        var retryAfterSeconds = 0;
+        if (retryAfter != null) {
+          retryAfterSeconds = int.tryParse(retryAfter.trim()) ?? 0;
+          if (retryAfterSeconds <= 0) {
+            try { retryAfterSeconds = HttpDate.parse(retryAfter).difference(DateTime.now().toUtc()).inSeconds; } catch (_) {}
+          }
+        }
+        final retryHint = retryAfterSeconds > 0 ? ' Aguarde pelo menos $retryAfterSeconds antes de tentar novamente.' : '';
         final requestHint = requestId == null ? '' : ' ID da solicitação: $requestId.';
         throw HttpException('IA HTTP '+response.statusCode.toString()+': '+body+retryHint+requestHint);
       }
@@ -568,18 +557,48 @@ class ToolAgentService {
           lowerError.contains('stream was closed') ||
           lowerError.contains('bad state') ||
           lowerError.contains('failed host lookup') ||
-          lowerError.contains('network is unreachable');
+          lowerError.contains('network is unreachable') ||
+          lowerError.contains('sem enviar texto nem ações') ||
+          lowerError.contains('empty response') ||
+          lowerError.contains('response body was empty');
       final transientHttpError = status == 408 || status == 425 ||
           status == 429 || status == 500 || status == 502 ||
           status == 503 || status == 504;
-      if ((transientNetworkError || transientHttpError) && status != 429 && retryCount < 2) {
-        onProgress('Conexão com o provedor interrompida; reconectando (tentativa ${retryCount + 2} de 3)…');
+      if (transientNetworkError || transientHttpError) {
+        final isRateLimited = status == 429;
+        final maxRetries = isRateLimited ? 4 : 3;
+        if (retryCount >= maxRetries) {
+          _audit.record('provider_retry_exhausted', {'status':status,'attempts':retryCount + 1,'error':errorText});
+          if (isRateLimited) {
+            throw StateError('IA HTTP 429: o provedor continuou limitando as chamadas após ${retryCount} tentativas de recuperação. A missão foi preservada para retomada.');
+          }
+          rethrow;
+        }
+        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\d+)').firstMatch(errorText);
+        final retryAfterSeconds = retryAfterMatch == null ? null : int.tryParse(retryAfterMatch.group(1)!);
+        // Sem Retry-After: primeira reconexão imediata; se o provedor continuar limitando,
+        // backoff progressivo de 1s, 2s e 4s. Com cabeçalho, respeitamos o intervalo informado.
+        final delay = isRateLimited
+            ? (retryAfterSeconds != null && retryAfterSeconds > 0
+                ? Duration(seconds: retryAfterSeconds)
+                : retryCount == 0
+                    ? Duration.zero
+                    : Duration(seconds: 1 << (retryCount - 1)))
+            : Duration.zero;
+        _audit.record('provider_retry_scheduled', {'status':status,'attempt':retryCount + 1,'maxRetries':maxRetries,'delayMs':delay.inMilliseconds,'retryAfterPresent':retryAfterSeconds != null});
+        onProgress(isRateLimited
+            ? 'Limite temporário do provedor (429); nova tentativa controlada ${retryCount + 1}/$maxRetries…'
+            : 'Conexão interrompida; reconectando imediatamente…');
         final previousClient = _sessionClient;
         _sessionClient = http.Client();
         if (identical(_activeClient, previousClient)) _activeClient = null;
         previousClient.close();
-        // Sem pausa artificial entre tentativas: recria a conexão e tenta imediatamente.
-        // Sem espera artificial: a próxima tentativa começa imediatamente.
+        if (delay > Duration.zero) {
+          await Future.any<void>([
+            Future<void>.delayed(delay),
+            _stopSignal?.future ?? Future<void>.value(),
+          ]);
+        }
         if (_stopped) throw StateError('Execução interrompida pelo usuário.');
         return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,retryCount:retryCount + 1);
       }
@@ -810,14 +829,29 @@ class ToolAgentService {
   }
 
   Future<dynamic> _waitForPhoneText(String target) async {
-    final current = _latestScreenEvent?['screen']?.toString() ?? '';
-    final snapshot = current.isNotEmpty
-        ? current
-        : (await _channel.invokeMethod<dynamic>('phone_screen_read'))?.toString() ?? '';
-    final visible = _normalizeVisualLabel(snapshot);
-    final matches = target.split('|').map(_normalizeVisualLabel).where((v) => v.isNotEmpty);
-    // Checagem instantânea; não mantém a execução presa aguardando um texto indefinidamente.
-    return matches.any((candidate) => visible.contains(candidate));
+    final candidates = target.split('|').map(_normalizeVisualLabel).where((v) => v.isNotEmpty).toList();
+    if (candidates.isEmpty) return false;
+    bool containsTarget(String snapshot) {
+      final visible = _normalizeVisualLabel(snapshot);
+      return candidates.any((candidate) => visible.contains(candidate));
+    }
+
+    while (true) {
+      // Registra o observador antes da leitura para não perder um evento entre
+      // a consulta e a inscrição. Sem deadline, polling ou prazo de tela.
+      final signal = Completer<int>();
+      _screenChangeSignal = signal;
+      try {
+        final snapshot = (await _channel.invokeMethod<dynamic>('phone_screen_read'))?.toString() ?? '';
+        if (containsTarget(snapshot)) return true;
+        // Só bloqueia quando a IA pediu explicitamente este observador.
+        await signal.future;
+        final eventSnapshot = _latestScreenEvent?['screen']?.toString() ?? '';
+        if (eventSnapshot.isNotEmpty && containsTarget(eventSnapshot)) return true;
+      } finally {
+        if (identical(_screenChangeSignal, signal)) _screenChangeSignal = null;
+      }
+    }
   }
 
   Future<dynamic> _tapPhoneText(String target) async {
@@ -829,8 +863,19 @@ class ToolAgentService {
     if (RegExp(r'\b(pagar|pay|transferir|excluir|apagar|delete|comprar|purchase|permitir|allow|autorizar|authorize|checkout)\b', caseSensitive:false).hasMatch(value)) {
       throw StateError('Ação crítica exige autorização específica; não será executada por OCR.');
     }
+    final before = (_latestScreenEvent?['screen']?.toString() ?? '');
     final direct = await _channel.invokeMethod<dynamic>('phone_tap_text', {'text':value});
     if (direct == true) return direct;
+
+    // Em alguns apps o clique/gesto navega, mas a API de Acessibilidade retorna
+    // false. Se a árvore mudou logo após a tentativa, não dispare OCR redundante.
+    try {
+      final after = (await _channel.invokeMethod<dynamic>('phone_screen_read'))?.toString() ?? '';
+      if (after.isNotEmpty && before.isNotEmpty &&
+          _normalizeVisualLabel(after) != _normalizeVisualLabel(before)) {
+        return {'success':true,'method':'accessibility_state_change','screen_changed':true};
+      }
+    } catch (_) {}
 
     final prefs = await SharedPreferences.getInstance();
     if (!(prefs.getBool('network_screen_reading_enabled_v1') ?? true)) return direct;
@@ -922,6 +967,12 @@ class ToolAgentService {
           ? Map<String,dynamic>.from(rawArgs)
           : <String,dynamic>{...step}..remove('tool')..remove('action')..remove('name')..remove('args');
       dynamic result;
+      final stepLatency = Stopwatch()..start();
+      final screenBefore = _latestScreenEvent == null ? null : {
+        'package':_latestScreenEvent!['package'],
+        'screen':_latestScreenEvent!['screen'],
+        'revision':_screenRevision,
+      };
       try {
         switch (name) {
           case 'tap':
@@ -996,19 +1047,35 @@ class ToolAgentService {
             result = await _tapPhoneText(target);
             break;
           case 'wait_for_text':
-            result = await _waitForPhoneText(args['text']?.toString() ?? '');
+            result = await _waitForPhoneText(
+              (args['text'] ?? args['query'] ?? '').toString(),
+            );
             break;
           case 'press_key':
-            result = await _channel.invokeMethod<dynamic>('phone_key',{'key':args['key']?.toString() ?? ''});
+            // Compatibilidade: versões do agente enviam "combination", outras "key".
+            result = await _channel.invokeMethod<dynamic>('phone_key',{
+              'key':(args['key'] ?? args['combination'] ?? args['value'] ?? '').toString(),
+            });
             break;
           case 'edit_action':
-            result = await _channel.invokeMethod<dynamic>('phone_edit_action',{'operation':args['operation']?.toString() ?? ''});
+            final operation = (args['operation'] ?? args['action'] ?? args['command'] ?? '').toString().trim().toLowerCase();
+            // Pesquisar/enviar/Enter não são operações de edição de texto.
+            // São ações do IME e seguem pelo despachante de tecla Android.
+            if (['search','pesquisar','buscar','submit','enter','return','go','ir','send','enviar'].contains(operation)) {
+              result = await _channel.invokeMethod<dynamic>('phone_key',{'key':'enter'});
+            } else {
+              result = await _channel.invokeMethod<dynamic>('phone_edit_action',{'operation':operation});
+            }
             break;
           case 'type_text':
             result = await _channel.invokeMethod<dynamic>('phone_type_text',{'text':args['text']?.toString() ?? ''});
             break;
           case 'focus_input':
-            result = await _channel.invokeMethod<dynamic>('phone_focus_input',{'timeoutMs':0});
+            result = await _channel.invokeMethod<dynamic>('phone_focus_input',{
+              'timeoutMs':0,
+              if (args['purpose'] != null) 'purpose':args['purpose'],
+              if (args['query'] != null) 'query':args['query'],
+            });
             break;
           case 'scroll':
             result = await _channel.invokeMethod<dynamic>('phone_scroll',{'direction':args['direction']?.toString() ?? 'down'});
@@ -1080,6 +1147,7 @@ class ToolAgentService {
             throw ArgumentError('Ação não permitida no lote: $name');
         }
       } catch (error) {
+        _audit.record('android_action_step', {'step':index + 1,'tool':name,'success':false,'durationMs':stepLatency.elapsedMilliseconds,'screenBefore':screenBefore,'screenAfter':_latestScreenEvent == null ? null : {'package':_latestScreenEvent!['package'],'screen':_latestScreenEvent!['screen'],'revision':_screenRevision},'arguments':args,'error':error.toString()});
         completed.add({'step':index + 1,'tool':name,'success':false,'error':error.toString()});
         success = false;
         break;
@@ -1087,6 +1155,7 @@ class ToolAgentService {
       final failed = result == false ||
           (result is Map && result['success'] == false) ||
           (result is String && (result.startsWith('ERRO:') || result.startsWith('APP_NAO_DISPONIBILIZOU_JANELA') || result.startsWith('JANELA_NAO_ENCONTRADA') || result.startsWith('JANELA_FLUTUANTE_NAO_SUPORTADA')));
+      _audit.record('android_action_step', {'step':index + 1,'tool':name,'success':!failed,'durationMs':stepLatency.elapsedMilliseconds,'screenBefore':screenBefore,'screenAfter':_latestScreenEvent == null ? null : {'package':_latestScreenEvent!['package'],'screen':_latestScreenEvent!['screen'],'revision':_screenRevision},'arguments':args,'result':result});
       completed.add({'step':index + 1,'tool':name,'success':!failed,'result':result});
       if (failed) { success = false; break; }
     }
@@ -1280,7 +1349,10 @@ class ToolAgentService {
     if (name == 'phone_long_press') return _channel.invokeMethod<dynamic>('phone_long_press',{'x':args['x'],'y':args['y'],'duration':args['duration'] ?? 900});
     if (name == 'phone_swipe') return _channel.invokeMethod<dynamic>('phone_swipe',{'x1':args['x1'],'y1':args['y1'],'x2':args['x2'],'y2':args['y2'],'duration':args['duration'] ?? 350});
     if (name == 'phone_wait_for_text') return _waitForPhoneText(args['text']?.toString() ?? '');
-    if (name == 'phone_focus_input') return _channel.invokeMethod<dynamic>('phone_focus_input',{'timeoutMs':0});
+    if (name == 'phone_focus_input') return _channel.invokeMethod<dynamic>('phone_focus_input',{
+      'timeoutMs':0,
+      'purpose':args['purpose'] ?? args['query'] ?? '',
+    });
     if (name == 'phone_type_text') return _channel.invokeMethod<dynamic>('phone_type_text',{'text':args['text']});
     if (name == 'phone_scroll') return _channel.invokeMethod<dynamic>('phone_scroll',{'direction':args['direction']});
     if (name == 'phone_press_back') return _channel.invokeMethod<dynamic>('phone_press_back');
@@ -1372,8 +1444,19 @@ class ToolAgentService {
     final fn = Map<String,dynamic>.from(call['function'] as Map);
     final name = fn['name']?.toString() ?? 'unknown';
     final latency = Stopwatch()..start();
+    final rawArguments = fn['arguments'];
+    _audit.record('tool_call_started', {'callId':id ?? '', 'tool':name, 'argumentFingerprint':NetworkTaskJournal.fingerprint(rawArguments?.toString() ?? ''), 'parallelGroup':null});
+    final journalCallId = (id != null && id.isNotEmpty)
+        ? id
+        : '$name-${NetworkTaskJournal.fingerprint(rawArguments?.toString() ?? '')}';
     try {
-      final rawArguments = fn['arguments'];
+      await _journal.recordToolStarted(
+        journalCallId,
+        name,
+        NetworkTaskJournal.fingerprint(rawArguments?.toString() ?? ''),
+      );
+    } catch (_) {}
+    try {
       final decoded = jsonDecode(rawArguments is String ? rawArguments : '{}');
       if (decoded is! Map) throw FormatException('Argumentos da ferramenta precisam ser um objeto JSON.');
       final args = Map<String,dynamic>.from(decoded);
@@ -1383,8 +1466,12 @@ class ToolAgentService {
               ? AgentPerformanceMetrics.snapshot()
               : await _executeTool(name,args,accessMode:accessMode,confirmDangerous:confirmDangerous,openAppFeature:openAppFeature);
       final safeOutput = await _resolveJsonValue(output);
+      _audit.record('tool_call_finished', {'callId':id ?? '', 'tool':name, 'classification':NetworkActionVerifier.classify(safeOutput), 'durationMs':latency.elapsedMilliseconds, 'arguments':args, 'result':safeOutput});
+      try { await _journal.recordToolFinished(journalCallId, NetworkActionVerifier.classify(safeOutput)); } catch (_) {}
       return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode(safeOutput)};
-    } catch (error) {
+    } catch (error, stack) {
+      _audit.record('tool_call_exception', {'callId':id ?? '', 'tool':name, 'durationMs':latency.elapsedMilliseconds, 'error':error.toString(), 'stackTrace':stack.toString(), 'argumentFingerprint':NetworkTaskJournal.fingerprint(rawArguments?.toString() ?? '')});
+      try { await _journal.recordToolFinished(journalCallId, 'failed'); } catch (_) {}
       return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode({'error':error.toString(),'tool':name})};
     } finally {
       AgentPerformanceMetrics.record('tool.$name', latency.elapsed);
@@ -1400,10 +1487,50 @@ class ToolAgentService {
     required void Function(String, String, String?) onToolActivity,
     required Future<String> Function(String) openAppFeature,
   }) async {
+    if (_runInProgress) {
+      _audit.record('concurrent_run_rejected', {'promptLength':prompt.length});
+      return 'Já existe uma missão em execução. Aguarde a resposta atual para enviar outra solicitação.';
+    }
+    _runInProgress = true;
+    try {
+      return await _runInternal(
+        prompt:prompt, executionMode:executionMode, accessMode:accessMode,
+        history:history, images:images, resumeMessages:resumeMessages,
+        confirmDangerous:confirmDangerous, onProgress:onProgress,
+        onTextChunk:onTextChunk, onToolActivity:onToolActivity,
+        openAppFeature:openAppFeature,
+      );
+    } finally {
+      _runInProgress = false;
+    }
+  }
+
+  Future<String> _runInternal({
+    required String prompt, required String executionMode, required String accessMode,
+    required List<Map<String,String>> history, required List<Map<String,String>> images,
+    List<Map<String,dynamic>>? resumeMessages,
+    required Future<bool> Function(String) confirmDangerous,
+    required void Function(String) onProgress, required void Function(String) onTextChunk,
+    required void Function(String, String, String?) onToolActivity,
+    required Future<String> Function(String) openAppFeature,
+  }) async {
     _stopped = false;
+    _stopSignal = Completer<void>();
     _activeUserPrompt = prompt;
     final taskLatency = Stopwatch()..start();
     AgentPerformanceMetrics.beginRun();
+    try { await _journal.begin(prompt); } catch (_) {}
+    try { await _audit.startSession(prompt: prompt, model: 'configured-provider', endpoint: 'configured-endpoint', accessMode: accessMode, executionMode: executionMode); } catch (_) {}
+    final localGreeting = resumeMessages == null && images.isEmpty && history.isEmpty
+        ? NetworkExecutionPolicy.simpleGreetingReply(prompt)
+        : null;
+    if (localGreeting != null) {
+      _audit.record('local_fast_path', {'path':'simple_greeting','durationMs':taskLatency.elapsedMilliseconds});
+      try { await _audit.finishSession(status:'completed'); } catch (_) {}
+      try { await _journal.complete(); } catch (_) {}
+      AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
+      return localGreeting;
+    }
     await _screenSubscription?.cancel();
     _screenRevision = 0;
     _lastScreenRevisionSent = 0;
@@ -1414,14 +1541,20 @@ class ToolAgentService {
     if (directVolume != null) {
       onProgress('Ajustando o volume diretamente no Android');
       try {
+        _audit.record('direct_action_started', {'action':'phone_volume','arguments':directVolume});
         final rawResult = await _channel.invokeMethod<dynamic>('phone_volume', directVolume);
+        _audit.record('direct_action_finished', {'action':'phone_volume','result':rawResult,'durationMs':taskLatency.elapsedMilliseconds});
         if (rawResult is! Map) throw StateError('O Android não retornou o novo nível de volume.');
         final volume = Map<String,dynamic>.from(rawResult);
+        try { await _audit.finishSession(status:'completed'); } catch (_) {}
+        try { await _journal.complete(); } catch (_) {}
         AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
         return 'Volume ' + volume['stream'].toString() + ' ajustado para ' +
             volume['percent'].toString() + '% (nível ' + volume['current'].toString() +
             '/' + volume['maximum'].toString() + ').';
-      } catch (error) {
+      } catch (error, stack) {
+        _audit.record('direct_action_exception', {'action':'phone_volume','error':error.toString(),'stackTrace':stack.toString()});
+        try { await _audit.finishSession(status:'failed',error:error.toString()); } catch (_) {}
         AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
         return 'Não consegui ajustar o volume: $error';
       }
@@ -1431,6 +1564,7 @@ class ToolAgentService {
       if (event is Map) {
         final ingestLatency = Stopwatch()..start();
         _latestScreenEvent = Map<String,dynamic>.from(event);
+        _audit.record('accessibility_event', Map<String,dynamic>.from(event));
         AgentPerformanceMetrics.recordMilliseconds('accessibility.event_age', (event['eventAgeMs'] as num?) ?? 0);
         AgentPerformanceMetrics.recordMilliseconds('accessibility.snapshot_build', (event['snapshotBuildMs'] as num?) ?? 0);
         _screenRevision++;
@@ -1473,19 +1607,25 @@ class ToolAgentService {
         // Abrir um aplicativo é uma ação comum e reversível; não criar espera por confirmação redundante.
         onProgress('Abrindo $directApp diretamente');
         try {
+          _audit.record('direct_action_started', {'action':'open_app','app':directApp});
           final opened = await _executePhoneBatch([
             {'tool':'open_app','args':{'app':directApp}},
           ]);
           final ok = opened['success'] == true;
+          _audit.record('direct_action_finished', {'action':'open_app','success':ok,'result':opened});
           final screen = opened['screen']?.toString() ?? '';
           await _screenSubscription?.cancel();
           _screenSubscription = null;
           try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
+          try { await _audit.finishSession(status:ok ? 'completed' : 'failed'); } catch (_) {}
+          if (ok) { try { await _journal.complete(); } catch (_) {} }
           AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
           return ok
               ? 'Abri $directApp e confirmei a janela acessível.\n$screen'
               : 'Não consegui confirmar a abertura de $directApp. Resultado real: ${jsonEncode(opened)}';
-        } catch (error) {
+        } catch (error, stack) {
+          _audit.record('direct_action_exception', {'action':'open_app','error':error.toString(),'stackTrace':stack.toString()});
+          try { await _audit.finishSession(status:'failed',error:error.toString()); } catch (_) {}
           await _screenSubscription?.cancel();
           _screenSubscription = null;
           try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
@@ -1589,10 +1729,42 @@ class ToolAgentService {
       final screenRevisionAtStart = _screenRevision;
       final packageAtInferenceStart = _latestScreenEvent?['package']?.toString();
       onProgress('Raciocinando');
-      final message = await _streamTurnWithRetry(
-        endpoint:endpoint,model:model,token:token,messages:messages,
-        tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
-      );
+      final inferenceLatency = Stopwatch()..start();
+      _audit.record('model_inference_started', {'round':inferenceRounds,'model':model,'endpointHost':Uri.tryParse(endpoint)?.host ?? '', 'messageCount':messages.length,'toolCount':availableTools.length,'promptChars':messages.fold<int>(0,(sum,m)=>sum+(m['content']?.toString().length ?? 0))});
+      Map<String,dynamic> message;
+      try {
+        message = await _streamTurnWithRetry(
+          endpoint:endpoint,model:model,token:token,messages:messages,
+          tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
+        );
+      } catch (error) {
+        final detail = error.toString();
+        if (RegExp(r'IA HTTP 429|HTTP 429|limite de requisições', caseSensitive:false).hasMatch(detail)) {
+          // A cota do provedor não pode ser contornada pela aplicação. Preserve
+          // o histórico e o ponto atual para que o usuário retome sem reexecutar
+          // ações já concluídas nem gerar novas chamadas em loop.
+          await _saveCheckpoint(
+            prompt, messages,
+            phase:'provider_rate_limited',
+            inferenceRounds:inferenceRounds,
+          );
+          await _markCheckpointPaused();
+          await _screenSubscription?.cancel();
+          _screenSubscription = null;
+          try { await _audit.finishSession(status:'paused',error:detail); } catch (_) {}
+          try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
+          AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
+          throw StateError(
+            'O provedor manteve o limite de chamadas (HTTP 429) após tentativas automáticas controladas. '
+            'A missão e o histórico foram preservados para retomada; '
+            'nenhuma ação concluída será repetida automaticamente. '
+            'Tente novamente quando a cota liberar ou configure outro provedor/modelo.',
+          );
+        }
+        rethrow;
+      }
+      _audit.record('model_inference_finished', {'round':inferenceRounds,'durationMs':inferenceLatency.elapsedMilliseconds,'responseChars':message['content']?.toString().length ?? 0,'toolCalls':((message['tool_calls'] as List?) ?? const []).length,'usage':message['usage']});
+      _audit.record('assistant_decision', {'round':inferenceRounds,'visibleContent':message['content']?.toString() ?? '', 'toolNames':((message['tool_calls'] as List?) ?? const []).map((raw) { try { return Map<String,dynamic>.from(Map<String,dynamic>.from(raw as Map)['function'] as Map)['name']?.toString() ?? 'unknown'; } catch (_) { return 'unknown'; } }).toList()});
       // O checkpoint será gravado uma vez com a resposta do modelo; evita serializar
       // novamente o mesmo histórico antes de acrescentar a mensagem recebida.
       if (_stopped) throw StateError('Execução interrompida pelo usuário.');
@@ -1636,8 +1808,13 @@ class ToolAgentService {
       await _saveCheckpoint(prompt, messages);
       final calls = (message['tool_calls'] as List?) ?? const [];
       if (calls.isEmpty) {
+        // Igual à execução-base: não fazer uma chamada extra de inferência
+        // apenas para exigir uma segunda prova depois de uma resposta final.
+        // As ferramentas já são verificadas individualmente pelo executor/journal.
         await _screenSubscription?.cancel();
         _screenSubscription = null;
+        try { await _audit.finishSession(status:'completed'); } catch (_) {}
+        try { await _journal.complete(); } catch (_) {}
         await _clearCheckpoint();
         try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
         AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);

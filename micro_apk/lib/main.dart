@@ -18,6 +18,7 @@ import 'design/void_design_system.dart';
 import 'core/network_runtime.dart';
 import 'core/agent_orchestrator.dart';
 import 'core/agent_performance.dart';
+import 'core/network_audit.dart';
 import 'workspaces/advanced_workspaces.dart';
 
 void main() => runApp(const NetworkApplication());
@@ -75,6 +76,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   final List<Map<String, dynamic>> _messages = [];
   final List<Map<String, dynamic>> _conversations = [];
   String _activeConversationId = '';
+  Map<String, dynamic>? _pendingRecovery;
   final List<PlatformFile> _attachments = [];
   static const _historyKey = 'network_void_conversations_v1';
   static const _conversationStoreKey = 'network_void_conversations_store_v2';
@@ -110,11 +112,14 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       await prefs.setBool(runtimePermissionKey, true);
     }
 
-    // Sobreposição exige autorização especial nas configurações do Android.
+    // Sobreposição é uma autorização especial: apresentar a orientação uma vez
+    // na configuração inicial, sem interromper o usuário a cada abertura do app.
     if (!mounted) return;
     const channel = MethodChannel('micro/runtime');
     final hasOverlay = await channel.invokeMethod<bool>('hasOverlayPermission') ?? false;
-    if (!hasOverlay && mounted) {
+    const overlayPromptKey = 'network_overlay_prompted_v1';
+    if (!hasOverlay && mounted && prefs.getBool(overlayPromptKey) != true) {
+      await prefs.setBool(overlayPromptKey, true);
       final shouldOpenSettings = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -218,7 +223,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       final hasOverlay = await channel.invokeMethod<bool>('hasOverlayPermission') ?? false;
       if (!hasOverlay) {
         await channel.invokeMethod<bool>('requestOverlayPermission');
-        throw StateError('Autorize a sobreposição do NETWORK nas configurações do Android e volte ao app.');
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Ative “Permitir sobreposição a outros apps” e volte ao NETWORK; a bolinha será iniciada automaticamente.')),
+        );
+        // Mantém a preferência ligada: ao retornar das configurações, o
+        // ciclo de vida revalida a permissão e inicia a bolinha sem novo toque.
+        return;
       }
       await channel.invokeMethod<bool>('startFloatingBubble');
     } catch (e) {
@@ -248,6 +258,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       return;
     }
     if (!showPrompt || !mounted) return;
+    const promptKey = 'network_accessibility_prompted_v1';
+    if (prefs.getBool(promptKey) == true) return;
+    // Registra antes do diálogo para não repetir a solicitação em todo início.
+    await prefs.setBool(promptKey, true);
     await showDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -307,9 +321,15 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     final savedMessages = active['messages'];
     if (savedMessages is List) _messages.addAll(savedMessages.map((e) => Map<String, dynamic>.from(e as Map)));
     await _persist();
-    // Checkpoints de execuções anteriores são descartados na inicialização.
-    // Reabrir o NETWORK nunca retoma uma missão antiga automaticamente.
-    await _agent.discardPendingTask();
+    // Preserve a missão interrompida. A retomada é explícita para evitar repetir
+    // automaticamente uma ação externa cujo resultado pode ter ficado incerto.
+    final pending = await _agent.pendingTask();
+    if (pending != null &&
+        (pending['status'] == 'running' || pending['status'] == 'paused') &&
+        pending['prompt'] is String &&
+        pending['messages'] is List) {
+      _pendingRecovery = pending;
+    }
     if (mounted) setState(() {});
   }
 
@@ -562,8 +582,17 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     await _persist();
   }
 
-  Future<void> _send({bool speakResponse = false, String? promptOverride}) async {
-    final prompt = (promptOverride ?? _composer.text).trim();
+  Future<void> _send({bool speakResponse = false, String? promptOverride, List<Map<String, dynamic>>? resumeMessages}) async {
+    final recoveredPrompt = resumeMessages != null
+        ? (_pendingRecovery == null ? '' : _pendingRecovery!['prompt']?.toString() ?? '')
+        : _composer.text;
+    final prompt = (promptOverride ?? recoveredPrompt).trim();
+    if (_pendingRecovery != null && resumeMessages == null) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Retome ou descarte a tarefa interrompida antes de iniciar outra.')),
+      );
+      return;
+    }
     if (prompt.isEmpty && _attachments.isEmpty) return;
     if (_running) {
       if (promptOverride != null) _queuedVoicePrompt = prompt;
@@ -596,7 +625,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
     final request = prompt.isEmpty ? 'Analise os arquivos anexados.' : prompt;
     setState(() {
-      _messages.add({'role': 'user', 'content': request + (files.isEmpty ? '' : '\n\nAnexos: ${files.map((f) => f.name).join(', ')}')});
+      if (resumeMessages == null) {
+        _messages.add({'role': 'user', 'content': request + (files.isEmpty ? '' : '\n\nAnexos: ${files.map((f) => f.name).join(', ')}')});
+      }
       _messages.add({'role': 'assistant', 'content': ''});
       _composer.clear();
       _attachments.clear();
@@ -616,6 +647,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         accessMode: _accessMode,
         history: history,
         images: imageParts,
+        resumeMessages: resumeMessages,
         confirmDangerous: _confirmDangerous,
         onProgress: (value) {
           if (mounted) setState(() => _activity = value.toUpperCase());
@@ -638,7 +670,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         },
         openAppFeature: _openFeature,
       );
-      if (mounted) setState(() => _messages.last['content'] = result);
+      if (mounted) setState(() {
+        _messages.last['content'] = result;
+        if (resumeMessages != null) _pendingRecovery = null;
+      });
       if (speakResponse) await _speakNetworkText(result);
     } catch (error) {
       if (mounted) setState(() {
@@ -660,6 +695,27 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         Future<void>.microtask(() => _send(speakResponse: true, promptOverride: queuedPrompt));
       }
     }
+  }
+
+  Future<void> _resumePendingTask() async {
+    final checkpoint = _pendingRecovery;
+    if (checkpoint == null || _running) return;
+    final rawMessages = checkpoint['messages'];
+    if (rawMessages is! List) return;
+    final restored = rawMessages
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+    if (restored.isEmpty) return;
+    await _send(
+      promptOverride: checkpoint['prompt']?.toString(),
+      resumeMessages: restored,
+    );
+  }
+
+  Future<void> _dismissPendingTask() async {
+    await _agent.discardPendingTask();
+    if (mounted) setState(() => _pendingRecovery = null);
   }
 
   Future<String> _openFeature(String feature) async => 'Ação $feature executada no fluxo do chat; nenhum painel separado será aberto.';
@@ -1041,6 +1097,7 @@ Future<void> _deleteConversation(String id) async {
   }
 
   Widget _chatView() => Column(children: [
+    if (_pendingRecovery != null) _recoveryBanner(),
     Expanded(child: _messages.isEmpty ? _emptyState() : ListView.builder(
       controller: _chatScroll, padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
       itemCount: _messages.length, itemBuilder: (context, index) => _messageTile(_messages[index]),
@@ -1048,6 +1105,32 @@ Future<void> _deleteConversation(String id) async {
     if (_running) _activityStrip(),
     _composerPanel(),
   ]);
+
+  Widget _recoveryBanner() => Container(
+    width: double.infinity,
+    margin: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: Theme.of(context).colorScheme.outline),
+    ),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Icon(Icons.restore_rounded, size: 17, color: Theme.of(context).colorScheme.primary),
+        const SizedBox(width: 8),
+        Expanded(child: Text('TAREFA INTERROMPIDA', style: Theme.of(context).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: .6))),
+      ]),
+      const SizedBox(height: 6),
+      Text(_pendingRecovery?['prompt']?.toString() ?? 'Existe uma tarefa que pode ser retomada.', maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
+      const SizedBox(height: 9),
+      Row(children: [
+        FilledButton.icon(onPressed: _running ? null : _resumePendingTask, icon: const Icon(Icons.play_arrow_rounded, size: 16), label: const Text('RETOMAR')),
+        const SizedBox(width: 8),
+        TextButton(onPressed: _running ? null : _dismissPendingTask, child: const Text('DESCARTAR')),
+      ]),
+    ]),
+  );
 
   Widget _emptyState() => Center(child: SingleChildScrollView(padding: const EdgeInsets.all(24), child: ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 560), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1644,6 +1727,23 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       if (mounted) setState(() => _screenReadingEnabled = false);
     }
   }
+  Future<void> _exportAudit({required bool html}) async {
+    try {
+      final report = await NetworkAuditRecorder.instance.exportLatest();
+      final source = File((html ? report['htmlPath'] : report['jsonPath']).toString());
+      final bytes = await source.readAsBytes();
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Exportar auditoria do NETWORK',
+        fileName: html ? 'NETWORK-auditoria.html' : 'NETWORK-auditoria.json',
+        bytes: bytes,
+      );
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(path == null ? 'Exportação cancelada.' : 'Relatório exportado: $path'),
+      ));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Auditoria: $error')));
+    }
+  }
   Future<void> _save() async {
     setState(() => _saving = true);
     try {
@@ -1738,10 +1838,32 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
           value: _floatingBubbleEnabled,
           onChanged: _setFloatingBubbleEnabled,
         ),
+        OutlinedButton.icon(
+          onPressed: () => _setFloatingBubbleEnabled(true),
+          icon: const Icon(Icons.open_in_new_rounded, size: 15),
+          label: const Text('CONFIGURAR PERMISSÃO DA BOLINHA'),
+        ),
+      ])),
+      const Divider(height: 1),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _sectionTitle('Acessibilidade Android', '06'),
+        const Text('Necessária para localizar campos, ler a tela e controlar outros aplicativos. O Android solicita a ativação uma única vez; você pode voltar a esta opção quando quiser.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () async {
+            try {
+              await const MethodChannel('micro/runtime').invokeMethod('openAccessibilitySettings');
+            } catch (error) {
+              if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível abrir as configurações: $error')));
+            }
+          },
+          icon: const Icon(Icons.accessibility_new_rounded, size: 16),
+          label: const Text('CONFIGURAR ACESSIBILIDADE'),
+        ),
       ])),
       const Divider(height: 1),
       Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _sectionTitle('Leitura da tela', '06'),
+        _sectionTitle('Leitura da tela', '07'),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text('Permitir leitura de tela (OCR)', style: TextStyle(fontSize: 11)),
@@ -1752,7 +1874,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       ])),
       const Divider(height: 1),
       Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _sectionTitle('Janelas de aplicativos', '07'),
+        _sectionTitle('Janelas de aplicativos', '08'),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text('Abrir em janelas flutuantes', style: TextStyle(fontSize: 11)),
@@ -1760,6 +1882,16 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
           value: _multiWindowEnabled,
           onChanged: _setMultiWindowEnabled,
         ),
+      ])),
+      const Divider(height: 1),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _sectionTitle('Auditoria completa de execução', '09'),
+        const Text('Registra decisões, chamadas de ferramentas, argumentos com dados sensíveis ocultados, resultados, tempos, eventos de Acessibilidade e erros técnicos. Exporte durante ou depois de uma tarefa.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
+        const SizedBox(height: 10),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          OutlinedButton.icon(onPressed: () => _exportAudit(html: true), icon: const Icon(Icons.article_outlined, size: 15), label: const Text('EXPORTAR HTML')),
+          OutlinedButton.icon(onPressed: () => _exportAudit(html: false), icon: const Icon(Icons.data_object, size: 15), label: const Text('EXPORTAR JSON')),
+        ]),
       ])),
       SizedBox(width: double.infinity, child: FilledButton(onPressed: _saving ? null : _save,
         child: Text(_saving ? 'SALVANDO…' : 'SALVAR ALTERAÇÕES', style: const TextStyle(fontSize: 10, letterSpacing: .8)))),
