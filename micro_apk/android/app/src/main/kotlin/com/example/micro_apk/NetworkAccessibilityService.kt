@@ -278,7 +278,6 @@ class NetworkAccessibilityService : AccessibilityService() {
         val popup = pendingSamsungPopup
         if (popup != null) {
             pendingSamsungPopup = null
-            mainHandler.removeCallbacks(popup.timeout)
             cancelled = true
         }
         return cancelled
