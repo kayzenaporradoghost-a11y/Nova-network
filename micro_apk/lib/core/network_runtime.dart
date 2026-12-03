@@ -329,7 +329,7 @@ class ToolAgentService {
     {'type':'function','function':{'name':'phone_android_sensitivity','description':'Auditoria de permissões e capacidades do Android: permissões runtime do NETWORK, acessibilidade, sobreposição, notificações, acesso de uso, captura de tela temporária, versão Android e limitações. Consulta somente; não concede permissões.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual em qualquer aplicativo: usa Acessibilidade e complementa automaticamente com a captura visual/OCR ativada nas personalizações quando a árvore não expõe conteúdo suficiente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_screen_ocr_capture','description':'Captura e reconhece visualmente a tela atual de qualquer aplicativo usando a autorização de leitura de tela das personalizações; retorna textos e posições para interação visual.','parameters':{'type':'object','properties':{}}}},
-    {'type':'function','function':{'name':'phone_wait_for_text','description':'Aguarda eventos de Acessibilidade até o texto, campo editável ou controle semanticamente equivalente aparecer. Não dependa de placeholder literal; aceita alternativas separadas por | e timeout_ms opcional.','parameters':{'type':'object','properties':{'text':{'type':'string'},'timeout_ms':{'type':'integer','minimum':0}},'required':['text']}}},
+    {'type':'function','function':{'name':'phone_wait_for_text','description':'Aguarda somente eventos reais de Acessibilidade até o texto, campo editável ou controle semanticamente equivalente aparecer. Não usa cronômetro, polling nem espera de carregamento completo; use apenas quando o próximo alvo ainda não existe na árvore atual.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
     {'type':'function','function':{'name':'phone_tap_text','description':'Localiza e toca imediatamente texto com correspondência exata ou aproximada: ignora caixa/acentos/pontuação, entende abreviações, iniciais, fragmentos e erros comuns de digitação/transcrição. Tenta primeiro Acessibilidade; se o alvo não estiver exposto e a leitura visual estiver ativada, usa OCR e toca nos bounds únicos do texto reconhecido. Compara os candidatos visíveis e não exige grafia idêntica. Aceita alternativas separadas por |.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
     {'type':'function','function':{'name':'phone_tap','description':'Toca na tela usando coordenadas x e y lidas da tela.','parameters':{'type':'object','properties':{'x':{'type':'number'},'y':{'type':'number'}},'required':['x','y']}}},
     {'type':'function','function':{'name':'phone_long_press','description':'Pressiona e segura a tela nas coordenadas x e y.','parameters':{'type':'object','properties':{'x':{'type':'number'},'y':{'type':'number'},'duration':{'type':'integer'}},'required':['x','y']}}},
@@ -568,30 +568,28 @@ class ToolAgentService {
         );
       }
       if (transientNetworkError || transientHttpError) {
-        // A missão não é encerrada por uma quantidade fixa de tentativas.
-        // Em 429 respeita Retry-After quando informado; sem cabeçalho usa
-        // backoff progressivo para não martelar o limite por IP do gateway.
-        final exponent = retryCount > 5 ? 5 : retryCount;
-        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\d+)').firstMatch(errorText);
+        // Não há backoff criado pelo aplicativo: falhas de conexão reconectam
+        // imediatamente. HTTP 429 respeita apenas o Retry-After do provedor.
+        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\\d+)').firstMatch(errorText);
         final retryAfterSeconds = retryAfterMatch == null
             ? null
             : int.tryParse(retryAfterMatch.group(1)!);
-        final delay = status == 429
-            ? Duration(seconds: retryAfterSeconds != null
-                ? (retryAfterSeconds < 1 ? 1 : retryAfterSeconds > 900 ? 900 : retryAfterSeconds)
-                : (15 * (1 << exponent) > 900 ? 900 : 15 * (1 << exponent)))
-            : Duration(seconds: 1 << exponent);
+        if (status == 429 && (retryAfterSeconds == null || retryAfterSeconds <= 0)) {
+          throw StateError('O provedor recusou novas chamadas (HTTP 429) sem informar Retry-After. Esse é um limite externo, não um timeout da NETWORK.');
+        }
         onProgress(status == 429
-            ? 'Provedor limitou a taxa (HTTP 429); aguardando ${delay.inSeconds}s e tentando novamente…'
-            : 'Conexão do provedor interrompida; reconectando em ${delay.inSeconds}s (tentativa contínua)…');
+            ? 'O provedor informou Retry-After de ${retryAfterSeconds}s; respeitando a restrição externa.'
+            : 'Conexão interrompida; reconectando imediatamente…');
         final previousClient = _sessionClient;
         _sessionClient = http.Client();
         if (identical(_activeClient, previousClient)) _activeClient = null;
         previousClient.close();
-        await Future.any<void>([
-          Future<void>.delayed(delay),
-          _stopSignal?.future ?? Future<void>.value(),
-        ]);
+        if (status == 429) {
+          await Future.any<void>([
+            Future<void>.delayed(Duration(seconds: retryAfterSeconds!)),
+            _stopSignal?.future ?? Future<void>.value(),
+          ]);
+        }
         if (_stopped) throw StateError('Execução interrompida pelo usuário.');
         return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,retryCount:retryCount + 1,usedFreeFallback:usedFreeFallback);
       }
@@ -821,7 +819,7 @@ class ToolAgentService {
     return _enrichScreenSnapshot(accessibility);
   }
 
-  Future<dynamic> _waitForPhoneText(String target, {int timeoutMs = 0}) async {
+  Future<dynamic> _waitForPhoneText(String target) async {
     final candidates = target.split('|').map(_normalizeVisualLabel).where((v) => v.isNotEmpty).toList();
     if (candidates.isEmpty) return false;
     bool containsTarget(String snapshot) {
@@ -829,29 +827,21 @@ class ToolAgentService {
       return candidates.any((candidate) => visible.contains(candidate));
     }
 
-    final deadline = DateTime.now().add(Duration(milliseconds: timeoutMs.clamp(0, 120000).toInt()));
     while (true) {
-      // Registra o observador antes da leitura para não perder um evento que
-      // chegue entre a consulta da tela e a espera.
+      // Registra o observador antes da leitura para não perder um evento entre
+      // a consulta e a inscrição. Sem deadline, polling ou prazo de tela.
       final signal = Completer<int>();
       _screenChangeSignal = signal;
       try {
         final snapshot = (await _channel.invokeMethod<dynamic>('phone_screen_read'))?.toString() ?? '';
         if (containsTarget(snapshot)) return true;
-        if (timeoutMs <= 0) return false;
-        final remaining = deadline.difference(DateTime.now()).inMilliseconds;
-        if (remaining <= 0) return false;
-        try {
-          await signal.future.timeout(Duration(milliseconds: remaining));
-        } on TimeoutException {
-          return false;
-        }
+        // Só bloqueia quando a IA pediu explicitamente este observador.
+        await signal.future;
         final eventSnapshot = _latestScreenEvent?['screen']?.toString() ?? '';
         if (eventSnapshot.isNotEmpty && containsTarget(eventSnapshot)) return true;
       } finally {
         if (identical(_screenChangeSignal, signal)) _screenChangeSignal = null;
       }
-      if (DateTime.now().isAfter(deadline)) return false;
     }
   }
 
@@ -1666,7 +1656,6 @@ class ToolAgentService {
     }
     messages.add({'role':'system','content':'REGRA FINAL: execute somente o pedido. Ações explícitas e claras devem ser concluídas sem confirmação redundante. Não acrescente ações nem verificações depois da última etapa solicitada.'});
     var inferenceRounds = 0;
-    var finalEvidencePromptSent = false;
     var lastKnowledgePackage = '';
     // Persist the user's mission before the first network request. A crash or
     // Android process kill during the very first inference must not erase it.
@@ -1760,18 +1749,17 @@ class ToolAgentService {
         try { hasActionEvidence = await _journal.hasVerifiedAction(); } catch (_) {}
         if (NetworkExecutionPolicy.requiresActionEvidence(prompt) &&
             !hasActionEvidence) {
-          if (!finalEvidencePromptSent) {
-            finalEvidencePromptSent = true;
-            messages.add({'role':'system','content':'VERIFICAÇÃO OBRIGATÓRIA: o pedido contém uma ação, mas o executor ainda não registrou nenhuma ação concluída com resultado verificável. Não diga que concluiu. Execute a ferramenta adequada agora; se houver bloqueio real, explique-o sem alegar sucesso.'});
-            await _saveCheckpoint(prompt, messages, phase:'awaiting_action_evidence', inferenceRounds:inferenceRounds);
-            onProgress('Aguardando execução comprovável da ação solicitada');
-            continue;
+          // Sem limite de uma única tentativa de correção. A IA recebe o
+          // controle novamente até executar ou reconhecer um bloqueio real.
+          final alreadyPrompted = messages.any((item) =>
+              item['role'] == 'system' &&
+              item['content']?.toString().startsWith('VERIFICAÇÃO OBRIGATÓRIA: o pedido contém uma ação') == true);
+          if (!alreadyPrompted) {
+            messages.add({'role':'system','content':'VERIFICAÇÃO OBRIGATÓRIA: o pedido contém uma ação, mas o executor ainda não registrou nenhuma ação concluída com resultado verificável. Não diga que concluiu. Continue escolhendo ferramentas e rotas até executar a ação ou identificar um bloqueio externo real; se houver bloqueio real, explique-o sem alegar sucesso.'});
           }
-          await _screenSubscription?.cancel();
-          _screenSubscription = null;
-          try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
-          AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
-          return 'Não consegui confirmar a execução da ação solicitada. Nenhuma conclusão foi registrada como sucesso.';
+          await _saveCheckpoint(prompt, messages, phase:'awaiting_action_evidence', inferenceRounds:inferenceRounds);
+          onProgress('A ação ainda não foi comprovada; o agente está escolhendo a próxima etapa');
+          continue;
         }
         await _screenSubscription?.cancel();
         _screenSubscription = null;
