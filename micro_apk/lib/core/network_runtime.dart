@@ -519,6 +519,28 @@ class ToolAgentService {
     }
   }
 
+  Duration _aiRetryDelay(Object error, int retryCount) {
+    // Respeita Retry-After (segundos ou data HTTP) para não agravar 429/503.
+    final header = RegExp(r'Retry-After:\\s*([^\\r\\n]+)', caseSensitive:false)
+        .firstMatch(error.toString())?.group(1)?.trim();
+    if (header != null && header.isNotEmpty) {
+      final seconds = num.tryParse(header);
+      if (seconds != null && seconds > 0) {
+        return Duration(milliseconds:(seconds * 1000).ceil());
+      }
+      final date = DateTime.tryParse(header);
+      if (date != null) {
+        final remaining = date.toUtc().difference(DateTime.now().toUtc());
+        if (remaining > Duration.zero) return remaining;
+      }
+    }
+    // Backoff exponencial limitado: 1, 2, 4, 8, 16 e 30 segundos.
+    // É espera de recuperação de rede, não atraso entre ações Android.
+    final exponent = retryCount.clamp(0, 5).toInt();
+    final seconds = exponent >= 5 ? 30 : (1 << exponent);
+    return Duration(seconds:seconds);
+  }
+
   Future<Map<String,dynamic>> _streamTurnWithRetry({
     required String endpoint,
     required String model,
@@ -529,93 +551,82 @@ class ToolAgentService {
     required void Function(String) onProgress,
     int retryCount = 0,
   }) async {
-    // Nunca encaminhe silenciosamente conversas, arquivos ou dados do usuário
-    // para um provedor terceiro que não foi escolhido nas configurações.
-    // O endpoint/modelo configurados são a única origem de inferência.
-    if (_stopped) throw StateError('Execução interrompida pelo usuário.');
-    try {
-      return await _streamTurn(
-        endpoint: endpoint,
-        model: model,
-        token: token,
-        messages: messages,
-        tools: tools,
-        onTextChunk: onTextChunk,
-      );
-    } catch (error) {
-      if (_stopped) rethrow;
-      final errorText = error.toString();
-      final match = RegExp(r'IA HTTP (\d{3})').firstMatch(errorText);
-      final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
-      final lowerError = errorText.toLowerCase();
-      final transientNetworkError = error is TimeoutException ||
-          error is SocketException || error is http.ClientException ||
-          error is HandshakeException || error is TlsException ||
-          lowerError.contains('connection closed') ||
-          lowerError.contains('connection reset') ||
-          lowerError.contains('broken pipe') ||
-          lowerError.contains('unexpected eof') ||
-          lowerError.contains('stream was closed') ||
-          lowerError.contains('bad state') ||
-          lowerError.contains('failed host lookup') ||
-          lowerError.contains('network is unreachable');
-      final transientHttpError = status == 408 || status == 425 ||
-          status == 429 || status == 500 || status == 502 ||
-          status == 503 || status == 504;
-      if (transientNetworkError || transientHttpError) {
-        final previousClient = _sessionClient;
-        _sessionClient = http.Client();
-        if (identical(_activeClient, previousClient)) _activeClient = null;
-        previousClient.close();
-        // Sem pausa artificial entre tentativas: recria a conexão e tenta imediatamente.
-        // Sem espera artificial: a próxima tentativa começa imediatamente.
-        if (_stopped) throw StateError('Execução interrompida pelo usuário.');
-        return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,retryCount:retryCount + 1);
+    // Mantém endpoint, modelo, token e histórico escolhidos pelo usuário.
+    // Nunca envia a conversa para outro provedor sem autorização.
+    var failures = retryCount;
+    while (true) {
+      if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+      try {
+        return await _streamTurn(
+          endpoint:endpoint,
+          model:model,
+          token:token,
+          messages:messages,
+          tools:tools,
+          onTextChunk:onTextChunk,
+        );
+      } catch (error) {
+        if (_stopped) rethrow;
+        final errorText = error.toString();
+        final match = RegExp(r'IA HTTP (\\d{3})').firstMatch(errorText);
+        final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
+        final lowerError = errorText.toLowerCase();
+        final transientNetworkError = error is TimeoutException ||
+            error is SocketException || error is http.ClientException ||
+            error is HandshakeException || error is TlsException ||
+            lowerError.contains('connection closed') ||
+            lowerError.contains('connection reset') ||
+            lowerError.contains('broken pipe') ||
+            lowerError.contains('unexpected eof') ||
+            lowerError.contains('stream was closed') ||
+            lowerError.contains('bad state') ||
+            lowerError.contains('failed host lookup') ||
+            lowerError.contains('network is unreachable');
+        final transientHttpError = status == 408 || status == 425 ||
+            status == 429 || status == 500 || status == 502 ||
+            status == 503 || status == 504;
+        if (transientNetworkError || transientHttpError) {
+          final previousClient = _sessionClient;
+          _sessionClient = http.Client();
+          if (identical(_activeClient, previousClient)) _activeClient = null;
+          previousClient.close();
+          failures++;
+          final delay = _aiRetryDelay(error, failures - 1);
+          final reason = status == 429
+              ? 'limite temporário do provedor'
+              : status >= 500
+                  ? 'instabilidade temporária do provedor'
+                  : 'interrupção temporária da conexão';
+          onProgress('NETWORK mantendo a tarefa: $reason. Reconectando e tentando novamente em ${delay.inSeconds}s (tentativa $failures).');
+          await Future<void>.delayed(delay);
+          if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+          continue;
+        }
+
+        String explanation;
+        switch (status) {
+          case 400:
+          case 404:
+            explanation = 'modelo ou formato de solicitação não aceito; confira o ID do modelo e os recursos de ferramentas';
+            break;
+          case 401:
+          case 403:
+            explanation = 'chave/API sem autorização para este provedor ou modelo';
+            break;
+          case 402:
+            explanation = 'saldo/créditos insuficientes no provedor';
+            break;
+          case 413:
+            explanation = 'solicitação grande demais; reduza anexos ou histórico';
+            break;
+          default:
+            explanation = error is TimeoutException
+                ? 'a conexão ou o provedor encerrou a inferência'
+                : 'falha não transitória na solicitação ao provedor';
+        }
+        onProgress('Falha não recuperável automaticamente: $explanation');
+        throw StateError('IA indisponível: $explanation. A tarefa foi preservada para retomada. Detalhe técnico: $error');
       }
-      String explanation;
-      switch (status) {
-        case 400:
-        case 404:
-          explanation = 'modelo ou formato de solicitação não aceito; confira o ID do modelo e os recursos de ferramentas';
-          break;
-        case 401:
-        case 403:
-          explanation = 'chave/API sem autorização para este provedor ou modelo';
-          break;
-        case 402:
-          explanation = 'saldo/créditos insuficientes no provedor';
-          break;
-        case 413:
-          explanation = 'solicitação grande demais; reduza anexos ou histórico';
-          break;
-        case 429:
-          explanation = 'limite de requisições atingido; aguarde o Retry-After informado pelo provedor';
-          break;
-        case 500:
-        case 502:
-          explanation = 'o provedor ou a infraestrutura upstream está temporariamente indisponível';
-          break;
-        case 503:
-          final lowerBody = errorText.toLowerCase();
-          explanation = lowerBody.contains('insufficient balance') || lowerBody.contains('credit') || lowerBody.contains('trial') || lowerBody.contains('plan')
-              ? 'o modelo/provedor escolhido esgotou créditos ou cota de teste; use kilo-auto/free para selecionar um modelo gratuito disponível'
-              : 'o provedor ou a infraestrutura upstream está temporariamente indisponível'; 
-          break;
-        default:
-          explanation = error is TimeoutException
-              ? 'a conexão ou o provedor encerrou a inferência; não há prazo máximo local para a missão'
-              : 'falha de conexão ou resposta do provedor';
-      }
-      if (error is TimeoutException || error is SocketException ||
-          error is http.ClientException || error is HandshakeException ||
-          error is TlsException) {
-        final previousClient = _sessionClient;
-        _sessionClient = http.Client();
-        if (identical(_activeClient, previousClient)) _activeClient = null;
-        previousClient.close();
-      }
-      onProgress('Falha no provedor configurado: $explanation');
-      throw StateError('IA indisponível: $explanation. Nenhum provedor alternativo recebeu sua conversa. Detalhe técnico: $error');
     }
   }
 
