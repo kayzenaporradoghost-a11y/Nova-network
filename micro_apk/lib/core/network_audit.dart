@@ -161,7 +161,7 @@ class NetworkAuditRecorder {
 
   String _clip(String value, int limit) {
     final redacted = value.replaceAll(
-      RegExp(r'(?i)(password|passwd|senha|token|api[_ -]?key|authorization|secret)\\s*[:=]\\s*[^\\s,;]+'),
+      RegExp(r'(password|passwd|senha|token|api[_ -]?key|authorization|secret)\s*[:=]\s*[^\s,;]+', caseSensitive: false),
       r'$1=[REDACTED]',
     );
     return redacted.length <= limit ? redacted : '${redacted.substring(0, limit)}…[truncated]';
