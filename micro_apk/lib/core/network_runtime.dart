@@ -322,6 +322,7 @@ class ToolAgentService {
     {'type':'function','function':{'name':'media_generate_image','description':'Gera uma imagem real a partir de texto. Tenta primeiro AI Horde anônimo; se falhar, alterna para Vexa AI (gateway público de imagem). Baixa e salva o arquivo no armazenamento local do NETWORK. Nenhum dos dois exige chave pessoal; disponibilidade e limites variam. Use quando o usuário pedir para criar/desenhar/gerar uma imagem.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição detalhada da imagem.'},'width':{'type':'integer','enum':[256,384,512]},'height':{'type':'integer','enum':[256,384,512]}},'required':['prompt']}}},
     {'type':'function','function':{'name':'agent_consult','description':'Consulta em paralelo até 2 especialistas do catálogo de 130. Use somente quando a tarefa for complexa e opiniões técnicas independentes melhorarem a resposta. Os especialistas analisam e recomendam; não executam ações. Você continua responsável pela decisão final. Escolha os IDs exibidos no catálogo contextual.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':2,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
     {'type':'function','function':{'name':'agent_performance_report','description':'Retorna métricas de latência p50/p95 coletadas neste processo: eventos de Acessibilidade, inferência, especialistas e ferramentas.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_agent_status','description':'Retorna métricas reais do motor nativo Android: papéis Navigator/Executor/Verifier, ações medidas, falhas e latência p50/p95. Consulta somente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'memory_list','description':'Lista as notas persistentes do usuário no NETWORK. Consulte antes de repetir decisões ou iniciar trabalhos em andamento.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'memory_search','description':'Busca contexto, decisões e histórico nas notas persistentes do NETWORK.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
     {'type':'function','function':{'name':'memory_save','description':'Salva uma decisão, preferência técnica ou estado importante para continuar em conversas futuras. Nunca salve senhas, tokens ou segredos.','parameters':{'type':'object','properties':{'title':{'type':'string'},'content':{'type':'string'}},'required':['title','content']}}},
@@ -680,7 +681,7 @@ class ToolAgentService {
     return {'saved':true,'file':name,'path':file.path};
   }
 
-  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text'};
+  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text','phone_agent_status'};
 
   static Future<Map<String,dynamic>> readCurrentScreenOcr() async {
     final service = ToolAgentService._screenOcrFactory();
@@ -1246,6 +1247,7 @@ class ToolAgentService {
     if (name == 'phone_open_app_window') return _channel.invokeMethod<dynamic>('phone_open_app_window',{'package':args['package']});
     if (name == 'phone_list_apps') return _channel.invokeMethod<dynamic>('phone_list_apps');
     if (name == 'phone_android_sensitivity') return _channel.invokeMethod<dynamic>('phone_android_sensitivity');
+    if (name == 'phone_agent_status') return _channel.invokeMethod<dynamic>('phone_agent_status');
     if (name == 'phone_screen_read') return _readPhoneScreen();
     if (name == 'phone_screen_ocr_capture') return _captureAndReadScreen();
     if (name == 'phone_tap_text') return _tapPhoneText(args['text']?.toString() ?? '');
@@ -1353,7 +1355,7 @@ class ToolAgentService {
       final output = name == 'agent_consult'
           ? await _consultSpecialists(args,onProgress)
           : name == 'agent_performance_report'
-              ? AgentPerformanceMetrics.snapshot()
+              ? <String,dynamic>{'dart':AgentPerformanceMetrics.snapshot(),'android':await _channel.invokeMethod<dynamic>('phone_agent_status')}
               : await _executeTool(name,args,accessMode:accessMode,confirmDangerous:confirmDangerous,openAppFeature:openAppFeature);
       final safeOutput = await _resolveJsonValue(output);
       return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode(safeOutput)};
