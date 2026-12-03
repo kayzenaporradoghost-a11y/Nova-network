@@ -26,6 +26,9 @@ import android.view.accessibility.AccessibilityWindowInfo
 import io.flutter.plugin.common.EventChannel
 
 class NetworkAccessibilityService : AccessibilityService() {
+    // Um único executor possui o controle da interface; os outros papéis não tocam.
+    private val agentCoordinator = NetworkAgentCoordinator()
+
     companion object {
         @Volatile private var active: NetworkAccessibilityService? = null
         fun isConnected(): Boolean = active != null
@@ -98,7 +101,7 @@ class NetworkAccessibilityService : AccessibilityService() {
 
         fun execute(action: String, args: Map<String, Any?>): Any {
             val service = active ?: throw IllegalStateException("Ative NETWORK - Controle do celular nas configurações de Acessibilidade.")
-            return service.perform(action, args)
+            return service.agentCoordinator.execute(action, args) { service.perform(action, args) }
         }
 
         fun openAppAndRead(packageName: String, callback: (String) -> Unit) {
@@ -463,6 +466,7 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun perform(action: String, args: Map<String, Any?>): Any {
         return when (action) {
+            "phone_agent_status" -> agentCoordinator.snapshot()
             "phone_screen_read" -> readScreen()
             "phone_ui_index" -> UiIndex(rootInActiveWindow).summary()
             "phone_execute_batch" -> { if (!featureFlag("FF_BATCH")) throw IllegalStateException("FF_BATCH está desligada."); executeBatch(args) }
