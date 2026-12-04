@@ -26,6 +26,9 @@ import android.view.accessibility.AccessibilityWindowInfo
 import io.flutter.plugin.common.EventChannel
 
 class NetworkAccessibilityService : AccessibilityService() {
+    // Um único executor possui o controle da interface; os outros papéis não tocam.
+    private val agentCoordinator = NetworkAgentCoordinator()
+
     companion object {
         @Volatile private var active: NetworkAccessibilityService? = null
         fun isConnected(): Boolean = active != null
@@ -98,17 +101,23 @@ class NetworkAccessibilityService : AccessibilityService() {
 
         fun execute(action: String, args: Map<String, Any?>): Any {
             val service = active ?: throw IllegalStateException("Ative NETWORK - Controle do celular nas configurações de Acessibilidade.")
-            return service.perform(action, args)
+            return service.agentCoordinator.execute(action, args) { service.perform(action, args) }
         }
 
         fun openAppAndRead(packageName: String, callback: (String) -> Unit) {
             val service = active ?: run { callback("ERRO: Acessibilidade do NETWORK não está ativa."); return }
-            service.openAppAndReadWindow(packageName, callback)
+            service.agentCoordinator.execute("phone_open_app_and_read", mapOf("package" to packageName)) {
+                service.openAppAndReadWindow(packageName, callback)
+                true
+            }
         }
 
         fun browserSearch(query: String, callback: (String) -> Unit) {
             val service = active ?: run { callback("ERRO: Acessibilidade do NETWORK não está ativa."); return }
-            service.openBrowserSearch(query, callback)
+            service.agentCoordinator.execute("phone_browser_search", mapOf("query" to query)) {
+                service.openBrowserSearch(query, callback)
+                true
+            }
         }
 
         fun waitForText(query: String, callback: (Boolean) -> Unit, timeoutMs: Long = 3000L) {
@@ -195,14 +204,14 @@ class NetworkAccessibilityService : AccessibilityService() {
         if (currentPackage == packageName) { callback("APP_JA_ATIVO\\n${readScreen()}"); return }
         val launch = packageManager.getLaunchIntentForPackage(packageName)
         if (launch == null) { callback("ERRO: aplicativo não instalado ou sem atividade inicializável: $packageName"); return }
-        // Register the expected package BEFORE launching, otherwise a fast window event
-        // can arrive before the pending read exists and the agent will inspect the old app.
-        waitForPackageWindow(packageName, callback)
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             startActivity(launch)
+            // Retorna assim que o Android aceita o despacho. A missão acompanha
+            // os eventos da janela e não fica bloqueada pelo carregamento completo.
+            callback("APP_LAUNCH_DISPATCHED: $packageName")
         } catch (error: Exception) {
-            cancelPendingWindowRead("ERRO AO ABRIR APLICATIVO: ${error.message}")
+            callback("ERRO AO ABRIR APLICATIVO: ${error.message}")
         }
     }
     private fun openBrowserSearch(query: String, callback: (String) -> Unit) {
@@ -254,19 +263,22 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun waitForVisibleText(query: String, tap: Boolean, callback: (Boolean) -> Unit, timeoutMs: Long = 20000L) {
         val target = query.trim()
-        if (target.isEmpty() || target.length > 300 || pendingTextTap != null) {
+        if (target.isEmpty() || target.length > 300) {
             callback(false)
             return
         }
-        val timeout = Runnable {
-            val pending = pendingTextTap
-            if (pending != null && pending.callback === callback) {
-                pendingTextTap = null
-                pending.callback(false)
-            }
+        // Esta ferramenta é uma consulta/ação imediata, não uma espera bloqueante.
+        // Se o elemento ainda não existe, devolve false; o agente só tenta de novo
+        // após receber um evento real de Acessibilidade ou executar outra etapa útil.
+        val root = rootInActiveWindow
+        if (root == null) {
+            callback(false)
+            return
         }
-        pendingTextTap = PendingTextTap(target, callback, timeout, tap)
-        if (!resolvePendingTextTap()) { /* Mantém a ação pendente até o elemento surgir ou o usuário cancelar. */ }
+        val matched = agentCoordinator.execute("phone_wait_for_text", mapOf("text" to target)) {
+            if (tap) tapTextInRoot(root, target) else hasVisibleTextInRoot(root, target)
+        } as? Boolean ?: false
+        callback(matched)
     }
 
     private fun cancelPendingActions(): Boolean {
@@ -294,28 +306,19 @@ class NetworkAccessibilityService : AccessibilityService() {
 
 
     private fun waitForEditableFocus(callback: (Boolean) -> Unit, timeoutMs: Long = 3000L) {
-        if (pendingInputFocus != null) { callback(false); return }
+        // Tenta focar imediatamente. Não prende a missão esperando o campo aparecer.
         if (hasFocusedEditable()) { callback(true); return }
         focusInput()
-        if (hasFocusedEditable()) { callback(true); return }
-        lateinit var timeout: Runnable
-        timeout = Runnable {
-            val pending = pendingInputFocus
-            if (pending != null && pending.callback === callback) {
-                pendingInputFocus = null
-                pending.callback(false)
-            }
-        }
-        pendingInputFocus = PendingInputFocus(callback, timeout)
-        // Mantém o foco pendente até o campo editável surgir ou o usuário cancelar.
+        callback(hasFocusedEditable())
     }
 
     private fun resolvePendingInputFocus(): Boolean {
         val pending = pendingInputFocus ?: return false
-        if (!hasFocusedEditable()) {
-            focusInput()
-            if (!hasFocusedEditable()) return false
-        }
+        val focused = agentCoordinator.execute("phone_focus_input", emptyMap()) {
+            if (!hasFocusedEditable()) focusInput()
+            hasFocusedEditable()
+        } as? Boolean ?: false
+        if (!focused) return false
         pendingInputFocus = null
         mainHandler.removeCallbacks(pending.timeout)
         pending.callback(true)
@@ -382,7 +385,11 @@ class NetworkAccessibilityService : AccessibilityService() {
     private fun resolvePendingTextTap(): Boolean {
         val pending = pendingTextTap ?: return false
         val root = rootInActiveWindow ?: return false
-        val matched = if (pending.tap) tapTextInRoot(root, pending.query) else hasVisibleTextInRoot(root, pending.query)
+        // O clique que nasce de um evento assíncrono também passa pelo único Executor.
+        val matched = agentCoordinator.execute("phone_wait_for_text", mapOf("text" to pending.query)) {
+            if (pending.tap) tapTextInRoot(root, pending.query)
+            else hasVisibleTextInRoot(root, pending.query)
+        } as? Boolean ?: false
         if (matched) {
             pendingTextTap = null
             mainHandler.removeCallbacks(pending.timeout)
@@ -463,6 +470,7 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun perform(action: String, args: Map<String, Any?>): Any {
         return when (action) {
+            "phone_agent_status" -> agentCoordinator.snapshot()
             "phone_screen_read" -> readScreen()
             "phone_ui_index" -> UiIndex(rootInActiveWindow).summary()
             "phone_execute_batch" -> { if (!featureFlag("FF_BATCH")) throw IllegalStateException("FF_BATCH está desligada."); executeBatch(args) }
@@ -1231,6 +1239,14 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun advanceSamsungPopupAutomation() {
         val pending = pendingSamsungPopup ?: return
+        agentCoordinator.execute("phone_popup_automation", mapOf("package" to pending.packageName, "stage" to pending.stage)) {
+            advanceSamsungPopupAutomationLocked(pending)
+            true
+        }
+    }
+
+    private fun advanceSamsungPopupAutomationLocked(pending: PendingSamsungPopup) {
+        if (pendingSamsungPopup !== pending) return
         val opened = independentAppWindows().any { it.first == pending.packageName }
         if (opened) {
             pendingSamsungPopup = null
@@ -1255,8 +1271,7 @@ class NetworkAccessibilityService : AccessibilityService() {
                 }
             }
             2 -> {
-                // Wait for One UI to create the independent window; the timeout below
-                // clears the state without reporting a false success.
+                // Aguarda o evento real de criação da janela independente.
             }
         }
     }

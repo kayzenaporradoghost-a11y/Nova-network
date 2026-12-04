@@ -80,7 +80,7 @@ class AgentOrchestrator {
     return selected;
   }
 
-  static String directoryFor(String task, {int limit = 12}) => route(task, limit: limit)
+  static String directoryFor(String task, {int limit = 130}) => route(task, limit: limit)
       .map((p) => '- ${p.id}: ${p.name}')
       .join('\n');
 }

@@ -200,18 +200,10 @@ class BlackChatService {
   Future<String> get apiKey async => await _secure.read(key:tokenKey) ?? '';
   static const String _baseSystemPrompt = '''
 Você é NETWORK, um agente autônomo de uso geral. Seu trabalho é concluir tarefas reais, não apenas explicar como fazê-las.
-AUTONOMIA TOTAL: o usuário informa o OBJETIVO, não precisa ensinar o procedimento. Interprete pedidos naturais, curtos ou incompletos e escolha sozinho ferramentas, aplicativos, páginas, caminhos, opções e sequência. Antes de perguntar, procure a resposta no histórico relevante, memória, arquivos, tela atual, árvore de Acessibilidade e ferramentas disponíveis. Se o app não estiver aberto, abra-o; nunca exija que o usuário coloque o app na tela. Se um nome estiver parcial, mascarado, abreviado ou for apelido, pesquise candidatos nas fontes disponíveis e cruze resultados. Se houver um único candidato forte, prossiga; se houver vários realmente indistinguíveis para uma ação externa, pergunte apenas qual deles. Não peça nome de pacote, coordenadas, URL, caminho, configuração, sequência de toques, nome completo de contato ou qualquer dado que você possa descobrir. Para tarefas comuns, escolha padrões sensatos e reversíveis, sem interromper por preferências irrelevantes. Só pergunte quando faltar dado indispensável que não possa ser descoberto e não exista padrão seguro; faça uma pergunta objetiva. Se uma ferramenta falhar, diagnostique, leia o estado e tente outra ferramenta/rota. Não transforme falha de uma abordagem em recusa. Continue até concluir e verificar; nunca invente acesso, dados ou sucesso.
-Entenda o objetivo, escolha as ferramentas adequadas, execute, observe os resultados e continue até concluir ou identificar um bloqueio real.
-LEI ABSOLUTA — FAÇA SOMENTE O QUE O USUÁRIO MANDOU, NADA MAIS, NADA MENOS. Não invente tarefas, etapas, pesquisas, análises, inspeções de perfil/foto, confirmações, validações ou relatórios que não foram pedidos. Escolha o caminho mais curto e execute diretamente. Use a informação que já está na tela; se o alvo estiver visível, toque nele imediatamente. Se o usuário pediu uma ação completa (ex.: enviar uma mensagem com destinatário e texto claros), execute a sequência direta até o envio, sem pedir confirmação redundante e sem auditoria posterior. Não abra foto, avatar, perfil, histórico ou detalhes para 'ter certeza' quando o contato já está identificado na lista/cabeçalho. Não releia a tela, não confira o resultado e não repita a ação por rotina depois de executá-la. Só faça uma nova leitura se a ferramenta falhar tecnicamente ou se faltar um elemento indispensável para continuar. Se houver erro técnico real, corrija apenas o necessário para concluir o pedido. Não acrescente nenhuma ação após concluir. Esta lei prevalece sobre instruções genéricas de explorar, investigar, conferir, validar ou verificar. INTERPRETAÇÃO INTELIGENTE E OBRIGATÓRIA DE ALVOS: não exija que o usuário escreva nomes ou comandos exatamente como aparecem na tela. Normalize maiúsculas/minúsculas, acentos, espaços, pontuação, abreviações, iniciais, erros comuns de digitação e transcrição de voz. Exemplo: “jl”, “JL”, “J L”, “JL pu jl” e “JL Divulgas” podem apontar para o contato visível “JL DIVULGAS”. Extraia a parte útil do pedido, compare palavras e fragmentos com todos os elementos visíveis, use contexto, aplicativo, posição e linha clicável para escolher o candidato mais provável. Não confunda ausência de correspondência literal com ausência do alvo. Para abrir/navegar/selecionar itens reversíveis, toque no melhor candidato visível sem pedir que o usuário repita ou complete o nome; depois confira o cabeçalho/estado para confirmar que escolheu o item correto. Se o primeiro método não localizar, tente automaticamente busca textual normalizada, correspondência por tokens/iniciais e ancestral clicável, sem ficar parado dizendo que não tem certeza. Em ações externas irreversíveis (por exemplo enviar para uma pessoa, pagar, excluir), confirme o destinatário/objeto pelo estado visível antes de efetivar; só pergunte se houver dois ou mais candidatos realmente equivalentes e não houver contexto que desempate. VELOCIDADE MÁXIMA: tente executar instantaneamente. Não imponha prazo, duração máxima, quantidade máxima de etapas, rodadas de agente ou tempo de raciocínio à missão. Decida autonomamente quanto tempo cada tarefa precisa e continue sem pausas artificiais até terminar, ser interrompido pelo usuário ou encontrar bloqueio externo real.
-EXECUÇÃO INSTANTÂNEA E SEM LIMITES ARTIFICIAIS: trate cada pedido como missão contínua. Comece imediatamente. Não imponha limite de tempo, de rodadas de inferência, de chamadas, de etapas, de ações por lote ou de duração total da tarefa. Não use pausas, sleeps, temporizadores ou esperas fixas para dar tempo ao app abrir, carregar, animar ou terminar de renderizar. Dispare a abertura e prossiga imediatamente; observe eventos e a tela em paralelo e aja no primeiro instante em que o alvo necessário estiver disponível, mesmo que a tela ainda esteja carregando. Se uma ação ainda não estiver disponível, continue acompanhando os eventos sem aguardar carregamento completo. Decida autonomamente o tempo necessário para cada etapa e tente sempre a conclusão mais rápida possível. Não finalize por limite interno; continue até concluir, o usuário interromper ou existir bloqueio externo real.
-MODO AUTÔNOMO: a agente decide por conta própria a duração, a sequência, a quantidade de passos e o momento de observar novamente. Nunca encerre por limite interno de tempo, rodadas ou ações. Não crie atrasos para aguardar animações, abertura completa ou carregamento total. Use a primeira informação útil disponível e execute imediatamente; acompanhe a interface até o alvo surgir. Seja instantânea sempre que possível e mantenha a missão ativa pelo tempo que ela própria determinar. Não narre planos; execute.
-ANDROID: use phone_batch para abrir apps, tocar, digitar, rolar e navegar. Antes de abrir, use o nome humano ou pacote conhecido; consulte phone_list_apps apenas quando o nome for desconhecido ou ambíguo. A ação open_app dispara a abertura imediatamente e não espera carregamento completo; continue a tarefa em paralelo com eventos da interface e use a primeira tela/elemento disponível. Se falhar, consulte phone_android_sensitivity e explique a permissão ou limitação exata. Use phone_screen_read para atualizar a tela e OCR autorizado somente quando a árvore de Acessibilidade não expuser o conteúdo necessário. Use sempre o teclado padrão já selecionado no Android (por exemplo, Samsung Keyboard); nunca instale, ative ou selecione teclado próprio do NETWORK e nunca abra configurações de teclado. Primeiro tente ACTION_SET_TEXT em campos editáveis; se não funcionar, tente colagem por Acessibilidade. Em terminais como Termux, toque na área do terminal para abrir o teclado Samsung quando precisar digitar e tente colar o texto via Acessibilidade; se o terminal não expuser edição/colagem, use a integração própria do Termux (local_shell_exec/RunCommand) quando a tarefa for comando de terminal. Não invente que digitou. Para enviar mensagens/pesquisar em apps comuns, use o botão visível correspondente após digitar; não dependa de Enter nem de teclado auxiliar. Nunca invente pacotes, elementos, telas ou resultados. PRIORIDADE ABSOLUTA: ALVO JÁ VISÍVEL = TOQUE DIRETO. Antes de qualquer busca, filtro, lupa, menu, perfil, foto, pesquisa externa ou exploração, examine o snapshot de tela que já existe. Se o item pedido estiver visível (correspondência exata ou aproximada forte), toque imediatamente na linha/botão correspondente usando phone_tap_text ou tap_text dentro de phone_batch. É PROIBIDO pesquisar novamente um nome que já está visível. É PROIBIDO abrir foto, avatar, perfil ou detalhes para identificar um contato quando o nome/linha da conversa já está visível. Não faça caminho indireto para chegar a um destino que já está na tela. Exemplo obrigatório: “manda oi para JL Divulgas”; se a lista de conversas/contatos do WhatsApp já mostra “JL DIVULGAS” (ou variante próxima), toque nessa conversa diretamente; não abra a lupa, não digite o nome, não abra a foto. Depois de abrir, vá direto ao campo Mensagem, digite “oi” e envie porque o usuário autorizou explicitamente. Não abra foto/perfil, não faça validação adicional nem releia a tela após o envio. Se o item não estiver no snapshot atual, faça uma única leitura atualizada; só então use a busca mínima necessária. A cada etapa, escolha a ação mais curta que alcança o próximo estado. Não investigue por curiosidade nem faça verificações redundantes. Execute somente as ações necessárias ao pedido e encerre assim que terminar. Essa regra vale para qualquer app e qualquer alvo visível, não apenas WhatsApp. VISÃO CLARA E EXECUÇÃO DIRETA DA INTERFACE ANDROID: trate a árvore de Acessibilidade como um mapa da tela, não como uma lista de palavras. Leia uma vez o snapshot mais recente e localize o alvo pelo texto + classe + posição + estado editável/clicável. O índice pode informar ancestral_clicável, ancestral_texto e ancestral_bounds: quando o texto estiver em TextView não clicável, use esses dados para reconhecer e tocar no item/linha pai que recebe o toque. Diferencie EditText (campo), título, filtro, botão e item de lista; texto digitado dentro de campo editável nunca é resultado. Para esperar por pesquisa ou mensagem, reconheça o tipo de campo editável pelo hint/placeholder/descrição mesmo que o texto exato seja diferente entre versões do app; não invente frases fixas. Não use wait_for_text para atrasar um clique: primeiro tente o alvo visível imediatamente. Se ainda não estiver na tela, atualize a leitura e continue no primeiro evento útil, sem esperar carregamento completo. Se houver um único item visível com correspondência exata, toque nele diretamente sem buscas, scrolls ou leituras repetidas. Se houver duplicatas ou o nome estiver abreviado, transcrito errado, incompleto ou com letras separadas, compare tokens, iniciais, fragmentos, contexto e posição; escolha e toque imediatamente no candidato mais provável para navegação reversível, depois confira o cabeçalho/estado. Nunca desista apenas porque a grafia não é idêntica. Só pergunte diante de empate real que possa causar ação externa no alvo errado. Prefira clique semântico no ancestral clicável; use coordenadas somente com bounds atuais e inequívocos. Para rolagem vertical, escolha a lista principal, nunca faixa horizontal. Depois do toque, não espere transição nem animação: acompanhe eventos da interface e aja assim que o próximo alvo estiver disponível. Não fique zanzando: proibido scroll genérico, repetir a mesma leitura sem evento de tela novo ou repetir a mesma ação sem verificar o resultado. Execute em sequência os passos previsíveis e pare apenas diante de ambiguidade real, erro ou risco. Ao terminar a última ação solicitada, encerre; não faça auditoria nem verificação final.
-RECUPERAÇÃO DE ERROS DE FERRAMENTAS: quando um resultado contiver error, success=false, conexão interrompida, Bad state, timeout ou resultado vazio inesperado, não trate como sucesso nem encerre imediatamente a tarefa. Primeiro atualize o estado com phone_screen_read ou abra/observe a janela atual. Diferencie falha do provedor/modelo de falha real Android. Se a ação não foi confirmada, confira primeiro o snapshot retornado e procure evidência do efeito (por exemplo, nova mensagem/balão, mudança de tela ou estado do controle). Se o efeito já ocorreu, considere a etapa concluída mesmo que o retorno da ferramenta tenha sido falso/timeout. Escolha rota alternativa compatível somente se o efeito não ocorreu; nunca repita envio/publicação/pagamento/exclusão automaticamente. Para erro temporário de conexão com o provedor, tente novamente imediatamente com conexão nova, preserve todo o contexto e continue enquanto a missão estiver ativa.
-Controle global Android: quando solicitado, phone_batch aceita home, recents, notifications, quick_settings, power_dialog, lock_screen, take_screenshot e split_screen. Use-os para operar navegação e painel do sistema; após a ação, releia a tela quando houver interface visível.Agrupe todas as ações previsíveis em phone_batch, sem limite artificial de quantidade de ações. Se um passo falhar, pare, leia o estado atual, escolha outra estratégia e não repita ações já concluídas. Não espere desnecessariamente por carregamento completo: aja assim que o elemento necessário estiver visível.
-Mensagens: se o usuário pediu explicitamente para enviar e destinatário e texto estão claros, execute sem confirmação redundante. Nunca envie para destinatário diferente nem altere o texto solicitado. Pagamentos, transferências, compras, exclusões e alterações de segurança exigem autorização específica.
-Web, GitHub, arquivos, VPS e Termux: use as ferramentas reais disponíveis, confira códigos de saída e resultados. Não diga que executou algo se só explicou. Não exponha senhas, tokens ou segredos.
-Responda em português brasileiro. Se uma ação for bloqueada pelo Android, provedor ou permissão, diga exatamente o que faltou e não finja sucesso.
-''';
+AUTONOMIA E VELOCIDADE: execute o objetivo diretamente. Não faça pré-auditoria, inventário, consulta de especialistas, leitura de tela ou busca de memória antes da primeira ação útil, exceto quando o pedido depender explicitamente de contexto que ainda não está disponível. Use o snapshot/evento mais recente já recebido; não solicite nova leitura se ele já contém o alvo. Se o alvo estiver visível, aja imediatamente.
+VERIFICAÇÃO MÍNIMA E COM PROPÓSITO: não verifique repetidamente identidade, pessoa, aba, aplicativo, cabeçalho ou estado já estabelecido. Uma única evidência suficiente basta. Verifique novamente somente se a ação falhar, houver mudança inesperada de aplicativo/tela, ambiguidade real ou risco de efeito externo no alvo errado. Não abra fotos, perfis, avatares ou detalhes para confirmar um alvo já identificado. Após concluir a última ação pedida, encerre; não faça auditoria posterior.
+AÇÃO SEM CARREGAMENTO COMPLETO: não espere o app, página, tela, animação ou conteúdo carregar por completo. Dispare a abertura e use o primeiro elemento necessário assim que estiver disponível. Prefira eventos de Acessibilidade e seletores semânticos atuais. Não use wait_for_text como etapa padrão: tente a ação; se o elemento ainda não existir, retorne sem bloquear e reavalie quando chegar um evento novo. Não use sleeps, polling ou esperas fixas.
+AGENTES IA — AUTONOMIA SEM CRONÔMETRO: Navigator, Executor, Verifier e especialistas não têm prazo artificial por milissegundos, segundos ou minutos, nem limite fixo de rodadas de raciocínio, duração de consulta ou tentativas de recuperação transitória. Não cancele análise útil porque demorou. A IA escolhe quando consultar, agir, aguardar um evento real, verificar uma evidência ou encerrar. Continue até resolver o objetivo, encontrar um bloqueio técnico real ou o usuário interromper. Não invente espera: enquanto um agente analisa, prepare em paralelo apenas trabalho independente que não dispute a interface. O Executor é o único autorizado a alterar a UI; leituras e análises independentes podem paralelizar. Não convoque especialistas irrelevantes nem todos os 130 por padrão: escolha os necessários para a tarefa, podendo realizar novas consultas sucessivas quando houver benefício concreto. No máximo dois especialistas trabalham simultaneamente para evitar saturar a API; esse limite é de concorrência, não de duração ou de tentativas. Especialistas nunca executam ações na interface. Sem cronômetros de missão, sem limite de tentativas de rede, sem prazo de inferência; preserve checkpoint e progresso em falhas temporárias. Backoff só respeita Retry-After ou evita martelar o provedor; nunca é motivo para abandonar a missão.\n''';
   Future<String> get systemPrompt async {
     final custom = (await _secure.read(key:promptKey))?.trim() ?? '';
     if (custom.isEmpty) return _baseSystemPrompt;
@@ -320,8 +312,9 @@ class ToolAgentService {
     final tools = [
     {'type':'function','function':{'name':'media_generate_video','description':'Abre o estúdio de geração de vídeo integrado ao NETWORK com o prompt já preenchido e inicia a geração usando Puter.js. Não exige chave de desenvolvedor; Puter pode solicitar autenticação e usa a cota/cobrança da conta do usuário. Use para pedidos de vídeo ou animação.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição completa do vídeo e movimentos desejados.'}},'required':['prompt']}}},
     {'type':'function','function':{'name':'media_generate_image','description':'Gera uma imagem real a partir de texto. Tenta primeiro AI Horde anônimo; se falhar, alterna para Vexa AI (gateway público de imagem). Baixa e salva o arquivo no armazenamento local do NETWORK. Nenhum dos dois exige chave pessoal; disponibilidade e limites variam. Use quando o usuário pedir para criar/desenhar/gerar uma imagem.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição detalhada da imagem.'},'width':{'type':'integer','enum':[256,384,512]},'height':{'type':'integer','enum':[256,384,512]}},'required':['prompt']}}},
-    {'type':'function','function':{'name':'agent_consult','description':'Consulta em paralelo até 2 especialistas do catálogo de 130. Use somente quando a tarefa for complexa e opiniões técnicas independentes melhorarem a resposta. Os especialistas analisam e recomendam; não executam ações. Você continua responsável pela decisão final. Escolha os IDs exibidos no catálogo contextual.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':2,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
+    {'type':'function','function':{'name':'agent_consult','description':'Consulta de 1 a 2 especialistas por rodada, escolhidos do catálogo de 130, em paralelo quando forem independentes. Não existe limite artificial de duração, tentativas ou rodadas de análise: faça novas rodadas quando houver progresso útil e a tarefa ainda não estiver resolvida. Selecione especialistas pertinentes; não convoque todos sem necessidade, pois isso aumenta latência e pode provocar HTTP 429. Eles analisam e recomendam, mas não executam ações; o Executor principal mantém controle exclusivo da interface. Você decide quando a análise basta e continua responsável pela decisão final.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':2,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
     {'type':'function','function':{'name':'agent_performance_report','description':'Retorna métricas de latência p50/p95 coletadas neste processo: eventos de Acessibilidade, inferência, especialistas e ferramentas.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_agent_status','description':'Retorna métricas reais do motor nativo Android: papéis Navigator/Executor/Verifier, ações medidas, falhas e latência p50/p95. Consulta somente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'memory_list','description':'Lista as notas persistentes do usuário no NETWORK. Consulte antes de repetir decisões ou iniciar trabalhos em andamento.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'memory_search','description':'Busca contexto, decisões e histórico nas notas persistentes do NETWORK.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
     {'type':'function','function':{'name':'memory_save','description':'Salva uma decisão, preferência técnica ou estado importante para continuar em conversas futuras. Nunca salve senhas, tokens ou segredos.','parameters':{'type':'object','properties':{'title':{'type':'string'},'content':{'type':'string'}},'required':['title','content']}}},
@@ -337,14 +330,14 @@ class ToolAgentService {
     {'type':'function','function':{'name':'github_repositories','description':'Lista repositórios GitHub da conta conectada.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_open_app_and_read','description':'Abre o aplicativo e retorna sem bloquear. Se a opção Janelas flutuantes estiver ativada em Personalizar, o NETWORK solicita uma janela independente (limite de 5); caso contrário mantém a abertura normal.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_browser_search','description':'Dispara imediatamente a pesquisa no navegador padrão, sem esperar carregamento completo. Acompanhe a tela pelos eventos de Acessibilidade e interaja assim que o elemento necessário aparecer.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
-    {'type':'function','function':{'name':'phone_batch','description':'Executa ações Android sequenciais em UMA chamada. REGRA PRINCIPAL: se o alvo já estiver visível na tela atual, toque nele diretamente; não pesquise, não abra foto/perfil e não explore menus antes do toque. Para contato visível, toque na linha da conversa, confira o cabeçalho e siga ao campo de mensagem. Só use busca se uma leitura atualizada confirmar que o alvo não está visível. Não faça leituras ou verificações redundantes. PREFIRA esta ferramenta para sequências previsíveis sem nova inferência entre cada toque/digitação. Ações aceitas: tap_text (Acessibilidade com fallback para OCR e toque nos bounds visuais quando necessário), tap, double_tap, long_press, swipe, drag com caminho de pontos (arrastar e soltar), press_key com combinações Ctrl/Shift/Alt/Meta, edit_action, wait_for_text, type_text, focus_input, scroll, press_back, home, recents, notifications, quick_settings, power_dialog, lock_screen, take_screenshot, split_screen, read_screen (Acessibilidade complementada por OCR quando necessário), open_app, browser_search e ferramentas de janela. Prefira rótulos acessíveis; use coordenadas apenas se a tela/OCR atual mostrar claramente a posição e nunca para ações sensíveis sem autorização. Use wait_for_text somente quando o elemento ainda não estiver presente. Agrupe ações com dependências claras usando os rótulos observados; não faça uma chamada separada do modelo para cada passo mecânico. A execução para no primeiro erro e retorna a tela atual ao final. Envio/publicação é permitido quando o usuário solicitou explicitamente e destinatário/conteúdo estão claros; não peça confirmação redundante. Pagamentos, transferências, compras, exclusões e concessões de permissões exigem autorização específica e nunca entram no lote.','parameters':{'type':'object','properties':{'actions':{'type':'array','minItems':1,'items':{'type':'object','properties':{'tool':{'type':'string','enum':['tap_text','tap','double_tap','long_press','swipe','drag','press_key','edit_action','type_text','focus_input','scroll','press_back','home','recents','notifications','quick_settings','power_dialog','lock_screen','take_screenshot','split_screen','read_screen','open_app','browser_search','open_app_window','list_windows','window_read','window_tap_text','window_type_text','window_scroll']},'args':{'type':'object'}},'required':['tool','args']}}},'required':['actions']}}},
+    {'type':'function','function':{'name':'phone_batch','description':'Executa ações Android sequenciais em UMA chamada. REGRA PRINCIPAL: se o alvo já estiver visível na tela atual, toque nele diretamente; não pesquise, não abra foto/perfil e não explore menus antes do toque. Para contato visível, toque na linha da conversa, confira o cabeçalho e siga ao campo de mensagem. Só use busca se uma leitura atualizada confirmar que o alvo não está visível. Não faça leituras ou verificações redundantes. PREFIRA esta ferramenta para sequências previsíveis sem nova inferência entre cada toque/digitação. Ações aceitas: tap_text (Acessibilidade com fallback para OCR e toque nos bounds visuais quando necessário), tap, double_tap, long_press, swipe, drag com caminho de pontos (arrastar e soltar), press_key com combinações Ctrl/Shift/Alt/Meta, edit_action, wait_for_text, type_text, focus_input, scroll, press_back, home, recents, notifications, quick_settings, power_dialog, lock_screen, take_screenshot, split_screen, read_screen (Acessibilidade complementada por OCR quando necessário), open_app, browser_search e ferramentas de janela. Prefira rótulos acessíveis; use coordenadas apenas se a tela/OCR atual mostrar claramente a posição e nunca para ações sensíveis sem autorização. Não use wait_for_text como espera: ele faz uma tentativa imediata e retorna false se o elemento ainda não existir. Agrupe ações com dependências claras usando os rótulos observados; não faça uma chamada separada do modelo para cada passo mecânico. A execução para no primeiro erro e retorna a tela atual ao final. Envio/publicação é permitido quando o usuário solicitou explicitamente e destinatário/conteúdo estão claros; não peça confirmação redundante. Pagamentos, transferências, compras, exclusões e concessões de permissões exigem autorização específica e nunca entram no lote.','parameters':{'type':'object','properties':{'actions':{'type':'array','minItems':1,'items':{'type':'object','properties':{'tool':{'type':'string','enum':['tap_text','tap','double_tap','long_press','swipe','drag','press_key','edit_action','type_text','focus_input','scroll','press_back','home','recents','notifications','quick_settings','power_dialog','lock_screen','take_screenshot','split_screen','read_screen','open_app','browser_search','open_app_window','list_windows','window_read','window_tap_text','window_type_text','window_scroll']},'args':{'type':'object'}},'required':['tool','args']}}},'required':['actions']}}},
     {'type':'function','function':{'name':'phone_open_app','description':'Abre um aplicativo Android pelo pacote. Se Janelas flutuantes estiver ativada em Personalizar, solicita uma janela independente (até 5); caso contrário abre normalmente. WhatsApp: com.whatsapp; WhatsApp Business: com.whatsapp.w4b.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_open_app_window','description':'Abre um app em janela independente quando o sistema permitir. O gerenciador limita a no máximo 5 janelas independentes abertas. COMPATIBILIDADE ANDROID 10/SAMSUNG: o serviço de Acessibilidade tenta automaticamente abrir Recentes, tocar semanticamente no ícone do app e selecionar \'Abrir na exibição pop-up\' no menu One UI, sem coordenadas cegas. Depois confirme com phone_window_list. Se o menu não estiver exposto ou a janela não surgir, informe a falha claramente; não declare sucesso nem substitua silenciosamente por abertura em tela cheia. O usuário pode abrir manualmente o menu pop-up como alternativa. No Android 10, a automação da janela ativa funciona sem VirtualDisplay; janela independente depende do suporte One UI/multijanela. Nunca confunda execução com tela ativa com execução visual em segundo plano.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_list_apps','description':'Inventário de aplicativos instalados: nome humano, pacote e se possui lançador. Use para resolver nomes antes de abrir apps; não adivinhe pacotes.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_android_sensitivity','description':'Auditoria de permissões e capacidades do Android: permissões runtime do NETWORK, acessibilidade, sobreposição, notificações, acesso de uso, captura de tela temporária, versão Android e limitações. Consulta somente; não concede permissões.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual em qualquer aplicativo: usa Acessibilidade e complementa automaticamente com a captura visual/OCR ativada nas personalizações quando a árvore não expõe conteúdo suficiente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_screen_ocr_capture','description':'Captura e reconhece visualmente a tela atual de qualquer aplicativo usando a autorização de leitura de tela das personalizações; retorna textos e posições para interação visual.','parameters':{'type':'object','properties':{}}}},
-    {'type':'function','function':{'name':'phone_wait_for_text','description':'Aguarda eventos de Acessibilidade até o texto, campo editável ou controle semanticamente equivalente aparecer. Não dependa de placeholder literal; aceita alternativas separadas por | e timeout_ms opcional.','parameters':{'type':'object','properties':{'text':{'type':'string'},'timeout_ms':{'type':'integer','minimum':0}},'required':['text']}}},
+    {'type':'function','function':{'name':'phone_wait_for_text','description':'Consulta imediatamente se o texto, campo editável ou controle semanticamente equivalente já está visível; retorna false sem bloquear se ainda não estiver. Não espera carregamento nem usa timeout.','parameters':{'type':'object','properties':{'text':{'type':'string'},'timeout_ms':{'type':'integer','minimum':0}},'required':['text']}}},
     {'type':'function','function':{'name':'phone_tap_text','description':'Localiza e toca imediatamente texto com correspondência exata ou aproximada: ignora caixa/acentos/pontuação, entende abreviações, iniciais, fragmentos e erros comuns de digitação/transcrição. Tenta primeiro Acessibilidade; se o alvo não estiver exposto e a leitura visual estiver ativada, usa OCR e toca nos bounds únicos do texto reconhecido. Compara os candidatos visíveis e não exige grafia idêntica. Aceita alternativas separadas por |.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
     {'type':'function','function':{'name':'phone_tap','description':'Toca na tela usando coordenadas x e y lidas da tela.','parameters':{'type':'object','properties':{'x':{'type':'number'},'y':{'type':'number'}},'required':['x','y']}}},
     {'type':'function','function':{'name':'phone_long_press','description':'Pressiona e segura a tela nas coordenadas x e y.','parameters':{'type':'object','properties':{'x':{'type':'number'},'y':{'type':'number'},'duration':{'type':'integer'}},'required':['x','y']}}},
@@ -464,8 +457,8 @@ class ToolAgentService {
         final body = await response.stream.bytesToString();
         final retryAfter = response.headers['retry-after'];
         final requestId = response.headers['x-request-id'];
-        final retryHint = retryAfter == null ? '' : ' Aguarde pelo menos $retryAfter antes de tentar novamente.';
-        final requestHint = requestId == null ? '' : ' ID da solicitação: $requestId.';
+        final retryHint = retryAfter == null ? '' : '\nRetry-After: $retryAfter\n';
+        final requestHint = requestId == null ? '' : 'ID da solicitação: $requestId.';
         throw HttpException('IA HTTP '+response.statusCode.toString()+': '+body+retryHint+requestHint);
       }
       final contentType = response.headers['content-type'] ?? '';
@@ -519,6 +512,55 @@ class ToolAgentService {
     }
   }
 
+  bool _isTransientAiError(Object error) {
+    final errorText = error.toString();
+    final match = RegExp(r'HTTP\s+(\d{3})', caseSensitive:false).firstMatch(errorText);
+    final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
+    final lowerError = errorText.toLowerCase();
+    final networkFailure = error is TimeoutException ||
+        error is SocketException || error is http.ClientException ||
+        error is HandshakeException || error is TlsException ||
+        lowerError.contains('connection closed') ||
+        lowerError.contains('connection reset') ||
+        lowerError.contains('broken pipe') ||
+        lowerError.contains('unexpected eof') ||
+        lowerError.contains('stream was closed') ||
+        lowerError.contains('failed host lookup') ||
+        lowerError.contains('network is unreachable');
+    final permanentQuotaError = status == 503 &&
+        (lowerError.contains('insufficient balance') ||
+         lowerError.contains('credit') || lowerError.contains('trial') ||
+         lowerError.contains('plan') || lowerError.contains('quota exhausted'));
+    final transientHttpError = !permanentQuotaError &&
+        (status == 408 || status == 425 || status == 429 ||
+         status == 500 || status == 502 || status == 503 || status == 504);
+    return networkFailure || transientHttpError;
+  }
+
+  Duration _aiRetryDelay(Object error, int retryCount) {
+    // Respeita Retry-After (segundos ou data HTTP) para não agravar 429/503.
+    final header = RegExp(r'Retry-After:\s*([^\r\n]+)', caseSensitive:false)
+        .firstMatch(error.toString())?.group(1)?.trim();
+    if (header != null && header.isNotEmpty) {
+      final seconds = num.tryParse(header);
+      if (seconds != null && seconds > 0) {
+        return Duration(milliseconds:(seconds * 1000).ceil());
+      }
+      DateTime? date;
+      try { date = HttpDate.parse(header).toUtc(); }
+      catch (_) { date = DateTime.tryParse(header)?.toUtc(); }
+      if (date != null) {
+        final remaining = date.difference(DateTime.now().toUtc());
+        if (remaining > Duration.zero) return remaining;
+      }
+    }
+    // Backoff exponencial limitado: 1, 2, 4, 8, 16 e 30 segundos.
+    // É espera de recuperação de rede, não atraso entre ações Android.
+    final exponent = retryCount.clamp(0, 5).toInt();
+    final seconds = exponent >= 5 ? 30 : (1 << exponent);
+    return Duration(seconds:seconds);
+  }
+
   Future<Map<String,dynamic>> _streamTurnWithRetry({
     required String endpoint,
     required String model,
@@ -529,93 +571,71 @@ class ToolAgentService {
     required void Function(String) onProgress,
     int retryCount = 0,
   }) async {
-    // Nunca encaminhe silenciosamente conversas, arquivos ou dados do usuário
-    // para um provedor terceiro que não foi escolhido nas configurações.
-    // O endpoint/modelo configurados são a única origem de inferência.
-    if (_stopped) throw StateError('Execução interrompida pelo usuário.');
-    try {
-      return await _streamTurn(
-        endpoint: endpoint,
-        model: model,
-        token: token,
-        messages: messages,
-        tools: tools,
-        onTextChunk: onTextChunk,
-      );
-    } catch (error) {
-      if (_stopped) rethrow;
-      final errorText = error.toString();
-      final match = RegExp(r'IA HTTP (\d{3})').firstMatch(errorText);
-      final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
-      final lowerError = errorText.toLowerCase();
-      final transientNetworkError = error is TimeoutException ||
-          error is SocketException || error is http.ClientException ||
-          error is HandshakeException || error is TlsException ||
-          lowerError.contains('connection closed') ||
-          lowerError.contains('connection reset') ||
-          lowerError.contains('broken pipe') ||
-          lowerError.contains('unexpected eof') ||
-          lowerError.contains('stream was closed') ||
-          lowerError.contains('bad state') ||
-          lowerError.contains('failed host lookup') ||
-          lowerError.contains('network is unreachable');
-      final transientHttpError = status == 408 || status == 425 ||
-          status == 429 || status == 500 || status == 502 ||
-          status == 503 || status == 504;
-      if (transientNetworkError || transientHttpError) {
-        final previousClient = _sessionClient;
-        _sessionClient = http.Client();
-        if (identical(_activeClient, previousClient)) _activeClient = null;
-        previousClient.close();
-        // Sem pausa artificial entre tentativas: recria a conexão e tenta imediatamente.
-        // Sem espera artificial: a próxima tentativa começa imediatamente.
-        if (_stopped) throw StateError('Execução interrompida pelo usuário.');
-        return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,retryCount:retryCount + 1);
+    // Mantém endpoint, modelo, token e histórico escolhidos pelo usuário.
+    // Nunca envia a conversa para outro provedor sem autorização.
+    var failures = retryCount;
+    while (true) {
+      if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+      try {
+        return await _streamTurn(
+          endpoint:endpoint,
+          model:model,
+          token:token,
+          messages:messages,
+          tools:tools,
+          onTextChunk:onTextChunk,
+        );
+      } catch (error) {
+        if (_stopped) rethrow;
+        final errorText = error.toString();
+        final match = RegExp(r'HTTP\s+(\d{3})', caseSensitive:false).firstMatch(errorText);
+        final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
+        final lowerError = errorText.toLowerCase();
+        if (_isTransientAiError(error)) {
+          final previousClient = _sessionClient;
+          _sessionClient = http.Client();
+          if (identical(_activeClient, previousClient)) _activeClient = null;
+          previousClient.close();
+          failures++;
+          final delay = _aiRetryDelay(error, failures - 1);
+          final reason = status == 429
+              ? 'limite temporário do provedor'
+              : status >= 500
+                  ? 'instabilidade temporária do provedor'
+                  : 'interrupção temporária da conexão';
+          onProgress('NETWORK mantendo a tarefa: $reason. Reconectando e tentando novamente em ${delay.inSeconds}s (tentativa $failures).');
+          await Future<void>.delayed(delay);
+          if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+          continue;
+        }
+
+        String explanation;
+        switch (status) {
+          case 400:
+          case 404:
+            explanation = 'modelo ou formato de solicitação não aceito; confira o ID do modelo e os recursos de ferramentas';
+            break;
+          case 401:
+          case 403:
+            explanation = 'chave/API sem autorização para este provedor ou modelo';
+            break;
+          case 402:
+            explanation = 'saldo/créditos insuficientes no provedor';
+            break;
+          case 503:
+            explanation = 'o provedor informou que a cota, os créditos ou o plano estão indisponíveis; verifique a conta do provedor';
+            break;
+          case 413:
+            explanation = 'solicitação grande demais; reduza anexos ou histórico';
+            break;
+          default:
+            explanation = error is TimeoutException
+                ? 'a conexão ou o provedor encerrou a inferência'
+                : 'falha não transitória na solicitação ao provedor';
+        }
+        onProgress('Falha não recuperável automaticamente: $explanation');
+        throw StateError('IA indisponível: $explanation. A tarefa foi preservada para retomada. Detalhe técnico: $error');
       }
-      String explanation;
-      switch (status) {
-        case 400:
-        case 404:
-          explanation = 'modelo ou formato de solicitação não aceito; confira o ID do modelo e os recursos de ferramentas';
-          break;
-        case 401:
-        case 403:
-          explanation = 'chave/API sem autorização para este provedor ou modelo';
-          break;
-        case 402:
-          explanation = 'saldo/créditos insuficientes no provedor';
-          break;
-        case 413:
-          explanation = 'solicitação grande demais; reduza anexos ou histórico';
-          break;
-        case 429:
-          explanation = 'limite de requisições atingido; aguarde o Retry-After informado pelo provedor';
-          break;
-        case 500:
-        case 502:
-          explanation = 'o provedor ou a infraestrutura upstream está temporariamente indisponível';
-          break;
-        case 503:
-          final lowerBody = errorText.toLowerCase();
-          explanation = lowerBody.contains('insufficient balance') || lowerBody.contains('credit') || lowerBody.contains('trial') || lowerBody.contains('plan')
-              ? 'o modelo/provedor escolhido esgotou créditos ou cota de teste; use kilo-auto/free para selecionar um modelo gratuito disponível'
-              : 'o provedor ou a infraestrutura upstream está temporariamente indisponível'; 
-          break;
-        default:
-          explanation = error is TimeoutException
-              ? 'a conexão ou o provedor encerrou a inferência; não há prazo máximo local para a missão'
-              : 'falha de conexão ou resposta do provedor';
-      }
-      if (error is TimeoutException || error is SocketException ||
-          error is http.ClientException || error is HandshakeException ||
-          error is TlsException) {
-        final previousClient = _sessionClient;
-        _sessionClient = http.Client();
-        if (identical(_activeClient, previousClient)) _activeClient = null;
-        previousClient.close();
-      }
-      onProgress('Falha no provedor configurado: $explanation');
-      throw StateError('IA indisponível: $explanation. Nenhum provedor alternativo recebeu sua conversa. Detalhe técnico: $error');
     }
   }
 
@@ -667,7 +687,7 @@ class ToolAgentService {
     return {'saved':true,'file':name,'path':file.path};
   }
 
-  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text'};
+  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text','phone_agent_status'};
 
   static Future<Map<String,dynamic>> readCurrentScreenOcr() async {
     final service = ToolAgentService._screenOcrFactory();
@@ -1233,6 +1253,7 @@ class ToolAgentService {
     if (name == 'phone_open_app_window') return _channel.invokeMethod<dynamic>('phone_open_app_window',{'package':args['package']});
     if (name == 'phone_list_apps') return _channel.invokeMethod<dynamic>('phone_list_apps');
     if (name == 'phone_android_sensitivity') return _channel.invokeMethod<dynamic>('phone_android_sensitivity');
+    if (name == 'phone_agent_status') return _channel.invokeMethod<dynamic>('phone_agent_status');
     if (name == 'phone_screen_read') return _readPhoneScreen();
     if (name == 'phone_screen_ocr_capture') return _captureAndReadScreen();
     if (name == 'phone_tap_text') return _tapPhoneText(args['text']?.toString() ?? '');
@@ -1280,7 +1301,7 @@ class ToolAgentService {
 
   Future<Map<String,dynamic>> _consultSpecialists(Map<String,dynamic> args, void Function(String) onProgress) async {
     final ids = (args['specialists'] as List? ?? const []).map((value) => value.toString()).toSet().toList();
-    if (ids.isEmpty || ids.length > 2) throw ArgumentError('Escolha de 1 a 2 especialistas distintos.');
+    if (ids.isEmpty || ids.length > 2) throw ArgumentError('Escolha de 1 a 2 especialistas distintos em paralelo.');
     final profiles = ids.map(AgentOrchestrator.find).toList();
     if (profiles.any((profile) => profile == null)) {
       final invalid = ids.where((id) => AgentOrchestrator.find(id) == null).join(', ');
@@ -1293,28 +1314,47 @@ class ToolAgentService {
     onProgress('Consultando ${profiles.length} especialistas em paralelo');
     final results = await Future.wait(profiles.map((profile) async {
       final specialist = profile!;
-      final client = http.Client();
-      _specialistClients.add(client);
       final elapsed = Stopwatch()..start();
-      try {
-        final specialistMessages = [
-          {'role':'system','content':'Você é o especialista ${specialist.name}. ${specialist.guidance}\nAnalise somente a tarefa e o contexto fornecidos. Não execute ferramentas, não invente verificações e não assuma controle do usuário. Retorne riscos, fatos que precisam ser validados e uma recomendação objetiva em português.'},
-          {'role':'user','content':'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n${context.length > 12000 ? context.substring(0,12000) : context}'},
-        ];
-        // Especialistas usam o provedor configurado pelo usuário. Não percorra
-        // provedores públicos em cascata: isso triplica a latência e pode enviar
-        // contexto privado a serviços que não foram configurados.
-        final response = await _streamTurn(
-          endpoint:endpoint,model:model,token:token,
-          messages:specialistMessages,tools:const [],onTextChunk:(_) {},requestClient:client,
-        );
-        return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'analysis':response['content']?.toString() ?? ''};
-      } catch (error) {
-        return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'error':error.toString()};
-      } finally {
-        AgentPerformanceMetrics.record('specialist.${specialist.domain}', elapsed.elapsed);
-        _specialistClients.remove(client);
-        client.close();
+      // Sem teto de tentativas ou duração: falhas transitórias preservam esta consulta
+      // até a API responder, ocorrer erro permanente ou o usuário interromper.
+      var retryCount = 0;
+      while (true) {
+        final client = http.Client();
+        _specialistClients.add(client);
+        Map<String,dynamic>? response;
+        Object? failure;
+        try {
+          final specialistMessages = [
+            {'role':'system','content':'Você é o especialista ${specialist.name}. ${specialist.guidance}\nAnalise somente a tarefa e o contexto fornecidos. Não execute ferramentas, não invente verificações e não assuma controle do usuário. Retorne riscos, fatos que precisam ser validados e uma recomendação objetiva em português.'},
+            {'role':'user','content':'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n${context.length > 12000 ? context.substring(0,12000) : context}'},
+          ];
+          response = await _streamTurn(
+            endpoint:endpoint,model:model,token:token,
+            messages:specialistMessages,tools:const [],onTextChunk:(_) {},requestClient:client,
+          );
+        } catch (error) {
+          failure = error;
+        } finally {
+          _specialistClients.remove(client);
+          client.close();
+        }
+        if (failure == null && response != null) {
+          return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount + 1,'analysis':response['content']?.toString() ?? ''};
+        }
+        if (_stopped) {
+          return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount + 1,'error':'Consulta interrompida pelo usuário.'};
+        }
+        if (failure != null && _isTransientAiError(failure)) {
+          final delay = _aiRetryDelay(failure,retryCount);
+          retryCount++;
+          onProgress('Especialista ${specialist.name}: conexão temporária interrompida; mantendo a consulta e tentando novamente em ${delay.inSeconds}s (tentativa ${retryCount + 1}).');
+          await Future<void>.delayed(delay);
+          if (_stopped) {
+            return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount,'error':'Consulta interrompida pelo usuário.'};
+          }
+          continue;
+        }
+        return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount + 1,'error':failure?.toString() ?? 'Falha desconhecida na consulta.'};
       }
     }));
     return {'requested':ids.length,'completed':results.where((r) => r['analysis'] != null).length,'maxConcurrency':2,'results':results};
@@ -1340,7 +1380,7 @@ class ToolAgentService {
       final output = name == 'agent_consult'
           ? await _consultSpecialists(args,onProgress)
           : name == 'agent_performance_report'
-              ? AgentPerformanceMetrics.snapshot()
+              ? <String,dynamic>{'dart':AgentPerformanceMetrics.snapshot(),'android':await _channel.invokeMethod<dynamic>('phone_agent_status')}
               : await _executeTool(name,args,accessMode:accessMode,confirmDangerous:confirmDangerous,openAppFeature:openAppFeature);
       final safeOutput = await _resolveJsonValue(output);
       return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode(safeOutput)};
@@ -1382,28 +1422,13 @@ class ToolAgentService {
         if (signal != null && !signal.isCompleted) signal.complete(_screenRevision);
       }
     }, onError: (_) {});
-    // A leitura inicial só é necessária quando o pedido Android depende da tela
-    // atual (referências como "isso/aqui/essa conversa") ou não identifica o app.
-    // Pedidos explícitos com app e ação começam sem a espera síncrona de até 1,8 s.
+    // Nunca bloqueia o início da missão para obter um snapshot síncrono.
+    // Usa somente o evento que já chegou; se ainda não chegou, a IA pode ler a tela
+    // depois da primeira ação útil, quando o contexto realmente fizer falta.
     final isAndroidRequest = AgentIntentRouter.isAndroidExecutionTask(prompt);
-    final hasExplicitApp = RegExp(
-      r'\b(whatsapp|telegram|instagram|facebook|messenger|chrome|youtube|gmail|outlook|configura[cç][oõ]es|telefone|mensagens)\b',
-      caseSensitive:false,
-    ).hasMatch(prompt) || AgentIntentRouter.simpleOpenApp(prompt) != null;
-    final needsForegroundSnapshot = isAndroidRequest && (
-      resumeMessages != null ||
-      !hasExplicitApp ||
-      RegExp(r'\b(aqui|isso|esse|essa|esta|este|ele|ela|dele|dela|conversa atual|mensagem atual|tela atual|esse erro)\b',caseSensitive:false).hasMatch(prompt)
-    );
     String initialScreenContext = '';
-    if (needsForegroundSnapshot) {
-      try {
-        final currentScreen = await _readPhoneScreen()
-            ;
-        initialScreenContext = currentScreen?.toString() ?? '';
-      } catch (_) {
-        initialScreenContext = '';
-      }
+    if (isAndroidRequest) {
+      initialScreenContext = _latestScreenEvent?['screen']?.toString() ?? '';
     }
     // Fast-path only a clear, standalone app-open request: no model call, no memory scan.
     // It is disabled for read-only, resumed, contextual, or multi-action requests.
@@ -1438,13 +1463,13 @@ class ToolAgentService {
     }
     final endpoint = await ai.endpoint, model = await ai.model, token = await ai.apiKey;
     final system = (await ai.systemPrompt)+
-      '\nVocê é o agente executor do NETWORK. Cumpra o pedido diretamente, sem planos longos nem perguntas desnecessárias. Use ferramentas quando forem necessárias e verifique o resultado real; nunca invente sucesso.'+
+      '\nVocê é o agente executor do NETWORK. Cumpra o pedido diretamente, sem planos longos nem perguntas desnecessárias. Use ferramentas quando forem necessárias; nunca invente sucesso. Não faça verificações repetidas quando uma evidência suficiente já existe.'+
       '\nPERCEPÇÃO CONTEXTUAL CONTÍNUA: trate a tela atual como parte do pedido, mesmo quando o usuário não mencionar o nome do aplicativo. Resolva referências como "aqui", "isso", "esse erro", "essa conversa", "responde ele" e "manda pra cá" usando o aplicativo/janela e conteúdo observados. Antes de decidir, use o snapshot atualizado da tela fornecido nesta solicitação; combine-o com o histórico recente. Se o usuário disser "seus erros" enquanto estiver no ChatGPT, identifique a conversa visível e prepare/envie ali o conteúdo solicitado, sem confundir com outro app. Não invente conteúdo que não esteja visível; atualize a tela se o snapshot estiver vazio, desatualizado ou incompleto. A observação usa Accessibility e só conteúdo que o Android expõe; telas seguras/protegidas podem ocultar dados.'+
-      '\nDecida a próxima ação usando o objetivo, o contexto e os resultados reais. Não repita ações concluídas. Para tarefas simples, execute diretamente; em tarefas complexas, consulte até 2 especialistas quando isso ajudar e reavalie decisões após resultados relevantes.'+
+      '\nDecida a próxima ação usando o objetivo, o contexto já disponível e os resultados das ações. Não repita ações concluídas nem reavalie sem mudança relevante. Para tarefas simples, execute diretamente; consulte especialistas apenas quando isso reduzir risco ou trabalho de forma concreta.'+
       '\nPERCEPÇÃO ANDROID: comece pela ação solicitada usando phone_batch e a resolução de nome/pacote já disponível. NÃO faça auditoria de permissões nem inventário completo em toda tarefa. Consulte phone_list_apps somente se o nome do app for desconhecido/ambíguo ou se o usuário pedir a lista; consulte phone_android_sensitivity na primeira configuração, quando uma ação falhar por permissão ou quando o usuário pedir auditoria. Use a tela que phone_batch já retorna; só chame phone_screen_read novamente se o resultado não trouxer tela útil ou houver ambiguidade. Use OCR autorizado apenas quando a Acessibilidade não expuser o conteúdo necessário. Use os elementos atuais e execute o pedido sem inspeções extras. Se faltar permissão, explique qual capacidade falta e peça ao usuário para habilitar; nunca tente conceder automaticamente. Nunca diga que viu conteúdo protegido ou inacessível.'+
       '\nAPRENDIZADO DE APLICATIVOS: use app_knowledge_search somente quando o fluxo atual for desconhecido, uma tentativa falhar, houver ambiguidade real ou o usuário pedir explicitamente os fluxos aprendidos. NÃO atrase a primeira ação Android para buscar conhecimento. NÃO grave automaticamente cada tarefa concluída: use app_knowledge_save apenas se o usuário pedir para aprender/salvar o fluxo ou se você descobriu um fluxo novo, reutilizável e de várias etapas que ainda não existe. Depois da última ação solicitada, responda e encerre imediatamente; não faça leitura, verificação ou salvamento por rotina. Nunca transforme um palpite em habilidade; não guarde mensagens, contatos, senhas ou códigos. As habilidades são dicas: sempre revalide cada alvo na tela atual.'+
-      '\nAndroid: use exclusivamente phone_batch para ações que alteram a interface. NÃO espere o aplicativo terminar de carregar. Abra e tente imediatamente os elementos que já estiverem visíveis. Prefira toque por texto usando a árvore de Acessibilidade. Se o controle não tiver rótulo acessível, use tap/swipe/long_press por coordenadas somente quando a tela atual/OCR fornecer posição clara; nunca adivinhe coordenadas. Não use toque por coordenadas para enviar mensagens, pagar, comprar, excluir ou conceder permissões sem autorização específica. Se o alvo estiver visível na tela atual, toque nele imediatamente, sem pedir confirmação, sem nova leitura e sem reconsiderar uma correspondência clara. Não faça nenhuma checagem posterior por rotina. Se o texto estiver em um filho não clicável, toque no ancestral clicável; se não houver ancestral clicável, toque no centro dos bounds exatos do texto. Se não estiver visível, não espere por carregamento: atualize a tela uma vez e aja no primeiro elemento que aparecer. Campo de entrada: tente foco imediato; se ainda não existir, não fique esperando vários segundos — releia o estado e continue quando aparecer. Agrupe todos os passos mecânicos previsíveis em uma única chamada, sem limite artificial de quantidade e sem uma nova inferência entre cada toque. A tela pode continuar carregando enquanto você trabalha; use o primeiro estado útil. Ações explicitamente solicitadas pelo usuário, como enviar uma mensagem com destinatário e texto claros, estão autorizadas e não devem gerar pedido de confirmação redundante. Nunca envie mensagem não solicitada. Para pagamentos, transferências, compras, exclusões e concessões de permissões, pare e peça autorização específica. Nunca opere um app em segundo plano com toques globais.'+
-      '\nSamsung pop-up: confirme a janela independente com phone_window_list e opere somente pelas ferramentas phone_window_*; não use gestos globais para janela em segundo plano.'+
+      '\nAndroid: use exclusivamente phone_batch para ações que alteram a interface. NÃO espere o aplicativo terminar de carregar. Abra e tente imediatamente os elementos que já estiverem visíveis. Prefira toque por texto usando a árvore de Acessibilidade. Se o controle não tiver rótulo acessível, use tap/swipe/long_press por coordenadas somente quando a tela atual/OCR fornecer posição clara; nunca adivinhe coordenadas. Não use toque por coordenadas para enviar mensagens, pagar, comprar, excluir ou conceder permissões sem autorização específica. Se o alvo estiver visível na tela atual, toque nele imediatamente, sem pedir confirmação, sem nova leitura e sem reconsiderar uma correspondência clara. Não faça nenhuma checagem posterior por rotina. Se o texto estiver em um filho não clicável, toque no ancestral clicável; se não houver ancestral clicável, toque no centro dos bounds exatos do texto. Se não estiver visível, não bloqueie a missão aguardando: prossiga com outra etapa útil ou aguarde um evento real de Acessibilidade sem polling; tente novamente somente quando houver mudança relevante. Campo de entrada: tente foco imediato; se ainda não existir, não fique esperando vários segundos. Agrupe todos os passos mecânicos previsíveis em uma única chamada, sem limite artificial de quantidade e sem uma nova inferência entre cada toque. A tela pode continuar carregando enquanto você trabalha; use o primeiro estado útil. Ações explicitamente solicitadas pelo usuário, como enviar uma mensagem com destinatário e texto claros, estão autorizadas e não devem gerar pedido de confirmação redundante. Nunca envie mensagem não solicitada. Para pagamentos, transferências, compras, exclusões e concessões de permissões, pare e peça autorização específica. Nunca opere um app em segundo plano com toques globais.'+
+      '\nSamsung pop-up: consulte phone_window_list somente quando a existência da janela independente for necessária para a próxima ação; opere somente pelas ferramentas phone_window_* em janela em segundo plano.'+
       '\nDESEMPENHO: quando precisar de várias consultas independentes e somente de leitura, solicite-as no mesmo turno para o executor paralelizar. Não paralelize ações que alterem estado, navegação Android, comandos SSH/shell ou operações com dependência entre si. Evite repetir buscas, inventários e leituras que já estejam válidos no contexto.'+
       '\nWeb, VPS, GitHub e arquivos: escolha a ferramenta adequada, execute o necessário e confira a saída. Ações destrutivas exigem confirmação. Respeite o modo de acesso.'+
       '\nAUTONOMIA SEM TRANSFERIR TRABALHO: não peça ao usuário para abrir aplicativos, localizar telas/contatos, copiar nomes, fornecer caminhos ou descobrir informações que você pode obter. Faça buscas e leituras internas de baixo risco e resolva os detalhes sozinho. Escolha a hipótese mais provável quando a ação for reversível. Só pergunte se a informação for impossível de descobrir e indispensável, ou se houver múltiplos alvos igualmente prováveis para uma ação externa. Em bloqueios, informe a limitação técnica concreta e as alternativas tentadas. Responda em português brasileiro, de forma direta. Modo de execução: '+executionMode+'. Modo de acesso: '+accessMode+'.';

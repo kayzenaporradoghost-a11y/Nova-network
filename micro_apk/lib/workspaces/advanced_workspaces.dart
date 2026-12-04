@@ -97,7 +97,7 @@ class _AndroidControlWorkspaceState extends State<AndroidControlWorkspace>{
     catch(e){if(mounted)setState(()=>_output='Falha em '+method+':\n'+e.toString());}
     finally{if(mounted)setState(()=>_busy=false);}
   }
-  Future<void> _readOcr()async{setState(()=>_busy=true);try{final result=await ToolAgentService.readCurrentScreenOcr();if(mounted)setState(()=>_output=const JsonEncoder.withIndent('  ').convert(result));}catch(e){if(mounted)setState(()=>_output='Falha no OCR: '+e.toString());}finally{if(mounted)setState(()=>_busy=false);}}
+  Future<void> _readOcr() async => _call('phone_screen_read');
   Future<void> _check()async{try{final v=await _channel.invokeMethod<bool>('isAccessibilityEnabled')??false;if(mounted)setState(()=>_accessibility=v);}catch(e){if(mounted)setState(()=>_output=e.toString());}}
   @override void initState(){super.initState();_check();}
   @override void dispose(){_package.dispose();_text.dispose();super.dispose();}
@@ -113,7 +113,7 @@ class _AndroidControlWorkspaceState extends State<AndroidControlWorkspace>{
       _action('Atualizar estado',Icons.refresh,_check),
       _action('Aplicativos instalados',Icons.apps,()=>_call('phone_list_apps')),
       _action('Ler tela atual',Icons.document_scanner_outlined,()=>_call('phone_screen_read')),
-      _action('Capturar tela + OCR',Icons.text_fields,()=>_readOcr()),
+      _action('Ler tela e texto',Icons.text_fields,()=>_readOcr()),
       _action('Capacidades de janelas',Icons.web_asset,()=>_call('phone_window_capabilities')),
       _action('Listar janelas',Icons.view_quilt_outlined,()=>_call('phone_window_list')),
     ]),
@@ -178,7 +178,7 @@ class _LocalTerminalWorkspaceState extends State<LocalTerminalWorkspace>{
   ])));
 }
 
-class TaskStatusWorkspace extends StatefulWidget { const TaskStatusWorkspace({super.key,required this.agent,required this.running,required this.activity,required this.onStop}); final ToolAgentService agent; final bool running; final String activity; final Future<void> Function() onStop; @override State<TaskStatusWorkspace> createState()=>_TaskStatusWorkspaceState(); }
+class TaskStatusWorkspace extends StatefulWidget { const TaskStatusWorkspace({super.key,required this.agent,required this.running,required this.activity,required this.onStop}); final dynamic agent; final bool running; final String activity; final Future<void> Function() onStop; @override State<TaskStatusWorkspace> createState()=>_TaskStatusWorkspaceState(); }
 class _TaskStatusWorkspaceState extends State<TaskStatusWorkspace>{
   Map<String,dynamic>? _pending;bool _loading=true;
   @override void initState(){super.initState();_load();}
