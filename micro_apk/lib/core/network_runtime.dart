@@ -343,6 +343,11 @@ class ToolAgentService {
     {'type':'function','function':{'name':'phone_sms_compose','description':'Abre o aplicativo de SMS com o texto preenchido; o usuário revisa e envia manualmente. Não envia SMS automaticamente.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
     {'type':'function','function':{'name':'phone_pick_contact','description':'Abre o seletor nativo de contatos para o usuário escolher um contato. O acesso ao registro é limitado ao contato escolhido pelo seletor.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_email_compose','description':'Abre um aplicativo de e-mail para compor uma mensagem; não envia automaticamente.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
+    {'type':'function','function':{'name':'phone_notification_access_status','description':'Consulta se o acesso especial às notificações do NETWORK está habilitado e conectado. Somente leitura.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_notifications_read','description':'Lê as notificações atualmente ativas do aparelho após o usuário habilitar o acesso especial do NETWORK. Pode conter conteúdo privado das notificações; use somente quando solicitado.','parameters':{'type':'object','properties':{'limit':{'type':'integer','minimum':1,'maximum':100}}}}},
+    {'type':'function','function':{'name':'phone_open_notification_access_settings','description':'Abre as configurações do Android para o usuário habilitar ou revogar o acesso às notificações do NETWORK. Não concede a permissão automaticamente.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_usage_stats','description':'Consulta os aplicativos usados nas últimas 24 horas e o último aplicativo em primeiro plano. Exige que o usuário habilite Acesso de uso para o NETWORK.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_open_usage_access_settings','description':'Abre as configurações de Acesso de uso do Android para o usuário autorizar ou revogar o NETWORK. Não concede acesso automaticamente.','parameters':{'type':'object','properties':{}}}},
 
     {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual em qualquer aplicativo: usa Acessibilidade e complementa automaticamente com a captura visual/OCR ativada nas personalizações quando a árvore não expõe conteúdo suficiente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_screen_ocr_capture','description':'Captura e reconhece visualmente a tela atual de qualquer aplicativo usando a autorização de leitura de tela das personalizações; retorna textos e posições para interação visual.','parameters':{'type':'object','properties':{}}}},
@@ -696,7 +701,7 @@ class ToolAgentService {
     return {'saved':true,'file':name,'path':file.path};
   }
 
-  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_device_snapshot','phone_battery_info','phone_network_info','phone_storage_info','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text','phone_agent_status'};
+  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_device_snapshot','phone_battery_info','phone_network_info','phone_storage_info','phone_notification_access_status','phone_notifications_read','phone_usage_stats','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text','phone_agent_status'};
 
   static Future<Map<String,dynamic>> readCurrentScreenOcr() async {
     final service = ToolAgentService._screenOcrFactory();
@@ -1269,6 +1274,11 @@ class ToolAgentService {
     if (name == 'phone_sms_compose') return _channel.invokeMethod<dynamic>('phone_sms_compose', {'text':args['text']?.toString() ?? ''});
     if (name == 'phone_pick_contact') return _channel.invokeMethod<dynamic>('phone_pick_contact');
     if (name == 'phone_email_compose') return _channel.invokeMethod<dynamic>('phone_email_compose', {'text':args['text']?.toString() ?? ''});
+    if (name == 'phone_notification_access_status') return _channel.invokeMethod<dynamic>('phone_notification_access_status');
+    if (name == 'phone_notifications_read') return _channel.invokeMethod<dynamic>('phone_notifications_read', {'limit':args['limit'] ?? 50});
+    if (name == 'phone_open_notification_access_settings') return _channel.invokeMethod<dynamic>('phone_open_notification_access_settings');
+    if (name == 'phone_usage_stats') return _channel.invokeMethod<dynamic>('phone_usage_stats');
+    if (name == 'phone_open_usage_access_settings') return _channel.invokeMethod<dynamic>('phone_open_usage_access_settings');
 
     if (name == 'phone_agent_status') return _channel.invokeMethod<dynamic>('phone_agent_status');
     if (name == 'phone_screen_read') return _readPhoneScreen();
@@ -1641,7 +1651,7 @@ class ToolAgentService {
             'memory_list', 'memory_search', 'app_knowledge_search',
             'app_knowledge_list', 'web_search', 'web_open', 'ssh_list',
             'github_repositories', 'phone_list_apps',
-            'phone_android_sensitivity', 'phone_screen_read',
+            'phone_android_sensitivity', 'phone_notification_access_status', 'phone_notifications_read', 'phone_usage_stats', 'phone_screen_read',
             'phone_window_capabilities', 'phone_window_list',
             'phone_window_read', 'phone_wait_for_text',
           };
