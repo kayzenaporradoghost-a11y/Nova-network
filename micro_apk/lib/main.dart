@@ -100,47 +100,32 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   Future<void> _requestFirstLaunchPermissions() async {
-    final prefs = await SharedPreferences.getInstance();
-    const runtimePermissionKey = 'network_runtime_permissions_requested_v1';
-    if (prefs.getBool(runtimePermissionKey) != true) {
-      // Solicita as permissões comuns declaradas no manifesto no primeiro acesso.
-      // No primeiro acesso, solicitar somente permissões comuns compatíveis
-      // com Android 10+. Fotos/vídeos (Android 13+) e notificações são pedidas
-      // no contexto do recurso que realmente precisar delas.
-      await <Permission>[
-        Permission.camera,
-        Permission.microphone,
-        Permission.contacts,
-        Permission.storage,
-      ].request();
-      await prefs.setBool(runtimePermissionKey, true);
+    // A tela principal precisa abrir antes de qualquer diálogo ou serviço opcional.
+    // Permissões e serviços do Android são solicitados no momento em que o recurso
+    // correspondente é usado; falhas de plugins/ROMs não podem encerrar a inicialização.
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      const runtimePermissionKey = 'network_runtime_permissions_requested_v1';
+      if (prefs.getBool(runtimePermissionKey) != true) {
+        try {
+          await <Permission>[
+            Permission.camera,
+            Permission.microphone,
+            Permission.contacts,
+            Permission.storage,
+          ].request();
+        } catch (_) {
+          // O recurso que precisar da permissão fará uma nova solicitação contextual.
+        }
+        await prefs.setBool(runtimePermissionKey, true);
+      }
+    } catch (_) {
+      // Preferências/permissões indisponíveis não bloqueiam o chat.
     }
 
-    // Sobreposição exige autorização especial nas configurações do Android.
-    if (!mounted) return;
-    const channel = MethodChannel('micro/runtime');
-    final hasOverlay = await channel.invokeMethod<bool>('hasOverlayPermission') ?? false;
-    if (!hasOverlay && mounted) {
-      final shouldOpenSettings = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Permitir janela flutuante'),
-          content: const Text('O NETWORK precisa da permissão de sobreposição para exibir o assistente flutuante. Toque em continuar e habilite “Permitir sobreposição a outros apps”.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('DEPOIS')),
-            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('CONTINUAR')),
-          ],
-        ),
-      ) ?? false;
-      if (shouldOpenSettings) await channel.invokeMethod('requestOverlayPermission');
-    }
-
-    await _verifyAccessibilitySetup(showPrompt: true);
-    await _ensureFloatingBubble();
-    await _ensureScreenReading(askIfNeeded: true);
-    // Inicializa o reconhecedor uma única vez, depois da permissão do microfone.
-    await _ensureSpeechInitialized();
+    // Não iniciar bolha, Accessibility, MediaProjection ou reconhecimento de voz
+    // automaticamente no primeiro frame. São recursos opcionais e serão ativados
+    // pelas respectivas ações/configurações, com tratamento local de erros.
   }
 
   static const _floatingBubblePreferenceKey = 'network_floating_bubble_enabled_v1';
