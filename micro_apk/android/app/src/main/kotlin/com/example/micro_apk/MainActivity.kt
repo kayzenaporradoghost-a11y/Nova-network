@@ -43,6 +43,8 @@ class MainActivity : FlutterFragmentActivity() {
     private var radioEventSink: EventChannel.EventSink? = null
     private var radioBridge: NetworkRadioBridge? = null
     private var pendingBluetoothResult: MethodChannel.Result? = null
+    private var pendingCameraResult: MethodChannel.Result? = null
+    private var cameraCapture: NetworkCameraCapture? = null
     private var screenCaptureResult: MethodChannel.Result? = null
     private var filePickerResult: MethodChannel.Result? = null
     private var biometricResult: MethodChannel.Result? = null
@@ -266,6 +268,10 @@ class MainActivity : FlutterFragmentActivity() {
             try { unregisterReceiver(voiceCommandReceiver) } catch (_: Exception) {}
             voiceReceiverRegistered = false
         }
+        cameraCapture?.close()
+        cameraCapture = null
+        pendingCameraResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a captura da câmera.", null)
+        pendingCameraResult = null
         radioBridge?.close()
         radioBridge = null
         pendingBluetoothResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a operação Bluetooth.", null)
@@ -342,6 +348,13 @@ class MainActivity : FlutterFragmentActivity() {
                 "phone_bluetooth_stop_scan" -> result.success(radioBridge?.stopBluetoothScan() ?: mapOf("success" to true, "scanning" to false))
                 "phone_nfc_start_reading" -> result.success(radioBridge?.startNfcReading() ?: mapOf("success" to false, "error" to "Bridge NFC indisponível."))
                 "phone_nfc_stop_reading" -> result.success(radioBridge?.stopNfcReading() ?: mapOf("success" to true, "reading" to false))
+                "phone_camera_capture" -> {
+                    if (pendingCameraResult != null || cameraCapture != null) result.error("CAMERA_BUSY", "Já existe uma captura em andamento.", null)
+                    else if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        pendingCameraResult = result
+                        requestPermissions(arrayOf(Manifest.permission.CAMERA), 4302)
+                    } else startCameraCapture(result)
+                }
                 "agent_keep_alive_start" -> {
                     val serviceIntent = Intent(this, MicroRuntimeService::class.java).setAction(MicroRuntimeService.ACTION_AGENT_START)
                     try {
@@ -814,6 +827,13 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 4302) {
+            val callback = pendingCameraResult ?: return
+            pendingCameraResult = null
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) startCameraCapture(callback)
+            else callback.success(mapOf("success" to false, "permissionGranted" to false, "error" to "Permissão de câmera não concedida."))
+            return
+        }
         if (requestCode == 4301) {
             val callback = pendingBluetoothResult ?: return
             pendingBluetoothResult = null
@@ -822,6 +842,15 @@ class MainActivity : FlutterFragmentActivity() {
             } else {
                 callback.success(mapOf("success" to false, "permissionGranted" to false, "error" to "Permissão necessária para buscar dispositivos Bluetooth não concedida."))
             }
+        }
+    }
+
+    private fun startCameraCapture(result: MethodChannel.Result) {
+        val capture = NetworkCameraCapture(this)
+        cameraCapture = capture
+        capture.capture { outcome ->
+            if (cameraCapture === capture) cameraCapture = null
+            result.success(outcome)
         }
     }
 
