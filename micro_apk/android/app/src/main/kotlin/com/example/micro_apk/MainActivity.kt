@@ -882,7 +882,9 @@ class MainActivity : FlutterFragmentActivity() {
     private fun termuxStatus(): Map<String, Any?> {
         val installed = try {
             val info = packageManager.getPackageInfo("com.termux", 0)
-            mapOf("versionName" to info.versionName, "versionCode" to if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong())
+            @Suppress("DEPRECATION")
+            val legacyVersionCode = info.versionCode.toLong()
+            mapOf("versionName" to info.versionName, "versionCode" to if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else legacyVersionCode)
         } catch (_: Exception) { null }
         val permissionGranted = checkSelfPermission("com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED
         return mapOf(
