@@ -2,6 +2,9 @@
     <!-- Visibilidade de intents web para verificações de disponibilidade do navegador -->
     <queries>
         <package android:name="com.termux"/>
+        <package android:name="com.samsung.android.knox.containercore"/>
+        <package android:name="com.samsung.android.knox.kpecore"/>
+        <package android:name="com.samsung.android.knox.attestation"/>
         <package android:name="com.whatsapp"/>
         <package android:name="com.whatsapp.w4b"/>
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
