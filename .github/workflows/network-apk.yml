@@ -191,6 +191,8 @@ jobs:
           cat >> android/app/build.gradle.kts <<'EOF'
 
           dependencies {
+              implementation("androidx.biometric:biometric:1.1.0")
+              implementation("androidx.work:work-runtime-ktx:2.10.0")
               implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
               implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
               implementation("com.google.mlkit:text-recognition-japanese:16.0.1")

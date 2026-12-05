@@ -348,6 +348,11 @@ class ToolAgentService {
     {'type':'function','function':{'name':'phone_open_notification_access_settings','description':'Abre as configurações do Android para o usuário habilitar ou revogar o acesso às notificações do NETWORK. Não concede a permissão automaticamente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_usage_stats','description':'Consulta os aplicativos usados nas últimas 24 horas e o último aplicativo em primeiro plano. Exige que o usuário habilite Acesso de uso para o NETWORK.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_open_usage_access_settings','description':'Abre as configurações de Acesso de uso do Android para o usuário autorizar ou revogar o NETWORK. Não concede acesso automaticamente.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_file_pick','description':'Abre o seletor nativo de arquivos; o usuário escolhe explicitamente um arquivo e o NETWORK recebe sua URI e metadados.','parameters':{'type':'object','properties':{'mimeType':{'type':'string'}}}}},
+    {'type':'function','function':{'name':'phone_biometric_auth','description':'Solicita autenticação pelo Android com biometria ou credencial de bloqueio disponível.','parameters':{'type':'object','properties':{'title':{'type':'string'},'subtitle':{'type':'string'}}}}},
+    {'type':'function','function':{'name':'phone_schedule_reminder','description':'Agenda lembrete local com WorkManager; o Android controla a execução em segundo plano conforme bateria e sistema.','parameters':{'type':'object','properties':{'title':{'type':'string'},'message':{'type':'string'},'delayMinutes':{'type':'integer','minimum':1,'maximum':525600},'id':{'type':'string'}},'required':['title','message','delayMinutes']}}},
+    {'type':'function','function':{'name':'phone_cancel_reminder','description':'Cancela lembrete agendado pelo NETWORK usando o ID.','parameters':{'type':'object','properties':{'id':{'type':'string'}},'required':['id']}}},
+    {'type':'function','function':{'name':'phone_reminder_status','description':'Consulta o estado de um lembrete WorkManager pelo ID.','parameters':{'type':'object','properties':{'id':{'type':'string'}},'required':['id']}}},
 
     {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual em qualquer aplicativo: usa Acessibilidade e complementa automaticamente com a captura visual/OCR ativada nas personalizações quando a árvore não expõe conteúdo suficiente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_screen_ocr_capture','description':'Captura e reconhece visualmente a tela atual de qualquer aplicativo usando a autorização de leitura de tela das personalizações; retorna textos e posições para interação visual.','parameters':{'type':'object','properties':{}}}},
@@ -1279,6 +1284,11 @@ class ToolAgentService {
     if (name == 'phone_open_notification_access_settings') return _channel.invokeMethod<dynamic>('phone_open_notification_access_settings');
     if (name == 'phone_usage_stats') return _channel.invokeMethod<dynamic>('phone_usage_stats');
     if (name == 'phone_open_usage_access_settings') return _channel.invokeMethod<dynamic>('phone_open_usage_access_settings');
+    if (name == 'phone_file_pick') return _channel.invokeMethod<dynamic>('phone_file_pick', {'mimeType':args['mimeType']?.toString() ?? '*/*'});
+    if (name == 'phone_biometric_auth') return _channel.invokeMethod<dynamic>('phone_biometric_auth', {'title':args['title']?.toString() ?? 'Confirmar identidade','subtitle':args['subtitle']?.toString() ?? 'Autentique para continuar no NETWORK'});
+    if (name == 'phone_schedule_reminder') return _channel.invokeMethod<dynamic>('phone_schedule_reminder', {'title':args['title'],'message':args['message'],'delayMinutes':args['delayMinutes'],'id':args['id']});
+    if (name == 'phone_cancel_reminder') return _channel.invokeMethod<dynamic>('phone_cancel_reminder', {'id':args['id']});
+    if (name == 'phone_reminder_status') return _channel.invokeMethod<dynamic>('phone_reminder_status', {'id':args['id']});
 
     if (name == 'phone_agent_status') return _channel.invokeMethod<dynamic>('phone_agent_status');
     if (name == 'phone_screen_read') return _readPhoneScreen();

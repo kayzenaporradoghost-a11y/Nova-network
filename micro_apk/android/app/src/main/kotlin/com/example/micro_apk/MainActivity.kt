@@ -28,6 +28,12 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.EventChannel
 import java.io.File
+import android.provider.OpenableColumns
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.work.*
+import java.util.concurrent.TimeUnit
 
 class MainActivity : FlutterActivity() {
     private val channel = "micro/runtime"
@@ -35,6 +41,8 @@ class MainActivity : FlutterActivity() {
     @Volatile private var installedAppsCacheAtMs = 0L
     private var voiceEventSink: EventChannel.EventSink? = null
     private var screenCaptureResult: MethodChannel.Result? = null
+    private var filePickerResult: MethodChannel.Result? = null
+    private var biometricResult: MethodChannel.Result? = null
     private var voiceReceiverRegistered = false
     private var termuxReceiverRegistered = false
     private val termuxCallbacks = ConcurrentHashMap<String, MethodChannel.Result>()
@@ -263,6 +271,10 @@ class MainActivity : FlutterActivity() {
         termuxCallbacks.clear()
         screenCaptureResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a captura de tela.", null)
         screenCaptureResult = null
+        filePickerResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a seleção de arquivo.", null)
+        filePickerResult = null
+        biometricResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a autenticação.", null)
+        biometricResult = null
         super.onDestroy()
     }
 
@@ -332,7 +344,85 @@ class MainActivity : FlutterActivity() {
                         result.error("NOTIFICATION_SETTINGS", error.message ?: "Não foi possível abrir as configurações de notificações.", null)
                     }
                 }
-                "phone_usage_stats" -> result.success(usageStatsSnapshot())
+                "phone_file_pick" -> {
+                    if (filePickerResult != null) result.error("FILE_PICKER_BUSY", "Seletor de arquivo já está aberto.", null)
+                    else {
+                        filePickerResult = result
+                        try {
+                            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = call.argument<String>("mimeType")?.takeIf { it.isNotBlank() } ?: "*/*"
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                            }
+                            startActivityForResult(picker, 4201)
+                        } catch (e: Exception) {
+                            filePickerResult = null
+                            result.error("FILE_PICKER", e.message, null)
+                        }
+                    }
+                }
+                "phone_biometric_auth" -> {
+                    if (biometricResult != null) result.error("BIOMETRIC_BUSY", "Autenticação já está aberta.", null)
+                    else {
+                        val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                        val availability = BiometricManager.from(this).canAuthenticate(authenticators)
+                        if (availability != BiometricManager.BIOMETRIC_SUCCESS) {
+                            result.success(mapOf("success" to false, "code" to availability, "message" to "Configure biometria ou bloqueio de tela no Android."))
+                        } else {
+                            biometricResult = result
+                            val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+                                override fun onAuthenticationSucceeded(authResult: BiometricPrompt.AuthenticationResult) {
+                                    biometricResult?.success(mapOf("success" to true, "authenticated" to true))
+                                    biometricResult = null
+                                }
+                                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                    biometricResult?.success(mapOf("success" to false, "cancelled" to true, "message" to errString.toString()))
+                                    biometricResult = null
+                                }
+                            })
+                            val info = BiometricPrompt.PromptInfo.Builder()
+                                .setTitle(call.argument<String>("title")?.take(60)?.ifBlank { "Confirmar identidade" } ?: "Confirmar identidade")
+                                .setSubtitle(call.argument<String>("subtitle")?.take(100) ?: "Autentique para continuar no NETWORK")
+                                .setAllowedAuthenticators(authenticators)
+                                .build()
+                            prompt.authenticate(info)
+                        }
+                    }
+                }
+                "phone_schedule_reminder" -> {
+                    val title = call.argument<String>("title")?.trim().orEmpty()
+                    val message = call.argument<String>("message")?.trim().orEmpty()
+                    val delay = (call.argument<Number>("delayMinutes")?.toLong() ?: 1L).coerceIn(1L, 525600L)
+                    val id = call.argument<String>("id")?.trim()?.takeIf { it.isNotEmpty() } ?: UUID.randomUUID().toString()
+                    if (title.isBlank() || message.isBlank()) result.error("REMINDER_ARGUMENTS", "Título e mensagem são obrigatórios.", null)
+                    else {
+                        val request = OneTimeWorkRequestBuilder<NetworkReminderWorker>()
+                            .setInitialDelay(delay, TimeUnit.MINUTES)
+                            .setInputData(workDataOf("title" to title.take(100), "message" to message.take(1000), "id" to id))
+                            .addTag("network-reminder").build()
+                        WorkManager.getInstance(this).enqueueUniqueWork("network-reminder-$id", ExistingWorkPolicy.REPLACE, request)
+                        result.success(mapOf("success" to true, "id" to id, "scheduled" to true, "delayMinutes" to delay))
+                    }
+                }
+                "phone_cancel_reminder" -> {
+                    val id = call.argument<String>("id")?.trim().orEmpty()
+                    if (id.isBlank()) result.error("REMINDER_ID", "ID obrigatório.", null)
+                    else {
+                        WorkManager.getInstance(this).cancelUniqueWork("network-reminder-$id")
+                        result.success(mapOf("success" to true, "id" to id, "cancelRequested" to true))
+                    }
+                }
+                "phone_reminder_status" -> {
+                    val id = call.argument<String>("id")?.trim().orEmpty()
+                    if (id.isBlank()) result.error("REMINDER_ID", "ID obrigatório.", null)
+                    else WorkManager.getInstance(this).getWorkInfosForUniqueWork("network-reminder-$id").addListener({
+                        try {
+                            val states = WorkManager.getInstance(this).getWorkInfosForUniqueWork("network-reminder-$id").get().map { it.state.name }
+                            result.success(mapOf("id" to id, "states" to states))
+                        } catch (e: Exception) { result.error("REMINDER_STATUS", e.message, null) }
+                    }, ContextCompat.getMainExecutor(this))
+                }
+
                 "phone_open_usage_access_settings" -> {
                     try {
                         startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -712,6 +802,35 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Android API; retained for Android 10 compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 4201) {
+            val callback = filePickerResult ?: return
+            filePickerResult = null
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                callback.success(mapOf("success" to false, "cancelled" to true))
+                return
+            }
+            val uri = data.data!!
+            try {
+                val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                var persisted = false
+                if (flags != 0) {
+                    contentResolver.takePersistableUriPermission(uri, flags)
+                    persisted = true
+                }
+                var name: String? = null
+                var size: Long? = null
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val ni = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val si = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (ni >= 0) name = cursor.getString(ni)
+                        if (si >= 0 && !cursor.isNull(si)) size = cursor.getLong(si)
+                    }
+                }
+                callback.success(mapOf("success" to true, "uri" to uri.toString(), "name" to (name ?: uri.lastPathSegment ?: "arquivo"), "size" to size, "mimeType" to contentResolver.getType(uri), "persistedReadPermission" to persisted))
+            } catch (e: Exception) { callback.error("FILE_PICKER_RESULT", e.message, null) }
+            return
+        }
         if (requestCode != 4199) return
         val callback = screenCaptureResult ?: return
         if (resultCode != Activity.RESULT_OK || data == null) {
