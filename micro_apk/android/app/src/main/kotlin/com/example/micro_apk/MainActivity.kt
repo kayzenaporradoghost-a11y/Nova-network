@@ -348,6 +348,7 @@ class MainActivity : FlutterFragmentActivity() {
                 "phone_bluetooth_stop_scan" -> result.success(radioBridge?.stopBluetoothScan() ?: mapOf("success" to true, "scanning" to false))
                 "phone_nfc_start_reading" -> result.success(radioBridge?.startNfcReading() ?: mapOf("success" to false, "error" to "Bridge NFC indisponível."))
                 "phone_nfc_stop_reading" -> result.success(radioBridge?.stopNfcReading() ?: mapOf("success" to true, "reading" to false))
+                "phone_samsung_knox_status" -> result.success(NetworkSamsungBridge(this).status())
                 "phone_camera_capture" -> {
                     if (pendingCameraResult != null || cameraCapture != null) result.error("CAMERA_BUSY", "Já existe uma captura em andamento.", null)
                     else if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
