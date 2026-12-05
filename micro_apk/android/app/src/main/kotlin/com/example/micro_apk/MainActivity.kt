@@ -315,8 +315,14 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
         )
-        radioBridge = NetworkRadioBridge(this) { event ->
-            runOnUiThread { radioEventSink?.success(event) }
+        // BLE/NFC são recursos opcionais: uma falha do fabricante/serviço Bluetooth
+        // nunca pode impedir o Flutter de abrir a tela principal.
+        radioBridge = try {
+            NetworkRadioBridge(this) { event ->
+                runOnUiThread { radioEventSink?.success(event) }
+            }
+        } catch (_: Throwable) {
+            null
         }
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "micro/radio_events").setStreamHandler(
             object : EventChannel.StreamHandler {
@@ -330,17 +336,27 @@ class MainActivity : FlutterFragmentActivity() {
                 override fun onCancel(arguments: Any?) { voiceEventSink = null }
             }
         )
+        // Os receptores são auxiliares. Falhas de registro não devem derrubar
+        // a Activity durante a inicialização, especialmente em ROMs Samsung.
         if (!voiceReceiverRegistered) {
-            val filter = IntentFilter(NetworkBubbleService.ACTION_VOICE_TOGGLE)
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(voiceCommandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            else registerReceiver(voiceCommandReceiver, filter)
-            voiceReceiverRegistered = true
+            try {
+                val filter = IntentFilter(NetworkBubbleService.ACTION_VOICE_TOGGLE)
+                if (Build.VERSION.SDK_INT >= 33) registerReceiver(voiceCommandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                else registerReceiver(voiceCommandReceiver, filter)
+                voiceReceiverRegistered = true
+            } catch (_: Throwable) {
+                voiceReceiverRegistered = false
+            }
         }
         if (!termuxReceiverRegistered) {
-            val filter = IntentFilter("$packageName.TERMUX_RESULT")
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(termuxResultReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            else registerReceiver(termuxResultReceiver, filter)
-            termuxReceiverRegistered = true
+            try {
+                val filter = IntentFilter("$packageName.TERMUX_RESULT")
+                if (Build.VERSION.SDK_INT >= 33) registerReceiver(termuxResultReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                else registerReceiver(termuxResultReceiver, filter)
+                termuxReceiverRegistered = true
+            } catch (_: Throwable) {
+                termuxReceiverRegistered = false
+            }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
             when (call.method) {
