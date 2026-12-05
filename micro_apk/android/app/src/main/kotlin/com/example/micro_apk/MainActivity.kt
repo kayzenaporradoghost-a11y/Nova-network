@@ -386,11 +386,11 @@ class MainActivity : FlutterActivity() {
                                     biometricResult = null
                                 }
                             })
-                            val info = BiometricPrompt.PromptInfo.Builder()
+                            val promptBuilder = BiometricPrompt.PromptInfo.Builder()
                                 .setTitle(call.argument<String>("title")?.take(60)?.ifBlank { "Confirmar identidade" } ?: "Confirmar identidade")
                                 .setSubtitle(call.argument<String>("subtitle")?.take(100) ?: "Autentique para continuar no NETWORK")
-                                .setAllowedAuthenticators(authenticators)
-                                .build()
+                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) promptBuilder.setNegativeButtonText("Cancelar")
+                            val info = promptBuilder.setAllowedAuthenticators(authenticators).build()
                             prompt.authenticate(info)
                         }
                     }
