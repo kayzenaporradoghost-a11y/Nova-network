@@ -553,7 +553,9 @@ class NetworkAccessibilityService : AccessibilityService() {
             val root = rootInActiveWindow ?: return@Runnable
             val snapshot = readScreen()
             val windowSnapshot = appWindowSummaries()
-            val combinedSnapshot = "EVENT_TYPE:$eventType SOURCE:$sourcePackage\n" + snapshot + "\nWINDOWS:" + windowSnapshot.toString()
+            // Deduplica pelo estado real da interface, não pelo tipo do evento.
+            // Vários eventos diferentes podem descrever exatamente a mesma tela.
+            val combinedSnapshot = "PACKAGE:${root.packageName}\n" + snapshot + "\nWINDOWS:" + windowSnapshot.toString()
             if (combinedSnapshot == lastScreenSnapshot) return@Runnable
             lastScreenSnapshot = combinedSnapshot
             screenEventSequence += 1
@@ -954,8 +956,6 @@ class NetworkAccessibilityService : AccessibilityService() {
         if (text.length > 5000) throw IllegalArgumentException("Texto excede 5000 caracteres.")
         val root = rootInActiveWindow ?: throw IllegalStateException("Nenhuma janela Android está ativa.")
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("NETWORK", text))
 
         if (focused != null && focused.isEditable && focused.isVisibleToUser && focused.isEnabled) {
             val focusedPackage = focused.packageName?.toString()
@@ -966,13 +966,17 @@ class NetworkAccessibilityService : AccessibilityService() {
             val bundle = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
+            // Caminho preferencial: atualização sem digitação simulada e sem tocar no clipboard.
             if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)) return true
-            if (focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true
         }
 
-        // Terminais como Termux nem sempre expõem um EditText. Tente a ação
-        // de colar no nó focado e na janela; o teclado padrão Samsung continua
-        // sendo aberto pelo toque normal do usuário/agente no terminal.
+        // Clipboard é fallback apenas para apps/terminais que não aceitam ACTION_SET_TEXT.
+        // Evita sobrescrever o clipboard pessoal quando a API direta já resolveu a tarefa.
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("NETWORK", text))
+
+        // Terminais como Termux nem sempre expõem um EditText. Tente colar no nó focado
+        // e depois na janela ativa; nenhuma tecla é simulada se o app não aceitar a ação.
         if (focused != null && focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true
         if (root.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true
         throw IllegalStateException(

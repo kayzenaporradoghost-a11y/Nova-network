@@ -48,9 +48,9 @@ class ScreenOcrCaptureService : Service() {
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var receiver: ResultReceiver? = null
-    private var startedAt = 0L
     private var finished = false
     private var capturePending = false
+    private var captureTimeout: Runnable? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -112,10 +112,16 @@ class ScreenOcrCaptureService : Service() {
             // Drain idle frames so ImageReader never stalls at maxImages; when a request
             // arrives, captureFrame owns the next latest frame and writes it to disk.
             reader?.setOnImageAvailableListener({ source ->
-                if (!capturePending || finished) {
+                if (finished || !capturePending) {
                     try { source.acquireLatestImage()?.close() } catch (_: Exception) {}
+                } else {
+                    // O evento de chegada do frame dispara a captura: sem polling
+                    // e sem atraso fixo de 350 ms após a autorização.
+                    captureFrame()
                 }
             }, handler)
+            capturePending = true
+            scheduleCaptureTimeout()
             display = projection?.createVirtualDisplay(
                 "NETWORK-screen-ocr",
                 width,
@@ -126,10 +132,6 @@ class ScreenOcrCaptureService : Service() {
                 null,
                 handler
             ) ?: throw IllegalStateException("Não foi possível criar a tela virtual para OCR.")
-
-            startedAt = System.currentTimeMillis()
-            capturePending = true
-            handler.postDelayed(::captureFrame, 350)
         } catch (error: Exception) {
             finishWithError(error.message ?: "Falha ao iniciar a captura OCR.")
         }
@@ -140,22 +142,27 @@ class ScreenOcrCaptureService : Service() {
         if (finished || projection == null || capturePending) return false
         receiver = nextReceiver
         capturePending = true
-        startedAt = System.currentTimeMillis()
-        handler.postDelayed(::captureFrame, 100)
+        scheduleCaptureTimeout()
         return true
+    }
+
+    private fun scheduleCaptureTimeout() {
+        captureTimeout?.let { handler.removeCallbacks(it) }
+        val timeout = Runnable {
+            if (!finished && capturePending) {
+                finishWithError("O Android não entregou um quadro da tela dentro do período de segurança.")
+            }
+        }
+        captureTimeout = timeout
+        handler.postDelayed(timeout, 2500)
     }
 
     private fun captureFrame() {
         if (finished || !capturePending) return
         val image = try { reader?.acquireLatestImage() } catch (_: Exception) { null }
-        if (image == null && System.currentTimeMillis() - startedAt < 2500) {
-            handler.postDelayed(::captureFrame, 150)
-            return
-        }
-        if (image == null) {
-            finishWithError("O Android não entregou um quadro da tela.")
-            return
-        }
+            ?: return // Aguarda o próximo evento real de ImageReader, sem polling.
+        captureTimeout?.let { handler.removeCallbacks(it) }
+        captureTimeout = null
         try {
             val path = saveImage(image)
             receiver?.send(Activity.RESULT_OK, Bundle().apply { putString("path", path) })
@@ -218,6 +225,7 @@ class ScreenOcrCaptureService : Service() {
         if (finished) return
         finished = true
         handler.removeCallbacksAndMessages(null)
+        captureTimeout = null
         try { display?.release() } catch (_: Exception) {}
         display = null
         try { reader?.close() } catch (_: Exception) {}
