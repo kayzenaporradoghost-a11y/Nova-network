@@ -335,6 +335,15 @@ class ToolAgentService {
     {'type':'function','function':{'name':'phone_open_app_window','description':'Abre um app em janela independente quando o sistema permitir. O gerenciador limita a no máximo 5 janelas independentes abertas. COMPATIBILIDADE ANDROID 10/SAMSUNG: o serviço de Acessibilidade tenta automaticamente abrir Recentes, tocar semanticamente no ícone do app e selecionar \'Abrir na exibição pop-up\' no menu One UI, sem coordenadas cegas. Depois confirme com phone_window_list. Se o menu não estiver exposto ou a janela não surgir, informe a falha claramente; não declare sucesso nem substitua silenciosamente por abertura em tela cheia. O usuário pode abrir manualmente o menu pop-up como alternativa. No Android 10, a automação da janela ativa funciona sem VirtualDisplay; janela independente depende do suporte One UI/multijanela. Nunca confunda execução com tela ativa com execução visual em segundo plano.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_list_apps','description':'Inventário de aplicativos instalados: nome humano, pacote e se possui lançador. Use para resolver nomes antes de abrir apps; não adivinhe pacotes.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_android_sensitivity','description':'Auditoria de permissões e capacidades do Android: permissões runtime do NETWORK, acessibilidade, sobreposição, notificações, acesso de uso, captura de tela temporária, versão Android e limitações. Consulta somente; não concede permissões.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_device_snapshot','description':'Consulta o estado nativo do aparelho: versão Android, modelo, bateria, carregamento, rede, conectividade validada, armazenamento e memória disponível. Somente leitura.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_battery_info','description':'Consulta percentual de bateria, estado de carregamento e modo de economia de energia. Somente leitura.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_network_info','description':'Consulta transporte de rede ativo (Wi-Fi/dados móveis), internet validada e estado de conexão. Somente leitura.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_storage_info','description':'Consulta armazenamento total, usado e disponível do volume de dados do aparelho. Somente leitura.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_dial','description':'Abre o discador do Android com o número preenchido; não inicia a chamada automaticamente.','parameters':{'type':'object','properties':{'number':{'type':'string'}},'required':['number']}}},
+    {'type':'function','function':{'name':'phone_sms_compose','description':'Abre o aplicativo de SMS com o texto preenchido; o usuário revisa e envia manualmente. Não envia SMS automaticamente.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
+    {'type':'function','function':{'name':'phone_pick_contact','description':'Abre o seletor nativo de contatos para o usuário escolher um contato. O acesso ao registro é limitado ao contato escolhido pelo seletor.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_email_compose','description':'Abre um aplicativo de e-mail para compor uma mensagem; não envia automaticamente.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
+
     {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual em qualquer aplicativo: usa Acessibilidade e complementa automaticamente com a captura visual/OCR ativada nas personalizações quando a árvore não expõe conteúdo suficiente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_screen_ocr_capture','description':'Captura e reconhece visualmente a tela atual de qualquer aplicativo usando a autorização de leitura de tela das personalizações; retorna textos e posições para interação visual.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_wait_for_text','description':'Consulta imediatamente se o texto, campo editável ou controle semanticamente equivalente já está visível; retorna false sem bloquear se ainda não estiver. Não espera carregamento nem usa timeout.','parameters':{'type':'object','properties':{'text':{'type':'string'},'timeout_ms':{'type':'integer','minimum':0}},'required':['text']}}},
@@ -687,7 +696,7 @@ class ToolAgentService {
     return {'saved':true,'file':name,'path':file.path};
   }
 
-  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text','phone_agent_status'};
+  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_device_snapshot','phone_battery_info','phone_network_info','phone_storage_info','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text','phone_agent_status'};
 
   static Future<Map<String,dynamic>> readCurrentScreenOcr() async {
     final service = ToolAgentService._screenOcrFactory();
@@ -1253,6 +1262,14 @@ class ToolAgentService {
     if (name == 'phone_open_app_window') return _channel.invokeMethod<dynamic>('phone_open_app_window',{'package':args['package']});
     if (name == 'phone_list_apps') return _channel.invokeMethod<dynamic>('phone_list_apps');
     if (name == 'phone_android_sensitivity') return _channel.invokeMethod<dynamic>('phone_android_sensitivity');
+    if (name == 'phone_device_snapshot' || name == 'phone_battery_info' || name == 'phone_network_info' || name == 'phone_storage_info') {
+      return _channel.invokeMethod<dynamic>(name);
+    }
+    if (name == 'phone_dial') return _channel.invokeMethod<dynamic>('phone_dial', {'number':args['number']?.toString() ?? ''});
+    if (name == 'phone_sms_compose') return _channel.invokeMethod<dynamic>('phone_sms_compose', {'text':args['text']?.toString() ?? ''});
+    if (name == 'phone_pick_contact') return _channel.invokeMethod<dynamic>('phone_pick_contact');
+    if (name == 'phone_email_compose') return _channel.invokeMethod<dynamic>('phone_email_compose', {'text':args['text']?.toString() ?? ''});
+
     if (name == 'phone_agent_status') return _channel.invokeMethod<dynamic>('phone_agent_status');
     if (name == 'phone_screen_read') return _readPhoneScreen();
     if (name == 'phone_screen_ocr_capture') return _captureAndReadScreen();
