@@ -379,6 +379,7 @@ class ToolAgentService {
     {'type':'function','function':{'name':'phone_nfc_stop_reading','description':'Desativa a leitura NFC do NETWORK.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_radio_events_read','description':'Retorna e limpa os eventos recentes de Bluetooth LE e NFC recebidos pelo NETWORK.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_camera_capture','description':'Solicita permissão se necessário e captura uma foto única usando Camera2/ImageReader; a captura é explícita e salva no cache privado do NETWORK.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_samsung_knox_status','description':'Verifica somente leitura se o aparelho é Samsung, se classes/pacotes Knox estão presentes e se NETWORK está registrado como Device Owner/Profile Owner. Não altera políticas nem ativa administração.','parameters':{'type':'object','properties':{}}}},
 
 
     {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual em qualquer aplicativo: usa Acessibilidade e complementa automaticamente com a captura visual/OCR ativada nas personalizações quando a árvore não expõe conteúdo suficiente.','parameters':{'type':'object','properties':{}}}},
@@ -416,8 +417,8 @@ class ToolAgentService {
     // Send only the tool schemas relevant to this request and recent context.
     // Large unrelated schemas increase prompt tokens and slow every model turn.
     final normalized = context.toLowerCase();
-    final wantsAndroid = RegExp(r'android|celular|telefone|smartphone|app|whatsapp|telegram|notifica|permiss[aã]o|acessibilidade|tela|aplicativo|abrir app|toque|digitar|clicar|janela flutuante|pop.?up|aparelho|mobile').hasMatch(normalized);
-    final wantsInfra = RegExp(r'vps|servidor|ssh|terminal|linux|debian|docker|deploy|instalar|compilar|apk|build|github|reposit[oó]rio|bot|site|projeto|c[oó]digo|programar|script|arquivo').hasMatch(normalized);
+    final wantsAndroid = RegExp(r'android|celular|telefone|smartphone|app|whatsapp|telegram|notifica|permiss[aã]o|acessibilidade|tela|aplicativo|abrir app|toque|digitar|clicar|janela flutuante|pop.?up|aparelho|mobile|bluetooth|ble|nfc|c[aâ]mera|foto|knox|samsung|termux|comando no celular').hasMatch(normalized);
+    final wantsInfra = RegExp(r'vps|servidor|ssh|terminal|linux|debian|docker|deploy|instalar|compilar|apk|build|github|reposit[oó]rio|bot|site|projeto|c[oó]digo|programar|script|arquivo|termux|shell|comando').hasMatch(normalized);
     final wantsGithub = RegExp(r'github|reposit[oó]rio|commit|branch|pull request|actions|workflow|release|apk|build').hasMatch(normalized);
     final wantsWeb = RegExp(r'pesquis|internet|site|url|link|documenta[cç][aã]o|not[ií]cia|atual|pre[cç]o|compar|web|navegador|browser|busca').hasMatch(normalized);
     final wantsMedia = RegExp(r'gerar imagem|criar imagem|desenhar|imagem|foto|ilustra[cç][aã]o|v[ií]deo|anima[cç][aã]o').hasMatch(normalized);
@@ -1328,6 +1329,7 @@ class ToolAgentService {
     if (name == 'phone_nfc_stop_reading') return _channel.invokeMethod<dynamic>('phone_nfc_stop_reading');
     if (name == 'phone_radio_events_read') return _drainRadioEvents();
     if (name == 'phone_camera_capture') return _channel.invokeMethod<dynamic>('phone_camera_capture');
+    if (name == 'phone_samsung_knox_status') return _channel.invokeMethod<dynamic>('phone_samsung_knox_status');
 
     if (name == 'phone_agent_status') return _channel.invokeMethod<dynamic>('phone_agent_status');
     if (name == 'phone_screen_read') return _readPhoneScreen();
