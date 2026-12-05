@@ -85,7 +85,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     WidgetsBinding.instance.addObserver(this);
     _voiceCommandSubscription = const EventChannel('micro/voice_events').receiveBroadcastStream().listen(_handleVoiceCommand, onError: (_) {});
     _restoreConversation();
-    _voiceTtsLoading = _initializeVoiceModel();
+    // O TTS offline é carregado sob demanda, somente quando houver uma resposta falada.
+    // Evita alocar o modelo ONNX durante a abertura do app em aparelhos com pouca RAM.
     WidgetsBinding.instance.addPostFrameCallback((_) => _requestFirstLaunchPermissions());
   }
 
@@ -103,14 +104,14 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     const runtimePermissionKey = 'network_runtime_permissions_requested_v1';
     if (prefs.getBool(runtimePermissionKey) != true) {
       // Solicita as permissões comuns declaradas no manifesto no primeiro acesso.
+      // No primeiro acesso, solicitar somente permissões comuns compatíveis
+      // com Android 10+. Fotos/vídeos (Android 13+) e notificações são pedidas
+      // no contexto do recurso que realmente precisar delas.
       await <Permission>[
         Permission.camera,
         Permission.microphone,
         Permission.contacts,
         Permission.storage,
-        Permission.photos,
-        Permission.videos,
-        Permission.notification,
       ].request();
       await prefs.setBool(runtimePermissionKey, true);
     }

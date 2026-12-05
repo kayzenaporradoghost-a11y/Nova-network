@@ -2,6 +2,9 @@
     <!-- Visibilidade de intents web para verificações de disponibilidade do navegador -->
     <queries>
         <package android:name="com.termux"/>
+        <package android:name="com.samsung.android.knox.containercore"/>
+        <package android:name="com.samsung.android.knox.kpecore"/>
+        <package android:name="com.samsung.android.knox.attestation"/>
         <package android:name="com.whatsapp"/>
         <package android:name="com.whatsapp.w4b"/>
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
@@ -19,6 +22,14 @@
             <action android:name="android.support.customtabs.action.CustomTabsService"/>
         </intent>
     </queries>
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
+    <uses-feature android:name="android.hardware.nfc" android:required="false"/>
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <uses-permission android:name="android.permission.NFC"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Inventário amplo de apps instalado solicitado para automação local; lê apenas metadados de pacotes. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
@@ -63,6 +74,9 @@
             android:foregroundServiceType="dataSync"/>
         <service android:name=".NetworkBubbleService" android:exported="false" android:foregroundServiceType="specialUse|microphone">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Exibir o atalho flutuante do assistente NETWORK solicitado pelo usuário."/>
+        </service>
+        <service android:name=".NetworkNotificationListenerService" android:label="NETWORK - Acesso às notificações" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
         </service>
         <service android:name=".NetworkAccessibilityService" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true" android:label="NETWORK - Controle do celular">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>

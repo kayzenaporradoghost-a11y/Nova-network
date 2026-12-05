@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.app.AppOpsManager
+import android.app.usage.UsageStatsManager
 import java.text.Normalizer
 import java.util.Locale
 import android.content.Intent
@@ -22,18 +23,32 @@ import android.os.Looper
 import android.provider.Settings
 import android.net.Uri
 import android.content.ComponentName
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.EventChannel
 import java.io.File
+import android.provider.OpenableColumns
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.work.*
+import java.util.concurrent.TimeUnit
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private val channel = "micro/runtime"
     @Volatile private var cachedInstalledApps: List<Map<String, Any>>? = null
     @Volatile private var installedAppsCacheAtMs = 0L
     private var voiceEventSink: EventChannel.EventSink? = null
+    private var radioEventSink: EventChannel.EventSink? = null
+    private var radioBridge: NetworkRadioBridge? = null
+    private var pendingBluetoothResult: MethodChannel.Result? = null
+    private var pendingCameraResult: MethodChannel.Result? = null
+    private var pendingTermuxPermissionResult: MethodChannel.Result? = null
+    private var cameraCapture: NetworkCameraCapture? = null
     private var screenCaptureResult: MethodChannel.Result? = null
+    private var filePickerResult: MethodChannel.Result? = null
+    private var biometricResult: MethodChannel.Result? = null
     private var voiceReceiverRegistered = false
     private var termuxReceiverRegistered = false
     private val termuxCallbacks = ConcurrentHashMap<String, MethodChannel.Result>()
@@ -41,21 +56,30 @@ class MainActivity : FlutterActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val id = intent?.getStringExtra("request_id") ?: return
             val callback = termuxCallbacks.remove(id) ?: return
-            val rawOutput = intent.getStringExtra("stdout") ?: ""
-            val exitMarker = Regex("(?m)^__NETWORK_EXIT_CODE_${Regex.escape(id)}=(-?\\d+)\\s*$")
-            val exitMatch = exitMarker.find(rawOutput)
-            val output = if (exitMatch != null) {
-                rawOutput.removeRange(exitMatch.range).trimEnd()
-            } else {
-                rawOutput
+            val bundle = intent.getBundleExtra("result")
+            if (bundle == null) {
+                callback.success(mapOf(
+                    "request_id" to id,
+                    "success" to false,
+                    "error" to "Termux não retornou o pacote de resultado. Verifique Termux >= 0.109, a permissão RUN_COMMAND e allow-external-apps=true."
+                ))
+                return
             }
-            val exitCode = exitMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
-                ?: intent.getIntExtra("exitCode", -1)
+            val stdout = bundle.getString("stdout") ?: ""
+            val stderr = bundle.getString("stderr") ?: ""
+            val exitCode = bundle.getInt("exitCode", -1)
+            val internalError = bundle.getInt("err", android.app.Activity.RESULT_OK)
+            val internalMessage = bundle.getString("errmsg") ?: ""
             callback.success(mapOf(
                 "request_id" to id,
-                "stdout" to output,
-                "stderr" to (intent.getStringExtra("stderr") ?: ""),
-                "exit_code" to exitCode
+                "success" to (internalError == android.app.Activity.RESULT_OK && exitCode == 0),
+                "stdout" to stdout,
+                "stderr" to stderr,
+                "exit_code" to exitCode,
+                "termux_error_code" to internalError,
+                "termux_error" to internalMessage,
+                "stdout_truncated" to ((bundle.getString("stdout_original_length")?.toIntOrNull() ?: stdout.length) > stdout.length),
+                "stderr_truncated" to ((bundle.getString("stderr_original_length")?.toIntOrNull() ?: stderr.length) > stderr.length)
             ))
         }
     }
@@ -132,6 +156,65 @@ class MainActivity : FlutterActivity() {
         return mapOf("success" to true, "name" to chosen["name"], "package" to packageId)
     }
 
+
+    private fun notificationListenerEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: return false
+        val component = ComponentName(this, NetworkNotificationListenerService::class.java).flattenToString()
+        return enabled.split(':').any { it.equals(component, true) }
+    }
+
+    private fun usageAccessEnabled(): Boolean {
+        return try {
+            val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
+        } catch (_: Exception) { false }
+    }
+
+    private fun usageStatsSnapshot(): Map<String, Any?> {
+        if (!usageAccessEnabled()) return mapOf(
+            "success" to false,
+            "accessGranted" to false,
+            "message" to "O acesso de uso está desativado. Abra as configurações e autorize o NETWORK."
+        )
+        return try {
+            val now = System.currentTimeMillis()
+            val start = now - 24L * 60L * 60L * 1000L
+            val manager = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val usage = manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, now)
+                .orEmpty()
+                .filter { it.totalTimeInForeground > 0L }
+                .sortedByDescending { it.totalTimeInForeground }
+                .take(30)
+                .map { item -> mapOf(
+                    "package" to item.packageName,
+                    "foregroundMs" to item.totalTimeInForeground,
+                    "lastTimeUsed" to item.lastTimeUsed
+                ) }
+            val events = manager.queryEvents(start, now)
+            val event = android.app.usage.UsageEvents.Event()
+            var foregroundPackage: String? = null
+            var foregroundAt = 0L
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                if (event.eventType == android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND &&
+                    event.timeStamp >= foregroundAt) {
+                    foregroundPackage = event.packageName
+                    foregroundAt = event.timeStamp
+                }
+            }
+            mapOf(
+                "success" to true,
+                "accessGranted" to true,
+                "window" to "last_24_hours",
+                "foregroundPackage" to foregroundPackage,
+                "foregroundSince" to if (foregroundAt > 0L) foregroundAt else null,
+                "apps" to usage
+            )
+        } catch (error: Exception) {
+            mapOf("success" to false, "accessGranted" to true, "error" to (error.message ?: "Falha ao consultar uso dos aplicativos."))
+        }
+    }
+
     private fun androidSensitivitySnapshot(): Map<String, Any?> {
         val packageInfo = packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
         val declaredPermissions = packageInfo.requestedPermissions?.toList() ?: emptyList()
@@ -172,11 +255,8 @@ class MainActivity : FlutterActivity() {
         val accessibilityComponent = ComponentName(this, NetworkAccessibilityService::class.java).flattenToString()
         val accessibilityEnabled = enabledAccessibility.split(':').any { it.equals(accessibilityComponent, true) }
         val overlayGranted = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
-        val usageAccess = try {
-            val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-            val mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName)
-            mode == AppOpsManager.MODE_ALLOWED
-        } catch (_: Exception) { false }
+        val usageAccess = usageAccessEnabled()
+        val notificationAccess = notificationListenerEnabled()
         val batteryOptimizationsIgnored = if (Build.VERSION.SDK_INT >= 23) {
             (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
         } else true
@@ -185,7 +265,7 @@ class MainActivity : FlutterActivity() {
             "manufacturer" to Build.MANUFACTURER, "model" to Build.MODEL,
             "permissions" to permissions,
             "specialAccess" to mapOf("accessibility" to accessibilityEnabled, "accessibilityServiceConnected" to NetworkAccessibilityService.isConnected(), "overlay" to overlayGranted,
-                "usageAccess" to usageAccess, "batteryOptimizationExemption" to batteryOptimizationsIgnored,
+                "usageAccess" to usageAccess, "notificationListener" to notificationAccess, "notificationListenerConnected" to NetworkNotificationListenerService.isConnected(), "batteryOptimizationExemption" to batteryOptimizationsIgnored,
                 "screenCapture" to if (ScreenOcrCaptureService.isActive()) "active_user_approved_session" else "user_consent_required_to_start; session_can_be_reused_until_stopped"),
             "capabilities" to mapOf("appInventory" to "QUERY_ALL_PACKAGES; installed package metadata only, no app private data",
                 "screenUnderstanding" to "Accessibility snapshots and OCR via user-approved MediaProjection",
@@ -198,6 +278,16 @@ class MainActivity : FlutterActivity() {
             try { unregisterReceiver(voiceCommandReceiver) } catch (_: Exception) {}
             voiceReceiverRegistered = false
         }
+        cameraCapture?.close()
+        cameraCapture = null
+        pendingCameraResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a captura da câmera.", null)
+        pendingCameraResult = null
+        pendingTermuxPermissionResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a solicitação de permissão Termux.", null)
+        pendingTermuxPermissionResult = null
+        radioBridge?.close()
+        radioBridge = null
+        pendingBluetoothResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a operação Bluetooth.", null)
+        pendingBluetoothResult = null
         if (termuxReceiverRegistered) {
             try { unregisterReceiver(termuxResultReceiver) } catch (_: Exception) {}
             termuxReceiverRegistered = false
@@ -206,6 +296,10 @@ class MainActivity : FlutterActivity() {
         termuxCallbacks.clear()
         screenCaptureResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a captura de tela.", null)
         screenCaptureResult = null
+        filePickerResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a seleção de arquivo.", null)
+        filePickerResult = null
+        biometricResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a autenticação.", null)
+        biometricResult = null
         super.onDestroy()
     }
 
@@ -221,26 +315,75 @@ class MainActivity : FlutterActivity() {
                 }
             }
         )
+        // BLE/NFC são recursos opcionais: uma falha do fabricante/serviço Bluetooth
+        // nunca pode impedir o Flutter de abrir a tela principal.
+        radioBridge = try {
+            NetworkRadioBridge(this) { event ->
+                runOnUiThread { radioEventSink?.success(event) }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "micro/radio_events").setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { radioEventSink = events }
+                override fun onCancel(arguments: Any?) { radioEventSink = null }
+            }
+        )
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "micro/voice_events").setStreamHandler(
             object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { voiceEventSink = events }
                 override fun onCancel(arguments: Any?) { voiceEventSink = null }
             }
         )
+        // Os receptores são auxiliares. Falhas de registro não devem derrubar
+        // a Activity durante a inicialização, especialmente em ROMs Samsung.
         if (!voiceReceiverRegistered) {
-            val filter = IntentFilter(NetworkBubbleService.ACTION_VOICE_TOGGLE)
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(voiceCommandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            else registerReceiver(voiceCommandReceiver, filter)
-            voiceReceiverRegistered = true
+            try {
+                val filter = IntentFilter(NetworkBubbleService.ACTION_VOICE_TOGGLE)
+                if (Build.VERSION.SDK_INT >= 33) registerReceiver(voiceCommandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                else registerReceiver(voiceCommandReceiver, filter)
+                voiceReceiverRegistered = true
+            } catch (_: Throwable) {
+                voiceReceiverRegistered = false
+            }
         }
         if (!termuxReceiverRegistered) {
-            val filter = IntentFilter("$packageName.TERMUX_RESULT")
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(termuxResultReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            else registerReceiver(termuxResultReceiver, filter)
-            termuxReceiverRegistered = true
+            try {
+                val filter = IntentFilter("$packageName.TERMUX_RESULT")
+                if (Build.VERSION.SDK_INT >= 33) registerReceiver(termuxResultReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                else registerReceiver(termuxResultReceiver, filter)
+                termuxReceiverRegistered = true
+            } catch (_: Throwable) {
+                termuxReceiverRegistered = false
+            }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
             when (call.method) {
+                "phone_bluetooth_start_scan" -> {
+                    if (pendingBluetoothResult != null) result.error("BLUETOOTH_BUSY", "Solicitação de permissão Bluetooth já está em andamento.", null)
+                    else {
+                        val required = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+                        } else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+                        val missing = required.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+                        if (missing.isNotEmpty()) {
+                            pendingBluetoothResult = result
+                            requestPermissions(missing.toTypedArray(), 4301)
+                        } else result.success(radioBridge?.startBluetoothScan() ?: mapOf("success" to false, "error" to "Bridge Bluetooth indisponível."))
+                    }
+                }
+                "phone_bluetooth_stop_scan" -> result.success(radioBridge?.stopBluetoothScan() ?: mapOf("success" to true, "scanning" to false))
+                "phone_nfc_start_reading" -> result.success(radioBridge?.startNfcReading() ?: mapOf("success" to false, "error" to "Bridge NFC indisponível."))
+                "phone_nfc_stop_reading" -> result.success(radioBridge?.stopNfcReading() ?: mapOf("success" to true, "reading" to false))
+                "phone_samsung_knox_status" -> result.success(NetworkSamsungBridge(this).status())
+                "phone_camera_capture" -> {
+                    if (pendingCameraResult != null || cameraCapture != null) result.error("CAMERA_BUSY", "Já existe uma captura em andamento.", null)
+                    else if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        pendingCameraResult = result
+                        requestPermissions(arrayOf(Manifest.permission.CAMERA), 4302)
+                    } else startCameraCapture(result)
+                }
                 "agent_keep_alive_start" -> {
                     val serviceIntent = Intent(this, MicroRuntimeService::class.java).setAction(MicroRuntimeService.ACTION_AGENT_START)
                     try {
@@ -259,6 +402,131 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "phone_android_sensitivity" -> result.success(androidSensitivitySnapshot())
+                "phone_notification_access_status" -> result.success(mapOf(
+                    "accessGranted" to notificationListenerEnabled(),
+                    "connected" to NetworkNotificationListenerService.isConnected()
+                ))
+                "phone_notifications_read" -> {
+                    val limit = (call.argument<Number>("limit")?.toInt() ?: 50).coerceIn(1, 100)
+                    result.success(NetworkNotificationListenerService.snapshot(limit))
+                }
+                "phone_open_notification_access_settings" -> {
+                    try {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(true)
+                    } catch (error: Exception) {
+                        result.error("NOTIFICATION_SETTINGS", error.message ?: "Não foi possível abrir as configurações de notificações.", null)
+                    }
+                }
+                "phone_file_pick" -> {
+                    if (filePickerResult != null) result.error("FILE_PICKER_BUSY", "Seletor de arquivo já está aberto.", null)
+                    else {
+                        filePickerResult = result
+                        try {
+                            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = call.argument<String>("mimeType")?.takeIf { it.isNotBlank() } ?: "*/*"
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                            }
+                            startActivityForResult(picker, 4201)
+                        } catch (e: Exception) {
+                            filePickerResult = null
+                            result.error("FILE_PICKER", e.message, null)
+                        }
+                    }
+                }
+                "phone_biometric_auth" -> {
+                    if (biometricResult != null) result.error("BIOMETRIC_BUSY", "Autenticação já está aberta.", null)
+                    else {
+                        // Android 10 supports biometric-only prompts; DEVICE_CREDENTIAL
+                        // as an allowed authenticator is enabled from Android 11 onward.
+                        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                        } else {
+                            BiometricManager.Authenticators.BIOMETRIC_WEAK
+                        }
+                        val availability = BiometricManager.from(this).canAuthenticate(authenticators)
+                        if (availability != BiometricManager.BIOMETRIC_SUCCESS) {
+                            result.success(mapOf("success" to false, "code" to availability, "message" to "Configure biometria ou bloqueio de tela no Android."))
+                        } else {
+                            biometricResult = result
+                            val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+                                override fun onAuthenticationSucceeded(authResult: BiometricPrompt.AuthenticationResult) {
+                                    biometricResult?.success(mapOf("success" to true, "authenticated" to true))
+                                    biometricResult = null
+                                }
+                                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                    biometricResult?.success(mapOf("success" to false, "cancelled" to true, "message" to errString.toString()))
+                                    biometricResult = null
+                                }
+                            })
+                            val promptBuilder = BiometricPrompt.PromptInfo.Builder()
+                                .setTitle(call.argument<String>("title")?.take(60)?.ifBlank { "Confirmar identidade" } ?: "Confirmar identidade")
+                                .setSubtitle(call.argument<String>("subtitle")?.take(100) ?: "Autentique para continuar no NETWORK")
+                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) promptBuilder.setNegativeButtonText("Cancelar")
+                            val info = promptBuilder.setAllowedAuthenticators(authenticators).build()
+                            prompt.authenticate(info)
+                        }
+                    }
+                }
+                "phone_schedule_reminder" -> {
+                    val title = call.argument<String>("title")?.trim().orEmpty()
+                    val message = call.argument<String>("message")?.trim().orEmpty()
+                    val delay = (call.argument<Number>("delayMinutes")?.toLong() ?: 1L).coerceIn(1L, 525600L)
+                    val id = call.argument<String>("id")?.trim()?.takeIf { it.isNotEmpty() } ?: UUID.randomUUID().toString()
+                    if (title.isBlank() || message.isBlank()) result.error("REMINDER_ARGUMENTS", "Título e mensagem são obrigatórios.", null)
+                    else {
+                        val request = OneTimeWorkRequestBuilder<NetworkReminderWorker>()
+                            .setInitialDelay(delay, TimeUnit.MINUTES)
+                            .setInputData(workDataOf("title" to title.take(100), "message" to message.take(1000), "id" to id))
+                            .addTag("network-reminder").build()
+                        WorkManager.getInstance(this).enqueueUniqueWork("network-reminder-$id", ExistingWorkPolicy.REPLACE, request)
+                        result.success(mapOf("success" to true, "id" to id, "scheduled" to true, "delayMinutes" to delay))
+                    }
+                }
+                "phone_cancel_reminder" -> {
+                    val id = call.argument<String>("id")?.trim().orEmpty()
+                    if (id.isBlank()) result.error("REMINDER_ID", "ID obrigatório.", null)
+                    else {
+                        WorkManager.getInstance(this).cancelUniqueWork("network-reminder-$id")
+                        result.success(mapOf("success" to true, "id" to id, "cancelRequested" to true))
+                    }
+                }
+                "phone_reminder_status" -> {
+                    val id = call.argument<String>("id")?.trim().orEmpty()
+                    if (id.isBlank()) result.error("REMINDER_ID", "ID obrigatório.", null)
+                    else WorkManager.getInstance(this).getWorkInfosForUniqueWork("network-reminder-$id").addListener({
+                        try {
+                            val states = WorkManager.getInstance(this).getWorkInfosForUniqueWork("network-reminder-$id").get().map { it.state.name }
+                            result.success(mapOf("id" to id, "states" to states))
+                        } catch (e: Exception) { result.error("REMINDER_STATUS", e.message, null) }
+                    }, ContextCompat.getMainExecutor(this))
+                }
+
+                "phone_open_usage_access_settings" -> {
+                    try {
+                        startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(true)
+                    } catch (error: Exception) {
+                        result.error("USAGE_SETTINGS", error.message ?: "Não foi possível abrir as configurações de acesso de uso.", null)
+                    }
+                }
+                "phone_device_snapshot", "phone_battery_info", "phone_network_info", "phone_storage_info" -> {
+                    val snapshot = NetworkNativeCapabilities.snapshot(this)
+                    val selected = when (call.method) {
+                        "phone_battery_info" -> snapshot["battery"]
+                        "phone_network_info" -> snapshot["network"]
+                        "phone_storage_info" -> snapshot["storage"]
+                        else -> snapshot
+                    }
+                    result.success(selected)
+                }
+                "phone_dial", "phone_sms_compose", "phone_pick_contact", "phone_email_compose" -> {
+                    val value = call.argument<String>("value")
+                        ?: call.argument<String>("number")
+                        ?: call.argument<String>("text")
+                    result.success(NetworkNativeCapabilities.launchCommunication(this, call.method, value))
+                }
                 "phone_list_apps" -> result.success(installedAppsInventory())
                 "open_app_resolved" -> {
                     // Compatibilidade com os formatos de argumentos usados pelos agentes.
@@ -407,6 +675,16 @@ class MainActivity : FlutterActivity() {
                         if (!nativeStarted) startMediaProjectionCapture(result)
                     }
                 }
+                "phone_termux_status" -> result.success(termuxStatus())
+                "phone_termux_request_permission" -> {
+                    if (pendingTermuxPermissionResult != null) result.error("TERMUX_PERMISSION_BUSY", "Já existe uma solicitação de permissão Termux em andamento.", null)
+                    else if (!termuxStatus()["installed"].let { it == true }) result.success(mapOf("success" to false, "error" to "Termux não está instalado."))
+                    else if (checkSelfPermission("com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED) result.success(mapOf("success" to true, "granted" to true))
+                    else {
+                        pendingTermuxPermissionResult = result
+                        requestPermissions(arrayOf("com.termux.permission.RUN_COMMAND"), 4303)
+                    }
+                }
                 "local_shell_exec" -> {
                     val command = call.argument<String>("command")?.trim().orEmpty()
                     val workdir = call.argument<String>("workdir")?.trim().orEmpty()
@@ -414,21 +692,21 @@ class MainActivity : FlutterActivity() {
                         result.error("LOCAL_SHELL_ARGUMENT", "Comando vazio, inválido ou acima de 8000 caracteres.", null)
                         return@setMethodCallHandler
                     }
+                    if (checkSelfPermission("com.termux.permission.RUN_COMMAND") != PackageManager.PERMISSION_GRANTED) {
+                        result.success(mapOf("success" to false, "error" to "Permissão RUN_COMMAND ainda não concedida. Use phone_termux_request_permission e autorize o NETWORK nas permissões adicionais do Android."))
+                        return@setMethodCallHandler
+                    }
                     val requestId = UUID.randomUUID().toString()
-                    // Termux background callbacks reliably return stdout. Wrap the
-                    // command in a subshell and append a request-specific exit marker
-                    // so NETWORK can still verify the real command exit code.
-                    val quotedCommand = "'" + command.replace("'", "'\"'\"'") + "'"
-                    val wrappedCommand = "bash -lc $quotedCommand 2>&1\n__network_exit_code=\$?\nprintf '\n__NETWORK_EXIT_CODE_${requestId}=%s\n' \"\$__network_exit_code\""
+                    // Termux >= 0.109 returns output and exit status in the "result" Bundle.
                     val callbackIntent = Intent("$packageName.TERMUX_RESULT").setPackage(packageName)
                         .putExtra("request_id", requestId)
-                    val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_ONE_SHOT or
                         (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                     val callback = PendingIntent.getBroadcast(this, requestId.hashCode(), callbackIntent, pendingFlags)
                     val run = Intent("com.termux.RUN_COMMAND").setClassName(
                         "com.termux", "com.termux.app.RunCommandService"
                     ).putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
-                        .putStringArrayListExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayListOf("-lc", wrappedCommand))
+                        .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", command))
                         .putExtra("com.termux.RUN_COMMAND_WORKDIR",
                             if (workdir.isEmpty()) "/data/data/com.termux/files/home" else workdir)
                         .putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
@@ -576,6 +854,81 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        radioBridge?.onResume()
+    }
+
+    override fun onPause() {
+        radioBridge?.onPause()
+        super.onPause()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 4303) {
+            val callback = pendingTermuxPermissionResult ?: return
+            pendingTermuxPermissionResult = null
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            callback.success(mapOf(
+                "success" to granted,
+                "granted" to granted,
+                "error" to if (granted) null else "Permissão RUN_COMMAND negada. Ative-a nas permissões adicionais do NETWORK."
+            ))
+            return
+        }
+        if (requestCode == 4302) {
+            val callback = pendingCameraResult ?: return
+            pendingCameraResult = null
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) startCameraCapture(callback)
+            else callback.success(mapOf("success" to false, "permissionGranted" to false, "error" to "Permissão de câmera não concedida."))
+            return
+        }
+        if (requestCode == 4301) {
+            val callback = pendingBluetoothResult ?: return
+            pendingBluetoothResult = null
+            if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+                callback.success(radioBridge?.startBluetoothScan() ?: mapOf("success" to false, "error" to "Bridge Bluetooth indisponível."))
+            } else {
+                callback.success(mapOf("success" to false, "permissionGranted" to false, "error" to "Permissão necessária para buscar dispositivos Bluetooth não concedida."))
+            }
+        }
+    }
+
+    private fun termuxStatus(): Map<String, Any?> {
+        val installed = try {
+            val info = packageManager.getPackageInfo("com.termux", 0)
+            @Suppress("DEPRECATION")
+            val legacyVersionCode = info.versionCode.toLong()
+            mapOf("versionName" to info.versionName, "versionCode" to if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else legacyVersionCode)
+        } catch (_: Exception) { null }
+        val permissionGranted = checkSelfPermission("com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED
+        return mapOf(
+            "success" to true,
+            "installed" to (installed != null),
+            "version" to installed?.get("versionName"),
+            "versionCode" to installed?.get("versionCode"),
+            "runCommandPermissionGranted" to permissionGranted,
+            "allowExternalApps" to "not_readable_from_NETWORK; enable allow-external-apps=true in Termux settings file",
+            "minimumVersionForResultCallback" to "0.109",
+            "readyToRun" to (installed != null && permissionGranted),
+            "setup" to listOf(
+                "Termux instalado (versão >= 0.109 para retorno de resultados)",
+                "Permitir NETWORK em Android > Apps > NETWORK > Permissões adicionais > Executar comandos no Termux",
+                "Em ~/.termux/termux.properties, configurar allow-external-apps=true e reiniciar/recarregar Termux"
+            )
+        )
+    }
+
+    private fun startCameraCapture(result: MethodChannel.Result) {
+        val capture = NetworkCameraCapture(this)
+        cameraCapture = capture
+        capture.capture { outcome ->
+            if (cameraCapture === capture) cameraCapture = null
+            result.success(outcome)
+        }
+    }
+
     private fun createScreenCaptureReceiver(): ResultReceiver =
         object : ResultReceiver(Handler(Looper.getMainLooper())) {
             override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
@@ -614,6 +967,35 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Android API; retained for Android 10 compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 4201) {
+            val callback = filePickerResult ?: return
+            filePickerResult = null
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                callback.success(mapOf("success" to false, "cancelled" to true))
+                return
+            }
+            val uri = data.data!!
+            try {
+                val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                var persisted = false
+                if (flags != 0) {
+                    contentResolver.takePersistableUriPermission(uri, flags)
+                    persisted = true
+                }
+                var name: String? = null
+                var size: Long? = null
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val ni = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val si = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (ni >= 0) name = cursor.getString(ni)
+                        if (si >= 0 && !cursor.isNull(si)) size = cursor.getLong(si)
+                    }
+                }
+                callback.success(mapOf("success" to true, "uri" to uri.toString(), "name" to (name ?: uri.lastPathSegment ?: "arquivo"), "size" to size, "mimeType" to contentResolver.getType(uri), "persistedReadPermission" to persisted))
+            } catch (e: Exception) { callback.error("FILE_PICKER_RESULT", e.message, null) }
+            return
+        }
         if (requestCode != 4199) return
         val callback = screenCaptureResult ?: return
         if (resultCode != Activity.RESULT_OK || data == null) {
