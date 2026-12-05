@@ -55,21 +55,30 @@ class MainActivity : FlutterFragmentActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val id = intent?.getStringExtra("request_id") ?: return
             val callback = termuxCallbacks.remove(id) ?: return
-            val rawOutput = intent.getStringExtra("stdout") ?: ""
-            val exitMarker = Regex("(?m)^__NETWORK_EXIT_CODE_${Regex.escape(id)}=(-?\\d+)\\s*$")
-            val exitMatch = exitMarker.find(rawOutput)
-            val output = if (exitMatch != null) {
-                rawOutput.removeRange(exitMatch.range).trimEnd()
-            } else {
-                rawOutput
+            val bundle = intent.getBundleExtra("result")
+            if (bundle == null) {
+                callback.success(mapOf(
+                    "request_id" to id,
+                    "success" to false,
+                    "error" to "Termux não retornou o pacote de resultado. Verifique Termux >= 0.109, a permissão RUN_COMMAND e allow-external-apps=true."
+                ))
+                return
             }
-            val exitCode = exitMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
-                ?: intent.getIntExtra("exitCode", -1)
+            val stdout = bundle.getString("stdout") ?: ""
+            val stderr = bundle.getString("stderr") ?: ""
+            val exitCode = bundle.getInt("exitCode", -1)
+            val internalError = bundle.getInt("err", android.app.Activity.RESULT_OK)
+            val internalMessage = bundle.getString("errmsg") ?: ""
             callback.success(mapOf(
                 "request_id" to id,
-                "stdout" to output,
-                "stderr" to (intent.getStringExtra("stderr") ?: ""),
-                "exit_code" to exitCode
+                "success" to (internalError == android.app.Activity.RESULT_OK && exitCode == 0),
+                "stdout" to stdout,
+                "stderr" to stderr,
+                "exit_code" to exitCode,
+                "termux_error_code" to internalError,
+                "termux_error" to internalMessage,
+                "stdout_truncated" to (bundle.getInt("stdout_original_length", stdout.length) > stdout.length),
+                "stderr_truncated" to (bundle.getInt("stderr_original_length", stderr.length) > stderr.length)
             ))
         }
     }
@@ -655,20 +664,16 @@ class MainActivity : FlutterFragmentActivity() {
                         return@setMethodCallHandler
                     }
                     val requestId = UUID.randomUUID().toString()
-                    // Termux background callbacks reliably return stdout. Wrap the
-                    // command in a subshell and append a request-specific exit marker
-                    // so NETWORK can still verify the real command exit code.
-                    val quotedCommand = "'" + command.replace("'", "'\"'\"'") + "'"
-                    val wrappedCommand = "bash -lc $quotedCommand 2>&1\n__network_exit_code=\$?\nprintf '\n__NETWORK_EXIT_CODE_${requestId}=%s\n' \"\$__network_exit_code\""
+                    // Termux >= 0.109 returns output and exit status in the "result" Bundle.
                     val callbackIntent = Intent("$packageName.TERMUX_RESULT").setPackage(packageName)
                         .putExtra("request_id", requestId)
-                    val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_ONE_SHOT or
                         (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                     val callback = PendingIntent.getBroadcast(this, requestId.hashCode(), callbackIntent, pendingFlags)
                     val run = Intent("com.termux.RUN_COMMAND").setClassName(
                         "com.termux", "com.termux.app.RunCommandService"
                     ).putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
-                        .putStringArrayListExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayListOf("-lc", wrappedCommand))
+                        .putStringArrayListExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayListOf("-lc", command))
                         .putExtra("com.termux.RUN_COMMAND_WORKDIR",
                             if (workdir.isEmpty()) "/data/data/com.termux/files/home" else workdir)
                         .putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
