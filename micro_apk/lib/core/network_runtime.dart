@@ -345,6 +345,8 @@ class ToolAgentService {
     {'type':'function','function':{'name':'web_open','description':'Abre uma página pública HTTP/HTTPS, extrai título e conteúdo textual para leitura e análise.','parameters':{'type':'object','properties':{'url':{'type':'string','description':'URL pública completa.'}},'required':['url']}}},
     {'type':'function','function':{'name':'ssh_list','description':'Lista servidores VPS cadastrados e informa quais estão conectados.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'ssh_exec','description':'Executa comandos reais em uma VPS para administrar, instalar, editar, compilar, testar e verificar projetos.','parameters':{'type':'object','properties':{'server':{'type':'string'},'command':{'type':'string'}},'required':['server','command']}}},
+    {'type':'function','function':{'name':'phone_termux_status','description':'Verifica se Termux está instalado, sua versão, se a permissão RUN_COMMAND foi concedida e quais passos de configuração ainda faltam.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_termux_request_permission','description':'Solicita ao Android a permissão explícita RUN_COMMAND para o NETWORK executar comandos no Termux. O usuário precisa aprovar.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'local_shell_exec','description':'Executa comandos no Termux do celular para acessar arquivos, scripts, Git, Python e ferramentas locais.','parameters':{'type':'object','properties':{'command':{'type':'string'},'workdir':{'type':'string'}},'required':['command']}}},
 
     {'type':'function','function':{'name':'github_repositories','description':'Lista repositórios GitHub da conta conectada.','parameters':{'type':'object','properties':{}}}},
@@ -1269,6 +1271,8 @@ class ToolAgentService {
     if (name == 'ssh_list') {
       return (await ssh.targets()).map((t)=>{'name':t.name,'host':t.host,'connected':ssh.connected.contains(t.name)}).toList();
     }
+    if (name == 'phone_termux_status') return _channel.invokeMethod<dynamic>('phone_termux_status');
+    if (name == 'phone_termux_request_permission') return _channel.invokeMethod<dynamic>('phone_termux_request_permission');
     if (name == 'ssh_exec' || name == 'local_shell_exec') {
       final command = args['command'] as String;
       if (dangerous.hasMatch(command) && !confirmedForMode && !await confirmDangerous('Comando de alto risco: $command')) return 'Ação bloqueada pelo controle de segurança';
