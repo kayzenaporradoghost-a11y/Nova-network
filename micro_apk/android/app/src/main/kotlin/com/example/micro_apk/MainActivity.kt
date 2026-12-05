@@ -78,8 +78,8 @@ class MainActivity : FlutterFragmentActivity() {
                 "exit_code" to exitCode,
                 "termux_error_code" to internalError,
                 "termux_error" to internalMessage,
-                "stdout_truncated" to (bundle.getInt("stdout_original_length", stdout.length) > stdout.length),
-                "stderr_truncated" to (bundle.getInt("stderr_original_length", stderr.length) > stderr.length)
+                "stdout_truncated" to ((bundle.getString("stdout_original_length")?.toIntOrNull() ?: stdout.length) > stdout.length),
+                "stderr_truncated" to ((bundle.getString("stderr_original_length")?.toIntOrNull() ?: stderr.length) > stderr.length)
             ))
         }
     }
