@@ -259,6 +259,22 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "phone_android_sensitivity" -> result.success(androidSensitivitySnapshot())
+                "phone_device_snapshot", "phone_battery_info", "phone_network_info", "phone_storage_info" -> {
+                    val snapshot = NetworkNativeCapabilities.snapshot(this)
+                    val selected = when (call.method) {
+                        "phone_battery_info" -> snapshot["battery"]
+                        "phone_network_info" -> snapshot["network"]
+                        "phone_storage_info" -> snapshot["storage"]
+                        else -> snapshot
+                    }
+                    result.success(selected)
+                }
+                "phone_dial", "phone_sms_compose", "phone_pick_contact", "phone_email_compose" -> {
+                    val value = call.argument<String>("value")
+                        ?: call.argument<String>("number")
+                        ?: call.argument<String>("text")
+                    result.success(NetworkNativeCapabilities.launchCommunication(this, call.method, value))
+                }
                 "phone_list_apps" -> result.success(installedAppsInventory())
                 "open_app_resolved" -> {
                     // Compatibilidade com os formatos de argumentos usados pelos agentes.
