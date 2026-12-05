@@ -690,7 +690,7 @@ class MainActivity : FlutterFragmentActivity() {
                     val run = Intent("com.termux.RUN_COMMAND").setClassName(
                         "com.termux", "com.termux.app.RunCommandService"
                     ).putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
-                        .putStringArrayListExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayListOf("-lc", command))
+                        .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", command))
                         .putExtra("com.termux.RUN_COMMAND_WORKDIR",
                             if (workdir.isEmpty()) "/data/data/com.termux/files/home" else workdir)
                         .putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
