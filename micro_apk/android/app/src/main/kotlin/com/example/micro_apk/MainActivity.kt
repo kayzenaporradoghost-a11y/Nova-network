@@ -40,6 +40,9 @@ class MainActivity : FlutterFragmentActivity() {
     @Volatile private var cachedInstalledApps: List<Map<String, Any>>? = null
     @Volatile private var installedAppsCacheAtMs = 0L
     private var voiceEventSink: EventChannel.EventSink? = null
+    private var radioEventSink: EventChannel.EventSink? = null
+    private var radioBridge: NetworkRadioBridge? = null
+    private var pendingBluetoothResult: MethodChannel.Result? = null
     private var screenCaptureResult: MethodChannel.Result? = null
     private var filePickerResult: MethodChannel.Result? = null
     private var biometricResult: MethodChannel.Result? = null
@@ -263,6 +266,10 @@ class MainActivity : FlutterFragmentActivity() {
             try { unregisterReceiver(voiceCommandReceiver) } catch (_: Exception) {}
             voiceReceiverRegistered = false
         }
+        radioBridge?.close()
+        radioBridge = null
+        pendingBluetoothResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a operação Bluetooth.", null)
+        pendingBluetoothResult = null
         if (termuxReceiverRegistered) {
             try { unregisterReceiver(termuxResultReceiver) } catch (_: Exception) {}
             termuxReceiverRegistered = false
@@ -290,6 +297,15 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
         )
+        radioBridge = NetworkRadioBridge(this) { event ->
+            runOnUiThread { radioEventSink?.success(event) }
+        }
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "micro/radio_events").setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { radioEventSink = events }
+                override fun onCancel(arguments: Any?) { radioEventSink = null }
+            }
+        )
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "micro/voice_events").setStreamHandler(
             object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { voiceEventSink = events }
@@ -310,6 +326,22 @@ class MainActivity : FlutterFragmentActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
             when (call.method) {
+                "phone_bluetooth_start_scan" -> {
+                    if (pendingBluetoothResult != null) result.error("BLUETOOTH_BUSY", "Solicitação de permissão Bluetooth já está em andamento.", null)
+                    else {
+                        val required = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+                        } else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+                        val missing = required.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+                        if (missing.isNotEmpty()) {
+                            pendingBluetoothResult = result
+                            requestPermissions(missing.toTypedArray(), 4301)
+                        } else result.success(radioBridge?.startBluetoothScan() ?: mapOf("success" to false, "error" to "Bridge Bluetooth indisponível."))
+                    }
+                }
+                "phone_bluetooth_stop_scan" -> result.success(radioBridge?.stopBluetoothScan() ?: mapOf("success" to true, "scanning" to false))
+                "phone_nfc_start_reading" -> result.success(radioBridge?.startNfcReading() ?: mapOf("success" to false, "error" to "Bridge NFC indisponível."))
+                "phone_nfc_stop_reading" -> result.success(radioBridge?.stopNfcReading() ?: mapOf("success" to true, "reading" to false))
                 "agent_keep_alive_start" -> {
                     val serviceIntent = Intent(this, MicroRuntimeService::class.java).setAction(MicroRuntimeService.ACTION_AGENT_START)
                     try {
@@ -766,6 +798,29 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(true)
                 }
                 else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        radioBridge?.onResume()
+    }
+
+    override fun onPause() {
+        radioBridge?.onPause()
+        super.onPause()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 4301) {
+            val callback = pendingBluetoothResult ?: return
+            pendingBluetoothResult = null
+            if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+                callback.success(radioBridge?.startBluetoothScan() ?: mapOf("success" to false, "error" to "Bridge Bluetooth indisponível."))
+            } else {
+                callback.success(mapOf("success" to false, "permissionGranted" to false, "error" to "Permissão necessária para buscar dispositivos Bluetooth não concedida."))
             }
         }
     }
