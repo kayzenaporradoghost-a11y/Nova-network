@@ -364,7 +364,13 @@ class MainActivity : FlutterActivity() {
                 "phone_biometric_auth" -> {
                     if (biometricResult != null) result.error("BIOMETRIC_BUSY", "Autenticação já está aberta.", null)
                     else {
-                        val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                        // Android 10 supports biometric-only prompts; DEVICE_CREDENTIAL
+                        // as an allowed authenticator is enabled from Android 11 onward.
+                        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                        } else {
+                            BiometricManager.Authenticators.BIOMETRIC_WEAK
+                        }
                         val availability = BiometricManager.from(this).canAuthenticate(authenticators)
                         if (availability != BiometricManager.BIOMETRIC_SUCCESS) {
                             result.success(mapOf("success" to false, "code" to availability, "message" to "Configure biometria ou bloqueio de tela no Android."))
