@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.app.AppOpsManager
+import android.app.usage.UsageStatsManager
 import java.text.Normalizer
 import java.util.Locale
 import android.content.Intent
@@ -132,6 +133,65 @@ class MainActivity : FlutterActivity() {
         return mapOf("success" to true, "name" to chosen["name"], "package" to packageId)
     }
 
+
+    private fun notificationListenerEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: return false
+        val component = ComponentName(this, NetworkNotificationListenerService::class.java).flattenToString()
+        return enabled.split(':').any { it.equals(component, true) }
+    }
+
+    private fun usageAccessEnabled(): Boolean {
+        return try {
+            val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
+        } catch (_: Exception) { false }
+    }
+
+    private fun usageStatsSnapshot(): Map<String, Any?> {
+        if (!usageAccessEnabled()) return mapOf(
+            "success" to false,
+            "accessGranted" to false,
+            "message" to "O acesso de uso está desativado. Abra as configurações e autorize o NETWORK."
+        )
+        return try {
+            val now = System.currentTimeMillis()
+            val start = now - 24L * 60L * 60L * 1000L
+            val manager = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val usage = manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, now)
+                .orEmpty()
+                .filter { it.totalTimeInForeground > 0L }
+                .sortedByDescending { it.totalTimeInForeground }
+                .take(30)
+                .map { item -> mapOf(
+                    "package" to item.packageName,
+                    "foregroundMs" to item.totalTimeInForeground,
+                    "lastTimeUsed" to item.lastTimeUsed
+                ) }
+            val events = manager.queryEvents(start, now)
+            val event = android.app.usage.UsageEvents.Event()
+            var foregroundPackage: String? = null
+            var foregroundAt = 0L
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                if (event.eventType == android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND &&
+                    event.timeStamp >= foregroundAt) {
+                    foregroundPackage = event.packageName
+                    foregroundAt = event.timeStamp
+                }
+            }
+            mapOf(
+                "success" to true,
+                "accessGranted" to true,
+                "window" to "last_24_hours",
+                "foregroundPackage" to foregroundPackage,
+                "foregroundSince" to if (foregroundAt > 0L) foregroundAt else null,
+                "apps" to usage
+            )
+        } catch (error: Exception) {
+            mapOf("success" to false, "accessGranted" to true, "error" to (error.message ?: "Falha ao consultar uso dos aplicativos."))
+        }
+    }
+
     private fun androidSensitivitySnapshot(): Map<String, Any?> {
         val packageInfo = packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
         val declaredPermissions = packageInfo.requestedPermissions?.toList() ?: emptyList()
@@ -172,11 +232,8 @@ class MainActivity : FlutterActivity() {
         val accessibilityComponent = ComponentName(this, NetworkAccessibilityService::class.java).flattenToString()
         val accessibilityEnabled = enabledAccessibility.split(':').any { it.equals(accessibilityComponent, true) }
         val overlayGranted = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
-        val usageAccess = try {
-            val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-            val mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName)
-            mode == AppOpsManager.MODE_ALLOWED
-        } catch (_: Exception) { false }
+        val usageAccess = usageAccessEnabled()
+        val notificationAccess = notificationListenerEnabled()
         val batteryOptimizationsIgnored = if (Build.VERSION.SDK_INT >= 23) {
             (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
         } else true
@@ -185,7 +242,7 @@ class MainActivity : FlutterActivity() {
             "manufacturer" to Build.MANUFACTURER, "model" to Build.MODEL,
             "permissions" to permissions,
             "specialAccess" to mapOf("accessibility" to accessibilityEnabled, "accessibilityServiceConnected" to NetworkAccessibilityService.isConnected(), "overlay" to overlayGranted,
-                "usageAccess" to usageAccess, "batteryOptimizationExemption" to batteryOptimizationsIgnored,
+                "usageAccess" to usageAccess, "notificationListener" to notificationAccess, "notificationListenerConnected" to NetworkNotificationListenerService.isConnected(), "batteryOptimizationExemption" to batteryOptimizationsIgnored,
                 "screenCapture" to if (ScreenOcrCaptureService.isActive()) "active_user_approved_session" else "user_consent_required_to_start; session_can_be_reused_until_stopped"),
             "capabilities" to mapOf("appInventory" to "QUERY_ALL_PACKAGES; installed package metadata only, no app private data",
                 "screenUnderstanding" to "Accessibility snapshots and OCR via user-approved MediaProjection",
@@ -259,6 +316,31 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "phone_android_sensitivity" -> result.success(androidSensitivitySnapshot())
+                "phone_notification_access_status" -> result.success(mapOf(
+                    "accessGranted" to notificationListenerEnabled(),
+                    "connected" to NetworkNotificationListenerService.isConnected()
+                ))
+                "phone_notifications_read" -> {
+                    val limit = (call.argument<Number>("limit")?.toInt() ?: 50).coerceIn(1, 100)
+                    result.success(NetworkNotificationListenerService.snapshot(limit))
+                }
+                "phone_open_notification_access_settings" -> {
+                    try {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(true)
+                    } catch (error: Exception) {
+                        result.error("NOTIFICATION_SETTINGS", error.message ?: "Não foi possível abrir as configurações de notificações.", null)
+                    }
+                }
+                "phone_usage_stats" -> result.success(usageStatsSnapshot())
+                "phone_open_usage_access_settings" -> {
+                    try {
+                        startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(true)
+                    } catch (error: Exception) {
+                        result.error("USAGE_SETTINGS", error.message ?: "Não foi possível abrir as configurações de acesso de uso.", null)
+                    }
+                }
                 "phone_device_snapshot", "phone_battery_info", "phone_network_info", "phone_storage_info" -> {
                     val snapshot = NetworkNativeCapabilities.snapshot(this)
                     val selected = when (call.method) {
