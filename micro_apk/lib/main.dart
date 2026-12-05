@@ -92,10 +92,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _verifyAccessibilitySetup();
-      _ensureFloatingBubble();
-      _ensureScreenReading(askIfNeeded: false);
+    if (state == AppLifecycleState.resumed && mounted) {
+      // Retomar o app não deve iniciar serviços opcionais nem abrir fluxos
+      // de permissão. O usuário ativa cada recurso quando realmente precisar.
+      _verifyAccessibilitySetup().catchError((_) {});
     }
   }
 
