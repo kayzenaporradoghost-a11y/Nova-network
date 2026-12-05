@@ -206,6 +206,32 @@ jobs:
           flutter pub get
           flutter build apk --release
 
+      - name: Android 10 launch smoke test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            set -euo pipefail
+            adb install -r micro_apk/build/app/outputs/flutter-apk/app-release.apk
+            adb shell am force-stop com.example.micro_apk
+            adb shell monkey -p com.example.micro_apk 1
+            for attempt in $(seq 1 30); do
+              if adb shell pidof com.example.micro_apk >/dev/null 2>&1; then
+                sleep 5
+                if adb shell pidof com.example.micro_apk >/dev/null 2>&1; then
+                  echo "NETWORK permaneceu aberto no Android 10."
+                  exit 0
+                fi
+              fi
+              sleep 1
+            done
+            adb logcat -d -t 600
+            exit 1
+
       - name: Upload NETWORK-APK (optional; do not block release when artifact quota is full)
         continue-on-error: true
         uses: actions/upload-artifact@v4
