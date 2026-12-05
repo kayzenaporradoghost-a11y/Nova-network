@@ -44,6 +44,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var radioBridge: NetworkRadioBridge? = null
     private var pendingBluetoothResult: MethodChannel.Result? = null
     private var pendingCameraResult: MethodChannel.Result? = null
+    private var pendingTermuxPermissionResult: MethodChannel.Result? = null
     private var cameraCapture: NetworkCameraCapture? = null
     private var screenCaptureResult: MethodChannel.Result? = null
     private var filePickerResult: MethodChannel.Result? = null
@@ -281,6 +282,8 @@ class MainActivity : FlutterFragmentActivity() {
         cameraCapture = null
         pendingCameraResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a captura da câmera.", null)
         pendingCameraResult = null
+        pendingTermuxPermissionResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a solicitação de permissão Termux.", null)
+        pendingTermuxPermissionResult = null
         radioBridge?.close()
         radioBridge = null
         pendingBluetoothResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a operação Bluetooth.", null)
@@ -656,11 +659,25 @@ class MainActivity : FlutterFragmentActivity() {
                         if (!nativeStarted) startMediaProjectionCapture(result)
                     }
                 }
+                "phone_termux_status" -> result.success(termuxStatus())
+                "phone_termux_request_permission" -> {
+                    if (pendingTermuxPermissionResult != null) result.error("TERMUX_PERMISSION_BUSY", "Já existe uma solicitação de permissão Termux em andamento.", null)
+                    else if (!termuxStatus()["installed"].let { it == true }) result.success(mapOf("success" to false, "error" to "Termux não está instalado."))
+                    else if (checkSelfPermission("com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED) result.success(mapOf("success" to true, "granted" to true))
+                    else {
+                        pendingTermuxPermissionResult = result
+                        requestPermissions(arrayOf("com.termux.permission.RUN_COMMAND"), 4303)
+                    }
+                }
                 "local_shell_exec" -> {
                     val command = call.argument<String>("command")?.trim().orEmpty()
                     val workdir = call.argument<String>("workdir")?.trim().orEmpty()
                     if (command.isEmpty() || command.length > 8000 || command.contains('\u0000')) {
                         result.error("LOCAL_SHELL_ARGUMENT", "Comando vazio, inválido ou acima de 8000 caracteres.", null)
+                        return@setMethodCallHandler
+                    }
+                    if (checkSelfPermission("com.termux.permission.RUN_COMMAND") != PackageManager.PERMISSION_GRANTED) {
+                        result.success(mapOf("success" to false, "error" to "Permissão RUN_COMMAND ainda não concedida. Use phone_termux_request_permission e autorize o NETWORK nas permissões adicionais do Android."))
                         return@setMethodCallHandler
                     }
                     val requestId = UUID.randomUUID().toString()
@@ -833,6 +850,17 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 4303) {
+            val callback = pendingTermuxPermissionResult ?: return
+            pendingTermuxPermissionResult = null
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            callback.success(mapOf(
+                "success" to granted,
+                "granted" to granted,
+                "error" to if (granted) null else "Permissão RUN_COMMAND negada. Ative-a nas permissões adicionais do NETWORK."
+            ))
+            return
+        }
         if (requestCode == 4302) {
             val callback = pendingCameraResult ?: return
             pendingCameraResult = null
@@ -849,6 +877,29 @@ class MainActivity : FlutterFragmentActivity() {
                 callback.success(mapOf("success" to false, "permissionGranted" to false, "error" to "Permissão necessária para buscar dispositivos Bluetooth não concedida."))
             }
         }
+    }
+
+    private fun termuxStatus(): Map<String, Any?> {
+        val installed = try {
+            val info = packageManager.getPackageInfo("com.termux", 0)
+            mapOf("versionName" to info.versionName, "versionCode" to if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong())
+        } catch (_: Exception) { null }
+        val permissionGranted = checkSelfPermission("com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED
+        return mapOf(
+            "success" to true,
+            "installed" to (installed != null),
+            "version" to installed?.get("versionName"),
+            "versionCode" to installed?.get("versionCode"),
+            "runCommandPermissionGranted" to permissionGranted,
+            "allowExternalApps" to "not_readable_from_NETWORK; enable allow-external-apps=true in Termux settings file",
+            "minimumVersionForResultCallback" to "0.109",
+            "readyToRun" to (installed != null && permissionGranted),
+            "setup" to listOf(
+                "Termux instalado (versão >= 0.109 para retorno de resultados)",
+                "Permitir NETWORK em Android > Apps > NETWORK > Permissões adicionais > Executar comandos no Termux",
+                "Em ~/.termux/termux.properties, configurar allow-external-apps=true e reiniciar/recarregar Termux"
+            )
+        )
     }
 
     private fun startCameraCapture(result: MethodChannel.Result) {
