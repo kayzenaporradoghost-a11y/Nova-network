@@ -378,6 +378,7 @@ class ToolAgentService {
     {'type':'function','function':{'name':'phone_nfc_start_reading','description':'Ativa leitura NFC enquanto o NETWORK está em primeiro plano; aproxime uma etiqueta para receber ID, tecnologias e registros NDEF.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_nfc_stop_reading','description':'Desativa a leitura NFC do NETWORK.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_radio_events_read','description':'Retorna e limpa os eventos recentes de Bluetooth LE e NFC recebidos pelo NETWORK.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_camera_capture','description':'Solicita permissão se necessário e captura uma foto única usando Camera2/ImageReader; a captura é explícita e salva no cache privado do NETWORK.','parameters':{'type':'object','properties':{}}}},
 
 
     {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual em qualquer aplicativo: usa Acessibilidade e complementa automaticamente com a captura visual/OCR ativada nas personalizações quando a árvore não expõe conteúdo suficiente.','parameters':{'type':'object','properties':{}}}},
@@ -1326,6 +1327,7 @@ class ToolAgentService {
     }
     if (name == 'phone_nfc_stop_reading') return _channel.invokeMethod<dynamic>('phone_nfc_stop_reading');
     if (name == 'phone_radio_events_read') return _drainRadioEvents();
+    if (name == 'phone_camera_capture') return _channel.invokeMethod<dynamic>('phone_camera_capture');
 
     if (name == 'phone_agent_status') return _channel.invokeMethod<dynamic>('phone_agent_status');
     if (name == 'phone_screen_read') return _readPhoneScreen();
