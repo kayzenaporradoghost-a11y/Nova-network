@@ -230,6 +230,26 @@ class ToolAgentService {
   static const _channel = MethodChannel('micro/runtime');
   static const EventChannel _screenEvents = EventChannel('micro/screen_events');
   StreamSubscription<dynamic>? _screenSubscription;
+  StreamSubscription<dynamic>? _radioSubscription;
+  final List<Map<String,dynamic>> _radioEvents = <Map<String,dynamic>>[];
+  void _ensureRadioEvents() {
+    _radioSubscription ??= const EventChannel('micro/radio_events').receiveBroadcastStream().listen(
+      (event) {
+        if (event is Map) {
+          _radioEvents.add(Map<String,dynamic>.from(event));
+          if (_radioEvents.length > 100) _radioEvents.removeRange(0, _radioEvents.length - 100);
+        }
+      },
+      onError: (Object error) {
+        _radioEvents.add({'type':'radio_error','message':error.toString()});
+      },
+    );
+  }
+  List<Map<String,dynamic>> _drainRadioEvents() {
+    final events = List<Map<String,dynamic>>.from(_radioEvents);
+    _radioEvents.clear();
+    return events;
+  }
   Future<Map<String,dynamic>>? _screenOcrInFlight;
   int _screenRevision = 0;
   int _lastScreenRevisionSent = 0;
@@ -353,6 +373,12 @@ class ToolAgentService {
     {'type':'function','function':{'name':'phone_schedule_reminder','description':'Agenda lembrete local com WorkManager; o Android controla a execução em segundo plano conforme bateria e sistema.','parameters':{'type':'object','properties':{'title':{'type':'string'},'message':{'type':'string'},'delayMinutes':{'type':'integer','minimum':1,'maximum':525600},'id':{'type':'string'}},'required':['title','message','delayMinutes']}}},
     {'type':'function','function':{'name':'phone_cancel_reminder','description':'Cancela lembrete agendado pelo NETWORK usando o ID.','parameters':{'type':'object','properties':{'id':{'type':'string'}},'required':['id']}}},
     {'type':'function','function':{'name':'phone_reminder_status','description':'Consulta o estado de um lembrete WorkManager pelo ID.','parameters':{'type':'object','properties':{'id':{'type':'string'}},'required':['id']}}},
+    {'type':'function','function':{'name':'phone_bluetooth_start_scan','description':'Inicia busca BLE do Android; pede as permissões oficiais necessárias e emite dispositivos encontrados como eventos. A busca permanece ativa até phone_bluetooth_stop_scan.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_bluetooth_stop_scan','description':'Encerra a busca Bluetooth LE iniciada pelo NETWORK.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_nfc_start_reading','description':'Ativa leitura NFC enquanto o NETWORK está em primeiro plano; aproxime uma etiqueta para receber ID, tecnologias e registros NDEF.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_nfc_stop_reading','description':'Desativa a leitura NFC do NETWORK.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_radio_events_read','description':'Retorna e limpa os eventos recentes de Bluetooth LE e NFC recebidos pelo NETWORK.','parameters':{'type':'object','properties':{}}}},
+
 
     {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual em qualquer aplicativo: usa Acessibilidade e complementa automaticamente com a captura visual/OCR ativada nas personalizações quando a árvore não expõe conteúdo suficiente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_screen_ocr_capture','description':'Captura e reconhece visualmente a tela atual de qualquer aplicativo usando a autorização de leitura de tela das personalizações; retorna textos e posições para interação visual.','parameters':{'type':'object','properties':{}}}},
@@ -1289,6 +1315,17 @@ class ToolAgentService {
     if (name == 'phone_schedule_reminder') return _channel.invokeMethod<dynamic>('phone_schedule_reminder', {'title':args['title'],'message':args['message'],'delayMinutes':args['delayMinutes'],'id':args['id']});
     if (name == 'phone_cancel_reminder') return _channel.invokeMethod<dynamic>('phone_cancel_reminder', {'id':args['id']});
     if (name == 'phone_reminder_status') return _channel.invokeMethod<dynamic>('phone_reminder_status', {'id':args['id']});
+    if (name == 'phone_bluetooth_start_scan') {
+      _ensureRadioEvents();
+      return _channel.invokeMethod<dynamic>('phone_bluetooth_start_scan');
+    }
+    if (name == 'phone_bluetooth_stop_scan') return _channel.invokeMethod<dynamic>('phone_bluetooth_stop_scan');
+    if (name == 'phone_nfc_start_reading') {
+      _ensureRadioEvents();
+      return _channel.invokeMethod<dynamic>('phone_nfc_start_reading');
+    }
+    if (name == 'phone_nfc_stop_reading') return _channel.invokeMethod<dynamic>('phone_nfc_stop_reading');
+    if (name == 'phone_radio_events_read') return _drainRadioEvents();
 
     if (name == 'phone_agent_status') return _channel.invokeMethod<dynamic>('phone_agent_status');
     if (name == 'phone_screen_read') return _readPhoneScreen();
