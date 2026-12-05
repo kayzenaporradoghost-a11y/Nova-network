@@ -23,7 +23,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.net.Uri
 import android.content.ComponentName
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.EventChannel
@@ -35,7 +35,7 @@ import androidx.core.content.ContextCompat
 import androidx.work.*
 import java.util.concurrent.TimeUnit
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private val channel = "micro/runtime"
     @Volatile private var cachedInstalledApps: List<Map<String, Any>>? = null
     @Volatile private var installedAppsCacheAtMs = 0L
