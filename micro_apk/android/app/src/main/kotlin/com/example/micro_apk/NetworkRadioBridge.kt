@@ -103,7 +103,7 @@ class NetworkRadioBridge(
 
     private fun enableNfcReader() {
         val adapter = nfcAdapter ?: return
-        if (!nfcRequested || !activity.hasWindowFocus()) return
+        if (!nfcRequested) return
         try {
             adapter.enableReaderMode(
                 activity, this,
@@ -130,7 +130,7 @@ class NetworkRadioBridge(
                 ndefAvailable = true
                 try {
                     ndef.connect()
-                    ndef.cachedNdefMessage?.records?.forEach { record ->
+                    ndef.ndefMessage?.records?.forEach { record ->
                         records.add(mapOf(
                             "tnf" to record.tnf,
                             "type" to String(record.type, Charsets.UTF_8),
