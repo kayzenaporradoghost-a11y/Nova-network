@@ -219,7 +219,8 @@ jobs:
           profile: pixel_2
           disable-animations: true
           script: |
-            set -euo pipefail
+            # This action executes the script with /usr/bin/sh, not Bash.
+            set -eu
             adb install -r micro_apk/build/app/outputs/flutter-apk/app-release.apk
             adb shell am force-stop com.example.micro_apk
             adb shell monkey -p com.example.micro_apk 1
