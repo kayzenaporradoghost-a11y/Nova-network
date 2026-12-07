@@ -230,6 +230,26 @@ class ToolAgentService {
   static const _channel = MethodChannel('micro/runtime');
   static const EventChannel _screenEvents = EventChannel('micro/screen_events');
   StreamSubscription<dynamic>? _screenSubscription;
+  StreamSubscription<dynamic>? _radioSubscription;
+  final List<Map<String,dynamic>> _radioEvents = <Map<String,dynamic>>[];
+  void _ensureRadioEvents() {
+    _radioSubscription ??= const EventChannel('micro/radio_events').receiveBroadcastStream().listen(
+      (event) {
+        if (event is Map) {
+          _radioEvents.add(Map<String,dynamic>.from(event));
+          if (_radioEvents.length > 100) _radioEvents.removeRange(0, _radioEvents.length - 100);
+        }
+      },
+      onError: (Object error) {
+        _radioEvents.add({'type':'radio_error','message':error.toString()});
+      },
+    );
+  }
+  List<Map<String,dynamic>> _drainRadioEvents() {
+    final events = List<Map<String,dynamic>>.from(_radioEvents);
+    _radioEvents.clear();
+    return events;
+  }
   Future<Map<String,dynamic>>? _screenOcrInFlight;
   int _screenRevision = 0;
   int _lastScreenRevisionSent = 0;
@@ -325,6 +345,8 @@ class ToolAgentService {
     {'type':'function','function':{'name':'web_open','description':'Abre uma página pública HTTP/HTTPS, extrai título e conteúdo textual para leitura e análise.','parameters':{'type':'object','properties':{'url':{'type':'string','description':'URL pública completa.'}},'required':['url']}}},
     {'type':'function','function':{'name':'ssh_list','description':'Lista servidores VPS cadastrados e informa quais estão conectados.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'ssh_exec','description':'Executa comandos reais em uma VPS para administrar, instalar, editar, compilar, testar e verificar projetos.','parameters':{'type':'object','properties':{'server':{'type':'string'},'command':{'type':'string'}},'required':['server','command']}}},
+    {'type':'function','function':{'name':'phone_termux_status','description':'Verifica se Termux está instalado, sua versão, se a permissão RUN_COMMAND foi concedida e quais passos de configuração ainda faltam.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_termux_request_permission','description':'Solicita ao Android a permissão explícita RUN_COMMAND para o NETWORK executar comandos no Termux. O usuário precisa aprovar.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'local_shell_exec','description':'Executa comandos no Termux do celular para acessar arquivos, scripts, Git, Python e ferramentas locais.','parameters':{'type':'object','properties':{'command':{'type':'string'},'workdir':{'type':'string'}},'required':['command']}}},
 
     {'type':'function','function':{'name':'github_repositories','description':'Lista repositórios GitHub da conta conectada.','parameters':{'type':'object','properties':{}}}},
@@ -335,6 +357,33 @@ class ToolAgentService {
     {'type':'function','function':{'name':'phone_open_app_window','description':'Abre um app em janela independente quando o sistema permitir. O gerenciador limita a no máximo 5 janelas independentes abertas. COMPATIBILIDADE ANDROID 10/SAMSUNG: o serviço de Acessibilidade tenta automaticamente abrir Recentes, tocar semanticamente no ícone do app e selecionar \'Abrir na exibição pop-up\' no menu One UI, sem coordenadas cegas. Depois confirme com phone_window_list. Se o menu não estiver exposto ou a janela não surgir, informe a falha claramente; não declare sucesso nem substitua silenciosamente por abertura em tela cheia. O usuário pode abrir manualmente o menu pop-up como alternativa. No Android 10, a automação da janela ativa funciona sem VirtualDisplay; janela independente depende do suporte One UI/multijanela. Nunca confunda execução com tela ativa com execução visual em segundo plano.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
     {'type':'function','function':{'name':'phone_list_apps','description':'Inventário de aplicativos instalados: nome humano, pacote e se possui lançador. Use para resolver nomes antes de abrir apps; não adivinhe pacotes.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_android_sensitivity','description':'Auditoria de permissões e capacidades do Android: permissões runtime do NETWORK, acessibilidade, sobreposição, notificações, acesso de uso, captura de tela temporária, versão Android e limitações. Consulta somente; não concede permissões.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_device_snapshot','description':'Consulta o estado nativo do aparelho: versão Android, modelo, bateria, carregamento, rede, conectividade validada, armazenamento e memória disponível. Somente leitura.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_battery_info','description':'Consulta percentual de bateria, estado de carregamento e modo de economia de energia. Somente leitura.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_network_info','description':'Consulta transporte de rede ativo (Wi-Fi/dados móveis), internet validada e estado de conexão. Somente leitura.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_storage_info','description':'Consulta armazenamento total, usado e disponível do volume de dados do aparelho. Somente leitura.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_dial','description':'Abre o discador do Android com o número preenchido; não inicia a chamada automaticamente.','parameters':{'type':'object','properties':{'number':{'type':'string'}},'required':['number']}}},
+    {'type':'function','function':{'name':'phone_sms_compose','description':'Abre o aplicativo de SMS com o texto preenchido; o usuário revisa e envia manualmente. Não envia SMS automaticamente.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
+    {'type':'function','function':{'name':'phone_pick_contact','description':'Abre o seletor nativo de contatos para o usuário escolher um contato. O acesso ao registro é limitado ao contato escolhido pelo seletor.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_email_compose','description':'Abre um aplicativo de e-mail para compor uma mensagem; não envia automaticamente.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
+    {'type':'function','function':{'name':'phone_notification_access_status','description':'Consulta se o acesso especial às notificações do NETWORK está habilitado e conectado. Somente leitura.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_notifications_read','description':'Lê as notificações atualmente ativas do aparelho após o usuário habilitar o acesso especial do NETWORK. Pode conter conteúdo privado das notificações; use somente quando solicitado.','parameters':{'type':'object','properties':{'limit':{'type':'integer','minimum':1,'maximum':100}}}}},
+    {'type':'function','function':{'name':'phone_open_notification_access_settings','description':'Abre as configurações do Android para o usuário habilitar ou revogar o acesso às notificações do NETWORK. Não concede a permissão automaticamente.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_usage_stats','description':'Consulta os aplicativos usados nas últimas 24 horas e o último aplicativo em primeiro plano. Exige que o usuário habilite Acesso de uso para o NETWORK.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_open_usage_access_settings','description':'Abre as configurações de Acesso de uso do Android para o usuário autorizar ou revogar o NETWORK. Não concede acesso automaticamente.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_file_pick','description':'Abre o seletor nativo de arquivos; o usuário escolhe explicitamente um arquivo e o NETWORK recebe sua URI e metadados.','parameters':{'type':'object','properties':{'mimeType':{'type':'string'}}}}},
+    {'type':'function','function':{'name':'phone_biometric_auth','description':'Solicita autenticação pelo Android com biometria ou credencial de bloqueio disponível.','parameters':{'type':'object','properties':{'title':{'type':'string'},'subtitle':{'type':'string'}}}}},
+    {'type':'function','function':{'name':'phone_schedule_reminder','description':'Agenda lembrete local com WorkManager; o Android controla a execução em segundo plano conforme bateria e sistema.','parameters':{'type':'object','properties':{'title':{'type':'string'},'message':{'type':'string'},'delayMinutes':{'type':'integer','minimum':1,'maximum':525600},'id':{'type':'string'}},'required':['title','message','delayMinutes']}}},
+    {'type':'function','function':{'name':'phone_cancel_reminder','description':'Cancela lembrete agendado pelo NETWORK usando o ID.','parameters':{'type':'object','properties':{'id':{'type':'string'}},'required':['id']}}},
+    {'type':'function','function':{'name':'phone_reminder_status','description':'Consulta o estado de um lembrete WorkManager pelo ID.','parameters':{'type':'object','properties':{'id':{'type':'string'}},'required':['id']}}},
+    {'type':'function','function':{'name':'phone_bluetooth_start_scan','description':'Inicia busca BLE do Android; pede as permissões oficiais necessárias e emite dispositivos encontrados como eventos. A busca permanece ativa até phone_bluetooth_stop_scan.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_bluetooth_stop_scan','description':'Encerra a busca Bluetooth LE iniciada pelo NETWORK.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_nfc_start_reading','description':'Ativa leitura NFC enquanto o NETWORK está em primeiro plano; aproxime uma etiqueta para receber ID, tecnologias e registros NDEF.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_nfc_stop_reading','description':'Desativa a leitura NFC do NETWORK.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_radio_events_read','description':'Retorna e limpa os eventos recentes de Bluetooth LE e NFC recebidos pelo NETWORK.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_camera_capture','description':'Solicita permissão se necessário e captura uma foto única usando Camera2/ImageReader; a captura é explícita e salva no cache privado do NETWORK.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_samsung_knox_status','description':'Verifica somente leitura se o aparelho é Samsung, se classes/pacotes Knox estão presentes e se NETWORK está registrado como Device Owner/Profile Owner. Não altera políticas nem ativa administração.','parameters':{'type':'object','properties':{}}}},
+
+
     {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual em qualquer aplicativo: usa Acessibilidade e complementa automaticamente com a captura visual/OCR ativada nas personalizações quando a árvore não expõe conteúdo suficiente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_screen_ocr_capture','description':'Captura e reconhece visualmente a tela atual de qualquer aplicativo usando a autorização de leitura de tela das personalizações; retorna textos e posições para interação visual.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_wait_for_text','description':'Consulta imediatamente se o texto, campo editável ou controle semanticamente equivalente já está visível; retorna false sem bloquear se ainda não estiver. Não espera carregamento nem usa timeout.','parameters':{'type':'object','properties':{'text':{'type':'string'},'timeout_ms':{'type':'integer','minimum':0}},'required':['text']}}},
@@ -370,8 +419,8 @@ class ToolAgentService {
     // Send only the tool schemas relevant to this request and recent context.
     // Large unrelated schemas increase prompt tokens and slow every model turn.
     final normalized = context.toLowerCase();
-    final wantsAndroid = RegExp(r'android|celular|telefone|smartphone|app|whatsapp|telegram|notifica|permiss[aã]o|acessibilidade|tela|aplicativo|abrir app|toque|digitar|clicar|janela flutuante|pop.?up|aparelho|mobile').hasMatch(normalized);
-    final wantsInfra = RegExp(r'vps|servidor|ssh|terminal|linux|debian|docker|deploy|instalar|compilar|apk|build|github|reposit[oó]rio|bot|site|projeto|c[oó]digo|programar|script|arquivo').hasMatch(normalized);
+    final wantsAndroid = RegExp(r'android|celular|telefone|smartphone|app|whatsapp|telegram|notifica|permiss[aã]o|acessibilidade|tela|aplicativo|abrir app|toque|digitar|clicar|janela flutuante|pop.?up|aparelho|mobile|bluetooth|ble|nfc|c[aâ]mera|foto|knox|samsung|termux|comando no celular').hasMatch(normalized);
+    final wantsInfra = RegExp(r'vps|servidor|ssh|terminal|linux|debian|docker|deploy|instalar|compilar|apk|build|github|reposit[oó]rio|bot|site|projeto|c[oó]digo|programar|script|arquivo|termux|shell|comando').hasMatch(normalized);
     final wantsGithub = RegExp(r'github|reposit[oó]rio|commit|branch|pull request|actions|workflow|release|apk|build').hasMatch(normalized);
     final wantsWeb = RegExp(r'pesquis|internet|site|url|link|documenta[cç][aã]o|not[ií]cia|atual|pre[cç]o|compar|web|navegador|browser|busca').hasMatch(normalized);
     final wantsMedia = RegExp(r'gerar imagem|criar imagem|desenhar|imagem|foto|ilustra[cç][aã]o|v[ií]deo|anima[cç][aã]o').hasMatch(normalized);
@@ -687,7 +736,7 @@ class ToolAgentService {
     return {'saved':true,'file':name,'path':file.path};
   }
 
-  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text','phone_agent_status'};
+  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_device_snapshot','phone_battery_info','phone_network_info','phone_storage_info','phone_notification_access_status','phone_notifications_read','phone_usage_stats','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text','phone_agent_status'};
 
   static Future<Map<String,dynamic>> readCurrentScreenOcr() async {
     final service = ToolAgentService._screenOcrFactory();
@@ -1222,6 +1271,8 @@ class ToolAgentService {
     if (name == 'ssh_list') {
       return (await ssh.targets()).map((t)=>{'name':t.name,'host':t.host,'connected':ssh.connected.contains(t.name)}).toList();
     }
+    if (name == 'phone_termux_status') return _channel.invokeMethod<dynamic>('phone_termux_status');
+    if (name == 'phone_termux_request_permission') return _channel.invokeMethod<dynamic>('phone_termux_request_permission');
     if (name == 'ssh_exec' || name == 'local_shell_exec') {
       final command = args['command'] as String;
       if (dangerous.hasMatch(command) && !confirmedForMode && !await confirmDangerous('Comando de alto risco: $command')) return 'Ação bloqueada pelo controle de segurança';
@@ -1253,6 +1304,37 @@ class ToolAgentService {
     if (name == 'phone_open_app_window') return _channel.invokeMethod<dynamic>('phone_open_app_window',{'package':args['package']});
     if (name == 'phone_list_apps') return _channel.invokeMethod<dynamic>('phone_list_apps');
     if (name == 'phone_android_sensitivity') return _channel.invokeMethod<dynamic>('phone_android_sensitivity');
+    if (name == 'phone_device_snapshot' || name == 'phone_battery_info' || name == 'phone_network_info' || name == 'phone_storage_info') {
+      return _channel.invokeMethod<dynamic>(name);
+    }
+    if (name == 'phone_dial') return _channel.invokeMethod<dynamic>('phone_dial', {'number':args['number']?.toString() ?? ''});
+    if (name == 'phone_sms_compose') return _channel.invokeMethod<dynamic>('phone_sms_compose', {'text':args['text']?.toString() ?? ''});
+    if (name == 'phone_pick_contact') return _channel.invokeMethod<dynamic>('phone_pick_contact');
+    if (name == 'phone_email_compose') return _channel.invokeMethod<dynamic>('phone_email_compose', {'text':args['text']?.toString() ?? ''});
+    if (name == 'phone_notification_access_status') return _channel.invokeMethod<dynamic>('phone_notification_access_status');
+    if (name == 'phone_notifications_read') return _channel.invokeMethod<dynamic>('phone_notifications_read', {'limit':args['limit'] ?? 50});
+    if (name == 'phone_open_notification_access_settings') return _channel.invokeMethod<dynamic>('phone_open_notification_access_settings');
+    if (name == 'phone_usage_stats') return _channel.invokeMethod<dynamic>('phone_usage_stats');
+    if (name == 'phone_open_usage_access_settings') return _channel.invokeMethod<dynamic>('phone_open_usage_access_settings');
+    if (name == 'phone_file_pick') return _channel.invokeMethod<dynamic>('phone_file_pick', {'mimeType':args['mimeType']?.toString() ?? '*/*'});
+    if (name == 'phone_biometric_auth') return _channel.invokeMethod<dynamic>('phone_biometric_auth', {'title':args['title']?.toString() ?? 'Confirmar identidade','subtitle':args['subtitle']?.toString() ?? 'Autentique para continuar no NETWORK'});
+    if (name == 'phone_schedule_reminder') return _channel.invokeMethod<dynamic>('phone_schedule_reminder', {'title':args['title'],'message':args['message'],'delayMinutes':args['delayMinutes'],'id':args['id']});
+    if (name == 'phone_cancel_reminder') return _channel.invokeMethod<dynamic>('phone_cancel_reminder', {'id':args['id']});
+    if (name == 'phone_reminder_status') return _channel.invokeMethod<dynamic>('phone_reminder_status', {'id':args['id']});
+    if (name == 'phone_bluetooth_start_scan') {
+      _ensureRadioEvents();
+      return _channel.invokeMethod<dynamic>('phone_bluetooth_start_scan');
+    }
+    if (name == 'phone_bluetooth_stop_scan') return _channel.invokeMethod<dynamic>('phone_bluetooth_stop_scan');
+    if (name == 'phone_nfc_start_reading') {
+      _ensureRadioEvents();
+      return _channel.invokeMethod<dynamic>('phone_nfc_start_reading');
+    }
+    if (name == 'phone_nfc_stop_reading') return _channel.invokeMethod<dynamic>('phone_nfc_stop_reading');
+    if (name == 'phone_radio_events_read') return _drainRadioEvents();
+    if (name == 'phone_camera_capture') return _channel.invokeMethod<dynamic>('phone_camera_capture');
+    if (name == 'phone_samsung_knox_status') return _channel.invokeMethod<dynamic>('phone_samsung_knox_status');
+
     if (name == 'phone_agent_status') return _channel.invokeMethod<dynamic>('phone_agent_status');
     if (name == 'phone_screen_read') return _readPhoneScreen();
     if (name == 'phone_screen_ocr_capture') return _captureAndReadScreen();
@@ -1624,7 +1706,7 @@ class ToolAgentService {
             'memory_list', 'memory_search', 'app_knowledge_search',
             'app_knowledge_list', 'web_search', 'web_open', 'ssh_list',
             'github_repositories', 'phone_list_apps',
-            'phone_android_sensitivity', 'phone_screen_read',
+            'phone_android_sensitivity', 'phone_notification_access_status', 'phone_notifications_read', 'phone_usage_stats', 'phone_screen_read',
             'phone_window_capabilities', 'phone_window_list',
             'phone_window_read', 'phone_wait_for_text',
           };

@@ -191,6 +191,8 @@ jobs:
           cat >> android/app/build.gradle.kts <<'EOF'
 
           dependencies {
+              implementation("androidx.biometric:biometric:1.1.0")
+              implementation("androidx.work:work-runtime-ktx:2.10.0")
               implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
               implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
               implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
@@ -198,11 +200,62 @@ jobs:
           }
           EOF
 
+      - name: Preserve AndroidX WorkManager reflective database constructor
+        working-directory: micro_apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > android/app/proguard-rules.pro <<'EOF'
+          # WorkManager instantiates its Room database implementation by reflection.
+          -keep class androidx.work.impl.WorkDatabase_Impl { *; }
+          -keep class androidx.work.impl.WorkDatabase { *; }
+          # ML Kit discovers component registrars reflectively at process startup.
+          -keep class com.google.mlkit.vision.common.internal.VisionCommonRegistrar { *; }
+          EOF
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          path = Path("android/app/build.gradle.kts")
+          source = path.read_text(encoding="utf-8")
+          match = re.search(r"(?m)^(\\s*)release\\s*\\{", source)
+          if not match:
+              raise SystemExit("Could not locate release buildType to attach NETWORK ProGuard rules.")
+          indent = match.group(1) + "    "
+          declaration = indent + 'proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")\\n'
+          if "proguard-rules.pro" not in source:
+              position = match.end()
+              source = source[:position] + "\\n" + declaration + source[position:]
+          path.write_text(source, encoding="utf-8")
+          print("Attached WorkManager/ML Kit reflection keep rules to release R8.")
+          PY
+
       - name: Build NETWORK release APK
         working-directory: micro_apk
         run: |
           flutter pub get
           flutter build apk --release
+
+      - name: Android 10 launch smoke test
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # GitHub-hosted runners may not expose KVM. Recent Android Emulator
+          # versions reject -accel off unless TCG is explicitly enabled.
+          ANDROID_I_WANT_MY_TCG: yes
+        with:
+          api-level: 29
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            # This action executes the script with /usr/bin/sh, not Bash.
+            set -eu
+            adb install -r micro_apk/build/app/outputs/flutter-apk/app-release.apk
+            adb shell am force-stop com.example.micro_apk
+            adb shell monkey -p com.example.micro_apk 1
+            for attempt in $(seq 1 30); do if adb shell pidof com.example.micro_apk >/dev/null 2>&1; then sleep 5; if adb shell pidof com.example.micro_apk >/dev/null 2>&1; then echo "NETWORK permaneceu aberto no Android 10."; exit 0; fi; fi; sleep 1; done
+            adb logcat -d -t 600
+            exit 1
 
       - name: Upload NETWORK-APK (optional; do not block release when artifact quota is full)
         continue-on-error: true

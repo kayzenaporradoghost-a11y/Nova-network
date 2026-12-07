@@ -85,61 +85,47 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     WidgetsBinding.instance.addObserver(this);
     _voiceCommandSubscription = const EventChannel('micro/voice_events').receiveBroadcastStream().listen(_handleVoiceCommand, onError: (_) {});
     _restoreConversation();
-    _voiceTtsLoading = _initializeVoiceModel();
+    // O TTS offline é carregado sob demanda, somente quando houver uma resposta falada.
+    // Evita alocar o modelo ONNX durante a abertura do app em aparelhos com pouca RAM.
     WidgetsBinding.instance.addPostFrameCallback((_) => _requestFirstLaunchPermissions());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _verifyAccessibilitySetup();
-      _ensureFloatingBubble();
-      _ensureScreenReading(askIfNeeded: false);
+    if (state == AppLifecycleState.resumed && mounted) {
+      // Retomar o app não deve iniciar serviços opcionais nem abrir fluxos
+      // de permissão. O usuário ativa cada recurso quando realmente precisar.
+      _verifyAccessibilitySetup().catchError((_) {});
     }
   }
 
   Future<void> _requestFirstLaunchPermissions() async {
-    final prefs = await SharedPreferences.getInstance();
-    const runtimePermissionKey = 'network_runtime_permissions_requested_v1';
-    if (prefs.getBool(runtimePermissionKey) != true) {
-      // Solicita as permissões comuns declaradas no manifesto no primeiro acesso.
-      await <Permission>[
-        Permission.camera,
-        Permission.microphone,
-        Permission.contacts,
-        Permission.storage,
-        Permission.photos,
-        Permission.videos,
-        Permission.notification,
-      ].request();
-      await prefs.setBool(runtimePermissionKey, true);
+    // A tela principal precisa abrir antes de qualquer diálogo ou serviço opcional.
+    // Permissões e serviços do Android são solicitados no momento em que o recurso
+    // correspondente é usado; falhas de plugins/ROMs não podem encerrar a inicialização.
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      const runtimePermissionKey = 'network_runtime_permissions_requested_v1';
+      if (prefs.getBool(runtimePermissionKey) != true) {
+        try {
+          await <Permission>[
+            Permission.camera,
+            Permission.microphone,
+            Permission.contacts,
+            Permission.storage,
+          ].request();
+        } catch (_) {
+          // O recurso que precisar da permissão fará uma nova solicitação contextual.
+        }
+        await prefs.setBool(runtimePermissionKey, true);
+      }
+    } catch (_) {
+      // Preferências/permissões indisponíveis não bloqueiam o chat.
     }
 
-    // Sobreposição exige autorização especial nas configurações do Android.
-    if (!mounted) return;
-    const channel = MethodChannel('micro/runtime');
-    final hasOverlay = await channel.invokeMethod<bool>('hasOverlayPermission') ?? false;
-    if (!hasOverlay && mounted) {
-      final shouldOpenSettings = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Permitir janela flutuante'),
-          content: const Text('O NETWORK precisa da permissão de sobreposição para exibir o assistente flutuante. Toque em continuar e habilite “Permitir sobreposição a outros apps”.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('DEPOIS')),
-            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('CONTINUAR')),
-          ],
-        ),
-      ) ?? false;
-      if (shouldOpenSettings) await channel.invokeMethod('requestOverlayPermission');
-    }
-
-    await _verifyAccessibilitySetup(showPrompt: true);
-    await _ensureFloatingBubble();
-    await _ensureScreenReading(askIfNeeded: true);
-    // Inicializa o reconhecedor uma única vez, depois da permissão do microfone.
-    await _ensureSpeechInitialized();
+    // Não iniciar bolha, Accessibility, MediaProjection ou reconhecimento de voz
+    // automaticamente no primeiro frame. São recursos opcionais e serão ativados
+    // pelas respectivas ações/configurações, com tratamento local de erros.
   }
 
   static const _floatingBubblePreferenceKey = 'network_floating_bubble_enabled_v1';
