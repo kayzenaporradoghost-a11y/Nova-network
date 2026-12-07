@@ -200,6 +200,35 @@ jobs:
           }
           EOF
 
+      - name: Preserve AndroidX WorkManager reflective database constructor
+        working-directory: micro_apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > android/app/proguard-rules.pro <<'EOF'
+          # WorkManager instantiates its Room database implementation by reflection.
+          -keep class androidx.work.impl.WorkDatabase_Impl { *; }
+          -keep class androidx.work.impl.WorkDatabase { *; }
+          # ML Kit discovers component registrars reflectively at process startup.
+          -keep class com.google.mlkit.vision.common.internal.VisionCommonRegistrar { *; }
+          EOF
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          path = Path("android/app/build.gradle.kts")
+          source = path.read_text(encoding="utf-8")
+          match = re.search(r"(?m)^(\\s*)release\\s*\\{", source)
+          if not match:
+              raise SystemExit("Could not locate release buildType to attach NETWORK ProGuard rules.")
+          indent = match.group(1) + "    "
+          declaration = indent + 'proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")\\n'
+          if "proguard-rules.pro" not in source:
+              position = match.end()
+              source = source[:position] + "\\n" + declaration + source[position:]
+          path.write_text(source, encoding="utf-8")
+          print("Attached WorkManager/ML Kit reflection keep rules to release R8.")
+          PY
+
       - name: Build NETWORK release APK
         working-directory: micro_apk
         run: |
