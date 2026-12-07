@@ -208,6 +208,10 @@ jobs:
 
       - name: Android 10 launch smoke test
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # GitHub-hosted runners may not expose KVM. Recent Android Emulator
+          # versions reject -accel off unless TCG is explicitly enabled.
+          ANDROID_I_WANT_MY_TCG: yes
         with:
           api-level: 29
           target: default
