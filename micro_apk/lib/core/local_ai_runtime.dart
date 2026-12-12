@@ -69,9 +69,9 @@ class LocalAiRuntime {
   /// Copia em blocos o modelo que já está dentro do APK para o armazenamento privado.
   /// A cópia é feita no Android nativo para não carregar 2,78 GB na RAM do Dart.
   Future<void> prepareBundledModel() async {
-    _bundlePreparation ??= _prepareBundledModelInternal();
+    final preparation = _bundlePreparation ??= _prepareBundledModelInternal();
     try {
-      await _bundlePreparation;
+      await preparation;
     } catch (_) {
       _bundlePreparation = null;
       rethrow;
