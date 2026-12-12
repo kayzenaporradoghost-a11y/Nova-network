@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:llama_flutter_android/llama_flutter_android.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -15,6 +16,8 @@ class LocalAiRuntime {
       'https://huggingface.co/maritaca-ai/S5-nano-GGUF/resolve/main/S5-nano-Q4_K_M.gguf?download=true';
   static const int contextSize = 4096;
   static const int minimumFreeRamBytes = 1200 * 1024 * 1024;
+  static const MethodChannel _native = MethodChannel('micro/runtime');
+  Future<void>? _bundlePreparation;
 
   LlamaController _controller = LlamaController();
   bool _loaded = false;
@@ -63,82 +66,40 @@ class LocalAiRuntime {
     }
   }
 
-  Future<void> downloadModel({void Function(double progress)? onProgress}) async {
+  /// Copia em blocos o modelo que já está dentro do APK para o armazenamento privado.
+  /// A cópia é feita no Android nativo para não carregar 2,78 GB na RAM do Dart.
+  Future<void> prepareBundledModel() async {
+    _bundlePreparation ??= _prepareBundledModelInternal();
+    try {
+      await _bundlePreparation;
+    } catch (_) {
+      _bundlePreparation = null;
+      rethrow;
+    }
+  }
+
+  Future<void> _prepareBundledModelInternal() async {
     final target = await _modelFile;
-    if (await target.exists() && await target.length() == expectedModelBytes) {
-      onProgress?.call(1);
-      return;
+    if (await target.exists() && await target.length() == expectedModelBytes) return;
+    final temporary = File('${target.path}.bundled-part');
+    if (await temporary.exists()) await temporary.delete();
+    await _native.invokeMethod<int>('copyBundledAiModel', {
+      'destination': temporary.path,
+      'expectedBytes': expectedModelBytes,
+    });
+    if (!await temporary.exists() || await temporary.length() != expectedModelBytes) {
+      if (await temporary.exists()) await temporary.delete();
+      throw StateError('Não foi possível preparar os arquivos internos do NETWORK.');
+    }
+    final handle = await temporary.open(mode: FileMode.read);
+    final magic = await handle.read(4);
+    await handle.close();
+    if (ascii.decode(magic, allowInvalid: true) != 'GGUF') {
+      await temporary.delete();
+      throw const FormatException('O pacote instalado contém um arquivo de IA inválido.');
     }
     if (await target.exists()) await target.delete();
-
-    final partial = File('${target.path}.part');
-    var offset = await partial.exists() ? await partial.length() : 0;
-    if (offset > expectedModelBytes) {
-      await partial.delete();
-      offset = 0;
-    }
-    if (offset == expectedModelBytes) {
-      final handle = await partial.open(mode: FileMode.read);
-      final magic = await handle.read(4);
-      await handle.close();
-      if (ascii.decode(magic, allowInvalid: true) == 'GGUF') {
-        await partial.rename(target.path);
-        onProgress?.call(1);
-        return;
-      }
-      await partial.delete();
-      offset = 0;
-    }
-
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 30)
-      ..idleTimeout = const Duration(seconds: 90);
-    try {
-      final request = await client.getUrl(Uri.parse(modelUrl));
-      if (offset > 0) request.headers.set(HttpHeaders.rangeHeader, 'bytes=$offset-');
-      final response = await request.close();
-      final append = offset > 0 && response.statusCode == HttpStatus.partialContent;
-      if (response.statusCode != HttpStatus.ok && !append) {
-        final detail = await response.transform(utf8.decoder).join();
-        final excerpt = detail.length > 500 ? detail.substring(0, 500) : detail;
-        throw HttpException('Download do S5-nano falhou (HTTP ${response.statusCode}). $excerpt');
-      }
-      if (!append) offset = 0;
-
-      var received = offset;
-      var lastUpdate = DateTime.fromMillisecondsSinceEpoch(0);
-      final sink = partial.openWrite(mode: append ? FileMode.append : FileMode.write);
-      try {
-        await for (final chunk in response) {
-          sink.add(chunk);
-          received += chunk.length;
-          final now = DateTime.now();
-          if (now.difference(lastUpdate).inMilliseconds >= 350) {
-            onProgress?.call((received / expectedModelBytes).clamp(0.0, 1.0).toDouble());
-            lastUpdate = now;
-          }
-        }
-        await sink.flush();
-      } finally {
-        await sink.close();
-      }
-
-      final actual = await partial.length();
-      if (actual != expectedModelBytes) {
-        throw StateError('Download incompleto: $actual de $expectedModelBytes bytes. O parcial foi mantido para continuar depois.');
-      }
-      final handle = await partial.open(mode: FileMode.read);
-      final magic = await handle.read(4);
-      await handle.close();
-      if (ascii.decode(magic, allowInvalid: true) != 'GGUF') {
-        await partial.delete();
-        throw const FormatException('O arquivo baixado não é um modelo GGUF válido.');
-      }
-      await partial.rename(target.path);
-      onProgress?.call(1);
-    } finally {
-      client.close(force: true);
-    }
+    await temporary.rename(target.path);
   }
 
   Future<void> loadModel({bool force = false}) =>
@@ -147,9 +108,10 @@ class LocalAiRuntime {
   Future<void> _loadModelInternal({bool force = false}) async {
     if (_loaded && await _controller.isModelLoaded()) return;
     if (_loading) throw StateError('O carregamento do S5-nano já está em andamento.');
+    await prepareBundledModel();
     final file = await _modelFile;
     if (!await file.exists() || await file.length() != expectedModelBytes) {
-      throw StateError('O S5-nano ainda não foi baixado. Abra Configuração da IA e baixe o modelo de 2,78 GB.');
+      throw StateError('Os arquivos internos do NETWORK não foram preparados corretamente. Reinstale o aplicativo.');
     }
 
     _loading = true;
