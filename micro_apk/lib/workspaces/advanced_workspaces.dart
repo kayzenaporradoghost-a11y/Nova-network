@@ -311,12 +311,12 @@ class _AiConfigurationWorkspaceState extends State<AiConfigurationWorkspace> {
                         style: TextStyle(fontSize: 11, color: _muted)),
                     const SizedBox(height: 8),
                     Text(
-                      _freeRamBytes == null
+                      _freeRamBytes == null || _freeRamBytes! < 0
                           ? 'RAM livre: não foi possível detectar'
                           : 'RAM livre detectada: ${(_freeRamBytes! / (1024 * 1024)).toStringAsFixed(0)} MB',
                       style: const TextStyle(fontSize: 11, color: _muted),
                     ),
-                    if (_freeRamBytes != null && _freeRamBytes! < 1200 * 1024 * 1024) ...[
+                    if (_freeRamBytes != null && _freeRamBytes! >= 0 && _freeRamBytes! < 1200 * 1024 * 1024) ...[
                       const SizedBox(height: 10),
                       const Text(
                         'AVISO: pouca RAM livre. O Android pode encerrar o NETWORK ao carregar este modelo. O carregamento normal será bloqueado; o teste forçado é por sua conta.',
