@@ -143,7 +143,7 @@ class LocalAiRuntime {
     _loading = true;
     try {
       final info = await _controller.detectGpu();
-      if (!force && info.freeRamBytes < minimumFreeRamBytes) {
+      if (!force && info.freeRamBytes >= 0 && info.freeRamBytes < minimumFreeRamBytes) {
         final freeMb = info.freeRamBytes ~/ (1024 * 1024);
         throw StateError(
           'RAM livre insuficiente para carregar com segurança: \$freeMb MB. O S5-nano ocupa 2,78 GB. Use “Tentar mesmo assim” somente se aceitar o risco de o Android encerrar o aplicativo.',
