@@ -83,13 +83,13 @@ class LocalAiRuntime {
       ..idleTimeout = const Duration(seconds: 90);
     try {
       final request = await client.getUrl(Uri.parse(modelUrl));
-      if (offset > 0) request.headers.set(HttpHeaders.rangeHeader, 'bytes=\$offset-');
+      if (offset > 0) request.headers.set(HttpHeaders.rangeHeader, 'bytes=$offset-');
       final response = await request.close();
       final append = offset > 0 && response.statusCode == HttpStatus.partialContent;
       if (response.statusCode != HttpStatus.ok && !append) {
         final detail = await response.transform(utf8.decoder).join();
         final excerpt = detail.length > 500 ? detail.substring(0, 500) : detail;
-        throw HttpException('Download do S5-nano falhou (HTTP ${response.statusCode}). \$excerpt');
+        throw HttpException('Download do S5-nano falhou (HTTP ${response.statusCode}). $excerpt');
       }
       if (!append) offset = 0;
 
@@ -113,7 +113,7 @@ class LocalAiRuntime {
 
       final actual = await partial.length();
       if (actual != expectedModelBytes) {
-        throw StateError('Download incompleto: \$actual de \$expectedModelBytes bytes. O parcial foi mantido para continuar depois.');
+        throw StateError('Download incompleto: $actual de $expectedModelBytes bytes. O parcial foi mantido para continuar depois.');
       }
       final handle = await partial.open(mode: FileMode.read);
       final magic = await handle.read(4);
@@ -151,7 +151,7 @@ class LocalAiRuntime {
       if (!force && availableRam != null && availableRam >= 0 && availableRam < minimumFreeRamBytes) {
         final freeMb = availableRam ~/ (1024 * 1024);
         throw StateError(
-          'RAM livre insuficiente para carregar com segurança: \$freeMb MB. O S5-nano ocupa 2,78 GB. Use “Tentar mesmo assim” somente se aceitar o risco de o Android encerrar o aplicativo.',
+          'RAM livre insuficiente para carregar com segurança: $freeMb MB. O S5-nano ocupa 2,78 GB. Use “Tentar mesmo assim” somente se aceitar o risco de o Android encerrar o aplicativo.',
         );
       }
       await _controller.loadModel(
@@ -279,14 +279,14 @@ class LocalAiRuntime {
       final role = message['role']?.toString() ?? 'user';
       var content = _messageText(message['content']);
       if (role == 'assistant' && message['tool_calls'] is List) {
-        content = '\$content\nCHAMADAS DE FERRAMENTA ANTERIORES: ${jsonEncode(message['tool_calls'])}'.trim();
+        content = '$content\nCHAMADAS DE FERRAMENTA ANTERIORES: ${jsonEncode(message['tool_calls'])}'.trim();
       } else if (role == 'tool') {
-        content = 'RESULTADO DA FERRAMENTA ${message['tool_call_id'] ?? ''}:\n\$content';
+        content = 'RESULTADO DA FERRAMENTA ${message['tool_call_id'] ?? ''}:\n$content';
       }
       if (content.length > 600) content = content.substring(content.length - 600);
       final normalizedRole = role == 'tool' ? 'user' : role;
       prompt
-        ..write('<|im_start|>\$normalizedRole\n')
+        ..write('<|im_start|>$normalizedRole\n')
         ..write(content)
         ..write('<|im_end|>\n');
     }
