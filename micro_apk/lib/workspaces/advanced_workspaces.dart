@@ -142,29 +142,259 @@ class _AndroidControlWorkspaceState extends State<AndroidControlWorkspace>{
   ]));
 }
 
-class AiConfigurationWorkspace extends StatefulWidget { const AiConfigurationWorkspace({super.key,required this.ai}); final BlackChatService ai; @override State<AiConfigurationWorkspace> createState()=>_AiConfigurationWorkspaceState(); }
-class _AiConfigurationWorkspaceState extends State<AiConfigurationWorkspace>{
-  final _endpoint=TextEditingController(),_model=TextEditingController(),_token=TextEditingController(),_prompt=TextEditingController();
-  bool _loading=true,_saving=false,_showToken=false;
-  @override void initState(){super.initState();_load();}
-  Future<void> _load()async{_endpoint.text=await widget.ai.endpoint;_model.text=await widget.ai.model;_token.text=await widget.ai.apiKey;_prompt.text=await widget.ai.systemPrompt;if(mounted)setState(()=>_loading=false);}
-  Future<void> _save()async{setState(()=>_saving=true);try{await widget.ai.saveConfig(apiKey:_token.text,endpoint:_endpoint.text,modelName:_model.text,prompt:_prompt.text);if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Configuração da IA salva no armazenamento seguro.')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Falha ao salvar: '+e.toString())));}finally{if(mounted)setState(()=>_saving=false);}}
-  @override void dispose(){_endpoint.dispose();_model.dispose();_token.dispose();_prompt.dispose();super.dispose();}
-  @override Widget build(BuildContext context)=>_WorkspacePage(title:'Configuração da IA',description:'Configure o provedor e o modelo usados pelo agente. O NETWORK mantém a inferência no endpoint escolhido e não encaminha suas conversas automaticamente para serviços terceiros.',child:_loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(16),children:[
-    TextField(controller:_endpoint,onChanged:(_)=>setState((){}),keyboardType:TextInputType.url,decoration:const InputDecoration(labelText:'Endpoint HTTPS',hintText:'https://api.exemplo.com/v1')),
-    const SizedBox(height:12),TextField(controller:_model,onChanged:(_)=>setState((){}),decoration:const InputDecoration(labelText:'Identificador do modelo')),
-    const SizedBox(height:12),TextField(controller:_token,obscureText:!_showToken,decoration:InputDecoration(labelText:'API key / token',suffixIcon:IconButton(onPressed:()=>setState(()=>_showToken=!_showToken),icon:Icon(_showToken?Icons.visibility_off:Icons.visibility)))),
+class AiConfigurationWorkspace extends StatefulWidget {
+  const AiConfigurationWorkspace({super.key, required this.ai});
+  final BlackChatService ai;
+  @override
+  State<AiConfigurationWorkspace> createState() => _AiConfigurationWorkspaceState();
+}
 
-    const SizedBox(height:18),const Text('ROTEAMENTO DO MODELO',style:TextStyle(fontSize:12,fontWeight:FontWeight.bold,letterSpacing:1.1)),
-    const SizedBox(height:6),const Text('Somente o endpoint e o modelo configurados recebem solicitações. Em caso de falha, o NETWORK informa o erro em vez de transferir seu histórico para outro provedor.',style:TextStyle(fontSize:10,color:_muted,height:1.5)),
-    if(_endpoint.text.contains('ai-gateway.kilo.ai') && _model.text.startsWith('nvidia/')) ...[
-      const SizedBox(height:10),
-      Container(padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:Colors.orange.withValues(alpha:.08),border:Border.all(color:Colors.orange.withValues(alpha:.35)),borderRadius:BorderRadius.circular(8)),child:const Text('AVISO DE PRIVACIDADE: o modelo NVIDIA gratuito do Kilo é classificado como endpoint de teste. Não envie dados pessoais, senhas, tokens, documentos privados ou informações confidenciais por essa configuração.',style:TextStyle(fontSize:10,color:Colors.orangeAccent,height:1.5))),
-    ],
-    const SizedBox(height:12),TextField(controller:_prompt,minLines:7,maxLines:14,decoration:const InputDecoration(labelText:'Instruções principais da IA',alignLabelWithHint:true)),
-    const SizedBox(height:16),FilledButton.icon(onPressed:_saving?null:_save,icon:const Icon(Icons.save_outlined),label:Text(_saving?'SALVANDO…':'SALVAR CONFIGURAÇÃO')),
-    const SizedBox(height:10),const Text('O endpoint precisa usar HTTPS. Deixe a chave vazia somente se o provedor não exigir autenticação.',style:TextStyle(fontSize:10,color:_muted,height:1.5)),
-  ]));
+class _AiConfigurationWorkspaceState extends State<AiConfigurationWorkspace> {
+  final _prompt = TextEditingController();
+  bool _loading = true;
+  bool _saving = false;
+  bool _downloading = false;
+  bool _loadingModel = false;
+  bool _modelDownloaded = false;
+  bool _modelLoaded = false;
+  double _progress = 0;
+  int? _freeRamBytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      await widget.ai.initialize();
+      _prompt.text = await widget.ai.systemPrompt;
+      await _refreshStatus();
+    } catch (error) {
+      if (mounted) _showMessage('Falha ao consultar a IA local: $error');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _refreshStatus() async {
+    final downloaded = await widget.ai.isModelDownloaded;
+    final loaded = await widget.ai.isModelLoaded;
+    final freeRam = await widget.ai.freeRamBytes;
+    if (!mounted) return;
+    setState(() {
+      _modelDownloaded = downloaded;
+      _modelLoaded = loaded;
+      _freeRamBytes = freeRam;
+    });
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _download() async {
+    setState(() {
+      _downloading = true;
+      _progress = 0;
+    });
+    try {
+      await widget.ai.downloadModel(onProgress: (value) {
+        if (mounted) setState(() => _progress = value);
+      });
+      await _refreshStatus();
+      _showMessage('S5-nano baixado e validado no armazenamento do celular.');
+    } catch (error) {
+      _showMessage('Falha no download: $error');
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
+
+  Future<void> _loadModel({bool force = false}) async {
+    setState(() => _loadingModel = true);
+    try {
+      await widget.ai.loadModel(force: force);
+      await _refreshStatus();
+      _showMessage('S5-nano carregado na memória do aparelho.');
+    } catch (error) {
+      _showMessage(error.toString());
+      await _refreshStatus();
+    } finally {
+      if (mounted) setState(() => _loadingModel = false);
+    }
+  }
+
+  Future<void> _unloadModel() async {
+    setState(() => _loadingModel = true);
+    try {
+      await widget.ai.unloadModel();
+      await _refreshStatus();
+      _showMessage('Modelo descarregado da RAM.');
+    } catch (error) {
+      _showMessage('Falha ao descarregar: $error');
+    } finally {
+      if (mounted) setState(() => _loadingModel = false);
+    }
+  }
+
+  Future<void> _deleteModel() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Excluir modelo local?'),
+        content: const Text('O arquivo S5-nano de 2,78 GB será removido do armazenamento privado do NETWORK.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCELAR')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('EXCLUIR')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await widget.ai.deleteModel();
+      await _refreshStatus();
+      _showMessage('Arquivo local removido.');
+    } catch (error) {
+      _showMessage('Falha ao excluir: $error');
+    }
+  }
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      await widget.ai.savePrompt(_prompt.text);
+      _showMessage('Instruções salvas no aparelho.');
+    } catch (error) {
+      _showMessage('Falha ao salvar: $error');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _prompt.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _WorkspacePage(
+    title: 'IA local · S5-nano',
+    description: 'O modelo é executado no próprio celular por llama.cpp. Depois do download, a inferência não usa VPS, endpoint remoto nem chave de API.',
+    child: _loading
+        ? const Center(child: CircularProgressIndicator())
+        : ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  border: Border.all(color: Theme.of(context).colorScheme.outline),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      Icon(Icons.smart_toy_outlined, color: Theme.of(context).colorScheme.primary),
+                      const SizedBox(width: 9),
+                      const Expanded(child: Text('S5-nano · Q4_K_M', style: TextStyle(fontWeight: FontWeight.w700))),
+                      Text(_modelLoaded ? 'CARREGADO' : (_modelDownloaded ? 'BAIXADO' : 'NÃO INSTALADO'),
+                          style: TextStyle(fontSize: 9, color: _modelLoaded ? Colors.greenAccent : Theme.of(context).colorScheme.onSurfaceVariant)),
+                    ]),
+                    const SizedBox(height: 9),
+                    const Text('Arquivo GGUF · 2,78 GB · armazenamento privado do NETWORK',
+                        style: TextStyle(fontSize: 11, color: _muted)),
+                    const SizedBox(height: 8),
+                    Text(
+                      _freeRamBytes == null
+                          ? 'RAM livre: não foi possível detectar'
+                          : 'RAM livre detectada: ${(_freeRamBytes! / (1024 * 1024)).toStringAsFixed(0)} MB',
+                      style: const TextStyle(fontSize: 11, color: _muted),
+                    ),
+                    if (_freeRamBytes != null && _freeRamBytes! < 1200 * 1024 * 1024) ...[
+                      const SizedBox(height: 10),
+                      const Text(
+                        'AVISO: pouca RAM livre. O Android pode encerrar o NETWORK ao carregar este modelo. O carregamento normal será bloqueado; o teste forçado é por sua conta.',
+                        style: TextStyle(fontSize: 11, color: Colors.orangeAccent, height: 1.4),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    if (_downloading) ...[
+                      LinearProgressIndicator(value: _progress),
+                      const SizedBox(height: 7),
+                      Text('Baixando modelo: ${(_progress * 100).toStringAsFixed(1)}%',
+                          style: const TextStyle(fontSize: 11, color: _muted)),
+                    ] else if (!_modelDownloaded)
+                      FilledButton.icon(
+                        onPressed: _download,
+                        icon: const Icon(Icons.download_rounded),
+                        label: const Text('BAIXAR S5-NANO · 2,78 GB'),
+                      )
+                    else if (_modelLoaded)
+                      OutlinedButton.icon(
+                        onPressed: _loadingModel ? null : _unloadModel,
+                        icon: const Icon(Icons.stop_circle_outlined),
+                        label: const Text('DESCARREGAR DA RAM'),
+                      )
+                    else ...[
+                      FilledButton.icon(
+                        onPressed: _loadingModel ? null : () => _loadModel(),
+                        icon: const Icon(Icons.memory),
+                        label: Text(_loadingModel ? 'CARREGANDO…' : 'CARREGAR IA NO CELULAR'),
+                      ),
+                      if (_freeRamBytes != null && _freeRamBytes! < 1200 * 1024 * 1024) ...[
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: _loadingModel ? null : () => _loadModel(force: true),
+                          icon: const Icon(Icons.warning_amber_rounded),
+                          label: const Text('TENTAR MESMO ASSIM · RISCO DE FECHAMENTO'),
+                        ),
+                      ],
+                    ],
+                    if (_modelDownloaded && !_downloading) ...[
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: _deleteModel,
+                        icon: const Icon(Icons.delete_outline, size: 17),
+                        label: const Text('EXCLUIR ARQUIVO LOCAL'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text('MODO DE EXECUÇÃO', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.1)),
+              const SizedBox(height: 6),
+              const Text(
+                'Inferência direta no processador do aparelho, 4 threads e contexto de 2.048 tokens. A versão atual é texto; o projetor visual adicional ainda não está instalado.',
+                style: TextStyle(fontSize: 11, color: _muted, height: 1.45),
+              ),
+              const SizedBox(height: 18),
+              const Text('INSTRUÇÕES PRINCIPAIS DA IA', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.1)),
+              const SizedBox(height: 7),
+              TextField(
+                controller: _prompt,
+                minLines: 7,
+                maxLines: 14,
+                decoration: const InputDecoration(
+                  labelText: 'Instruções adicionais do NETWORK',
+                  alignLabelWithHint: true,
+                ),
+              ),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: _saving ? null : _save,
+                icon: const Icon(Icons.save_outlined),
+                label: Text(_saving ? 'SALVANDO…' : 'SALVAR INSTRUÇÕES'),
+              ),
+            ],
+          ),
+  );
 }
 
 class LocalTerminalWorkspace extends StatefulWidget { const LocalTerminalWorkspace({super.key}); @override State<LocalTerminalWorkspace> createState()=>_LocalTerminalWorkspaceState(); }
