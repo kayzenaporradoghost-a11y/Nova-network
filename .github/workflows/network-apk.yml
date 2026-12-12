@@ -114,6 +114,24 @@ jobs:
         working-directory: micro_apk
         run: flutter create --platforms=android --project-name micro_apk .
 
+      - name: Embed S5-nano model inside the installable application
+        working-directory: micro_apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p assets/bundle
+          MODEL="assets/bundle/S5-nano-Q4_K_M.gguf"
+          curl -fL --retry 6 --retry-all-errors --retry-delay 5 \
+            "https://huggingface.co/maritaca-ai/S5-nano-GGUF/resolve/main/S5-nano-Q4_K_M.gguf?download=true" \
+            -o "$MODEL"
+          ACTUAL="$(stat -c%s "$MODEL")"
+          EXPECTED="2783446688"
+          test "$ACTUAL" = "$EXPECTED"
+          test "$(head -c 4 "$MODEL")" = "GGUF"
+          echo "Embedded local model validated: $ACTUAL bytes"
+          df -h .
+          du -h "$MODEL"
+
       - name: Analyze and test Flutter application
         working-directory: micro_apk
         run: |
