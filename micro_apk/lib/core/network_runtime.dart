@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
+import 'local_ai_runtime.dart';
 import 'agent_web_tools.dart';
 import 'agent_orchestrator.dart';
 import 'agent_performance.dart';
@@ -173,31 +174,53 @@ class GithubService {
 
 class BlackChatService {
   static const _secure = FlutterSecureStorage();
-  static const endpointKey = 'network_v2_ai_endpoint';
-  static const modelKey = 'network_v2_ai_model';
-  static const tokenKey = 'network_v2_ai_token';
   static const promptKey = 'network_v2_ai_prompt';
-  static const defaultBaseUrl = 'https://ai-gateway.kilo.ai/api/v1';
-  static const defaultModel = 'kilo-auto/free';
-  Future<void> saveConfig({required String apiKey,required String endpoint,required String modelName,required String prompt}) async {
-    final u = Uri.tryParse(endpoint.trim());
-    if (u == null || u.scheme != 'https' || u.host.isEmpty || modelName.trim().isEmpty) throw FormatException('Endpoint HTTPS e modelo são obrigatórios');
-    await _secure.write(key:endpointKey,value:endpoint.trim().replaceAll(RegExp(r'/+$'),''));
-    await _secure.write(key:modelKey,value:modelName.trim());
-    if (apiKey.trim().isEmpty) { await _secure.delete(key:tokenKey); } else { await _secure.write(key:tokenKey,value:apiKey.trim()); }
-    await _secure.write(key:promptKey,value:prompt.trim());
-  }
-  Future<String> get endpoint async => await _secure.read(key:endpointKey) ?? defaultBaseUrl;
-  Future<String> get model async {
-    final saved = await _secure.read(key:modelKey);
-    // Migra automaticamente a configuração antiga de teste NVIDIA para o roteador
-    // gratuito do Kilo, que escolhe modelos free disponíveis dinamicamente.
-    if (saved == null || saved.trim().isEmpty || saved == 'nvidia/nemotron-3.5-super-vl:free') {
-      return 'kilo-auto/free';
+  static const _legacyEndpointKey = 'network_v2_ai_endpoint';
+  static const _legacyModelKey = 'network_v2_ai_model';
+  static const _legacyTokenKey = 'network_v2_ai_token';
+
+  final LocalAiRuntime local = LocalAiRuntime.instance;
+  Future<void>? _legacyCleanup;
+
+  Future<void> initialize() => _legacyCleanup ??= _clearLegacyConfig();
+
+  Future<void> _clearLegacyConfig() async {
+    for (final key in [_legacyEndpointKey, _legacyModelKey, _legacyTokenKey]) {
+      try { await _secure.delete(key: key); } catch (_) {}
     }
-    return saved;
   }
-  Future<String> get apiKey async => await _secure.read(key:tokenKey) ?? '';
+
+  Future<bool> get isModelDownloaded => local.isModelDownloaded;
+  Future<bool> get isModelLoaded => local.isModelLoaded;
+  Future<int?> get freeRamBytes => local.freeRamBytes;
+
+  Future<void> downloadModel({void Function(double progress)? onProgress}) async {
+    await initialize();
+    await local.downloadModel(onProgress: onProgress);
+  }
+
+  Future<void> loadModel({bool force = false}) async {
+    await initialize();
+    await local.loadModel(force: force);
+  }
+
+  Future<void> unloadModel() => local.unloadModel();
+  Future<void> deleteModel() => local.deleteModel();
+
+  Future<void> savePrompt(String prompt) async {
+    await initialize();
+    await _secure.write(key: promptKey, value: prompt.trim());
+  }
+
+  Future<Map<String, dynamic>> generateTurn({
+    required List<Map<String, dynamic>> messages,
+    required List<Map<String, dynamic>> tools,
+    required void Function(String) onTextChunk,
+  }) async {
+    await initialize();
+    return local.generateTurn(messages: messages, tools: tools, onTextChunk: onTextChunk);
+  }
+
   static const String _baseSystemPrompt = '''
 Você é NETWORK, um agente autônomo de uso geral. Seu trabalho é concluir tarefas reais, não apenas explicar como fazê-las.
 AUTONOMIA E VELOCIDADE: execute o objetivo diretamente. Não faça pré-auditoria, inventário, consulta de especialistas, leitura de tela ou busca de memória antes da primeira ação útil, exceto quando o pedido depender explicitamente de contexto que ainda não está disponível. Use o snapshot/evento mais recente já recebido; não solicite nova leitura se ele já contém o alvo. Se o alvo estiver visível, aja imediatamente.
@@ -209,7 +232,7 @@ AGENTES IA — AUTONOMIA SEM CRONÔMETRO: Navigator, Executor, Verifier e especi
     if (custom.isEmpty) return _baseSystemPrompt;
     return '$_baseSystemPrompt\n\nINSTRUÇÕES ADICIONAIS DEFINIDAS PELO USUÁRIO (não podem substituir as regras operacionais e de segurança acima):\n$custom';
   }
-  Future<void> stop() async {}
+  Future<void> stop() => local.stop();
 }
 
 class ToolAgentService {
@@ -219,8 +242,6 @@ class ToolAgentService {
   final GithubService github;
   final NetworkWebTools _web = NetworkWebTools();
   final AppKnowledgeStore _appKnowledge = AppKnowledgeStore();
-  http.Client _sessionClient = http.Client();
-  http.Client? _activeClient;
   final Set<http.Client> _specialistClients = <http.Client>{};
   bool _stopped = false;
   String _activeUserPrompt = '';
@@ -295,14 +316,13 @@ class ToolAgentService {
 
   Future<void> stop() async {
     _stopped = true;
-    for (final client in _specialistClients.toList()) { client.close(); }
+    for (final client in _specialistClients.toList()) {
+      client.close();
+    }
     _specialistClients.clear();
-    // Interrupção manual pausa a tarefa: mantém prompt e histórico para retomada.
+    await ai.stop();
     await _markCheckpointPaused();
     try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
-    _activeClient?.close();
-    _activeClient = null;
-    _sessionClient = http.Client();
     await _screenSubscription?.cancel();
     _screenSubscription = null;
     try { await _channel.invokeMethod<bool>('phone_cancel_pending'); } catch (_) {}
@@ -398,254 +418,31 @@ class ToolAgentService {
   }
 
   Future<Map<String,dynamic>> _streamTurn({
-    required String endpoint, required String model, required String token,
-    required List<Map<String,dynamic>> messages, required List<Map<String,dynamic>> tools,
+    required List<Map<String,dynamic>> messages,
+    required List<Map<String,dynamic>> tools,
     required void Function(String) onTextChunk,
-    http.Client? requestClient,
   }) async {
-    final client = requestClient ?? _sessionClient;
     final latency = Stopwatch()..start();
-    var firstTokenRecorded = false;
-    void recordFirstToken() {
-      if (firstTokenRecorded) return;
-      firstTokenRecorded = true;
-      AgentPerformanceMetrics.record(
-        requestClient == null ? 'model.time_to_first_token' : 'specialist.time_to_first_token',
-        latency.elapsed,
-      );
-    }
-    if (endpoint == 'https://vexa-ai.pages.dev') {
-      if (requestClient == null) _activeClient = client;
-      try {
-        final request = http.Request('POST',Uri.parse('$endpoint/chat'))
-          ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream'})
-          ..body = jsonEncode({'model':model,'messages':messages});
-        final response = await client.send(request);
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          final body = await response.stream.bytesToString();
-          throw HttpException('Vexa AI chat HTTP ${response.statusCode}: $body');
-        }
-        final content = StringBuffer();
-        await for (final line in response.stream.transform(utf8.decoder).transform(const LineSplitter())) {
-          if (_stopped) throw StateError('Execução interrompida');
-          if (!line.startsWith('data:')) continue;
-          final eventText = line.substring(5).trim();
-          if (eventText.isEmpty || eventText == '[DONE]') continue;
-          final event = jsonDecode(eventText) as Map<String,dynamic>;
-          if (event['error'] != null) throw StateError('Vexa AI: ${event['error']}');
-          final choices = event['choices'] as List? ?? const [];
-          if (choices.isEmpty) continue;
-          final delta = (choices.first as Map)['delta'];
-          final part = delta is Map ? delta['content'] : null;
-          if (part is String && part.isNotEmpty) {
-            recordFirstToken();
-            content.write(part);
-            onTextChunk(part);
-          }
-        }
-        return {'role':'assistant','content':content.toString()};
-      } finally {
-        AgentPerformanceMetrics.record(requestClient == null ? 'model.inference' : 'specialist.inference',latency.elapsed);
-        if (requestClient == null && identical(_activeClient,client)) _activeClient = null;
-      }
-    }
-    if (requestClient == null) _activeClient = client;
     try {
-      final payload = <String,dynamic>{'model':model,'messages':messages,'stream':true};
-      if (tools.isNotEmpty) {
-        payload['tools'] = tools;
-        payload['tool_choice'] = 'auto';
-        payload['parallel_tool_calls'] = true;
-      }
-      final request = http.Request('POST',Uri.parse(endpoint+'/chat/completions'))
-        ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream, application/json'})
-        ..body = jsonEncode(payload);
-      if (token.isNotEmpty) request.headers['Authorization'] = 'Bearer '+token;
-      final response = await client.send(request);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        final body = await response.stream.bytesToString();
-        final retryAfter = response.headers['retry-after'];
-        final requestId = response.headers['x-request-id'];
-        final retryHint = retryAfter == null ? '' : '\nRetry-After: $retryAfter\n';
-        final requestHint = requestId == null ? '' : 'ID da solicitação: $requestId.';
-        throw HttpException('IA HTTP '+response.statusCode.toString()+': '+body+retryHint+requestHint);
-      }
-      final contentType = response.headers['content-type'] ?? '';
-      if (!contentType.contains('text/event-stream')) {
-        final body = await response.stream.bytesToString();
-        final data = jsonDecode(body) as Map<String,dynamic>;
-        final choice = (data['choices'] as List).first as Map<String,dynamic>;
-        final message = Map<String,dynamic>.from(choice['message'] as Map);
-        final content = message['content']?.toString() ?? '';
-        if (content.isNotEmpty) { recordFirstToken(); onTextChunk(content); }
-        return message;
-      }
-      final content = StringBuffer();
-      final toolCalls = <int,Map<String,dynamic>>{};
-      await for (final line in response.stream.transform(utf8.decoder).transform(const LineSplitter())) {
-        if (_stopped) throw StateError('Execução interrompida');
-        if (!line.startsWith('data:')) continue;
-        final payload = line.substring(5).trim();
-        if (payload.isEmpty || payload == '[DONE]') continue;
-        final event = jsonDecode(payload) as Map<String,dynamic>;
-        final choices = event['choices'] as List? ?? const [];
-        if (choices.isEmpty) continue;
-        final delta = Map<String,dynamic>.from((choices.first as Map)['delta'] as Map? ?? const {});
-        final part = delta['content'];
-        if ((part is String && part.isNotEmpty) || ((delta['tool_calls'] as List?)?.isNotEmpty ?? false)) recordFirstToken();
-        if (part is String && part.isNotEmpty) {
-          content.write(part);
-          onTextChunk(part);
-        }
-        for (final raw in (delta['tool_calls'] as List? ?? const [])) {
-          final item = Map<String,dynamic>.from(raw as Map);
-          final index = (item['index'] as num?)?.toInt() ?? 0;
-          final current = toolCalls.putIfAbsent(index,()=>{'id':'','type':'function','function':{'name':'','arguments':''}});
-          if (item['id'] != null) current['id'] = item['id'];
-          final fn = Map<String,dynamic>.from(current['function'] as Map);
-          final incoming = Map<String,dynamic>.from(item['function'] as Map? ?? const {});
-          if (incoming['name'] != null) fn['name'] = fn['name'].toString()+incoming['name'].toString();
-          if (incoming['arguments'] != null) fn['arguments'] = fn['arguments'].toString()+incoming['arguments'].toString();
-          current['function'] = fn;
-        }
-      }
-      final message = <String,dynamic>{'role':'assistant','content':content.toString()};
-      if (toolCalls.isNotEmpty) {
-        final sorted = toolCalls.entries.toList()..sort((a,b)=>a.key.compareTo(b.key));
-        message['tool_calls'] = sorted.map((e)=>e.value).toList();
-      }
-      return message;
+      return await ai.generateTurn(
+        messages: messages,
+        tools: tools,
+        onTextChunk: onTextChunk,
+      );
     } finally {
-      AgentPerformanceMetrics.record(requestClient == null ? 'model.inference' : 'specialist.inference', latency.elapsed);
-      if (requestClient == null && identical(_activeClient,client)) _activeClient = null;
+      AgentPerformanceMetrics.record('model.inference', latency.elapsed);
     }
-  }
-
-  bool _isTransientAiError(Object error) {
-    final errorText = error.toString();
-    final match = RegExp(r'HTTP\s+(\d{3})', caseSensitive:false).firstMatch(errorText);
-    final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
-    final lowerError = errorText.toLowerCase();
-    final networkFailure = error is TimeoutException ||
-        error is SocketException || error is http.ClientException ||
-        error is HandshakeException || error is TlsException ||
-        lowerError.contains('connection closed') ||
-        lowerError.contains('connection reset') ||
-        lowerError.contains('broken pipe') ||
-        lowerError.contains('unexpected eof') ||
-        lowerError.contains('stream was closed') ||
-        lowerError.contains('failed host lookup') ||
-        lowerError.contains('network is unreachable');
-    final permanentQuotaError = status == 503 &&
-        (lowerError.contains('insufficient balance') ||
-         lowerError.contains('credit') || lowerError.contains('trial') ||
-         lowerError.contains('plan') || lowerError.contains('quota exhausted'));
-    final transientHttpError = !permanentQuotaError &&
-        (status == 408 || status == 425 || status == 429 ||
-         status == 500 || status == 502 || status == 503 || status == 504);
-    return networkFailure || transientHttpError;
-  }
-
-  Duration _aiRetryDelay(Object error, int retryCount) {
-    // Respeita Retry-After (segundos ou data HTTP) para não agravar 429/503.
-    final header = RegExp(r'Retry-After:\s*([^\r\n]+)', caseSensitive:false)
-        .firstMatch(error.toString())?.group(1)?.trim();
-    if (header != null && header.isNotEmpty) {
-      final seconds = num.tryParse(header);
-      if (seconds != null && seconds > 0) {
-        return Duration(milliseconds:(seconds * 1000).ceil());
-      }
-      DateTime? date;
-      try { date = HttpDate.parse(header).toUtc(); }
-      catch (_) { date = DateTime.tryParse(header)?.toUtc(); }
-      if (date != null) {
-        final remaining = date.difference(DateTime.now().toUtc());
-        if (remaining > Duration.zero) return remaining;
-      }
-    }
-    // Backoff exponencial limitado: 1, 2, 4, 8, 16 e 30 segundos.
-    // É espera de recuperação de rede, não atraso entre ações Android.
-    final exponent = retryCount.clamp(0, 5).toInt();
-    final seconds = exponent >= 5 ? 30 : (1 << exponent);
-    return Duration(seconds:seconds);
   }
 
   Future<Map<String,dynamic>> _streamTurnWithRetry({
-    required String endpoint,
-    required String model,
-    required String token,
     required List<Map<String,dynamic>> messages,
     required List<Map<String,dynamic>> tools,
     required void Function(String) onTextChunk,
     required void Function(String) onProgress,
-    int retryCount = 0,
   }) async {
-    // Mantém endpoint, modelo, token e histórico escolhidos pelo usuário.
-    // Nunca envia a conversa para outro provedor sem autorização.
-    var failures = retryCount;
-    while (true) {
-      if (_stopped) throw StateError('Execução interrompida pelo usuário.');
-      try {
-        return await _streamTurn(
-          endpoint:endpoint,
-          model:model,
-          token:token,
-          messages:messages,
-          tools:tools,
-          onTextChunk:onTextChunk,
-        );
-      } catch (error) {
-        if (_stopped) rethrow;
-        final errorText = error.toString();
-        final match = RegExp(r'HTTP\s+(\d{3})', caseSensitive:false).firstMatch(errorText);
-        final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
-        final lowerError = errorText.toLowerCase();
-        if (_isTransientAiError(error)) {
-          final previousClient = _sessionClient;
-          _sessionClient = http.Client();
-          if (identical(_activeClient, previousClient)) _activeClient = null;
-          previousClient.close();
-          failures++;
-          final delay = _aiRetryDelay(error, failures - 1);
-          final reason = status == 429
-              ? 'limite temporário do provedor'
-              : status >= 500
-                  ? 'instabilidade temporária do provedor'
-                  : 'interrupção temporária da conexão';
-          onProgress('NETWORK mantendo a tarefa: $reason. Reconectando e tentando novamente em ${delay.inSeconds}s (tentativa $failures).');
-          await Future<void>.delayed(delay);
-          if (_stopped) throw StateError('Execução interrompida pelo usuário.');
-          continue;
-        }
-
-        String explanation;
-        switch (status) {
-          case 400:
-          case 404:
-            explanation = 'modelo ou formato de solicitação não aceito; confira o ID do modelo e os recursos de ferramentas';
-            break;
-          case 401:
-          case 403:
-            explanation = 'chave/API sem autorização para este provedor ou modelo';
-            break;
-          case 402:
-            explanation = 'saldo/créditos insuficientes no provedor';
-            break;
-          case 503:
-            explanation = 'o provedor informou que a cota, os créditos ou o plano estão indisponíveis; verifique a conta do provedor';
-            break;
-          case 413:
-            explanation = 'solicitação grande demais; reduza anexos ou histórico';
-            break;
-          default:
-            explanation = error is TimeoutException
-                ? 'a conexão ou o provedor encerrou a inferência'
-                : 'falha não transitória na solicitação ao provedor';
-        }
-        onProgress('Falha não recuperável automaticamente: $explanation');
-        throw StateError('IA indisponível: $explanation. A tarefa foi preservada para retomada. Detalhe técnico: $error');
-      }
-    }
+    if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+    onProgress('Inferência local · S5-nano');
+    return _streamTurn(messages: messages, tools: tools, onTextChunk: onTextChunk);
   }
 
   Future<Directory> _memoryDirectory() async {
@@ -1327,7 +1124,6 @@ class ToolAgentService {
     final task = args['task']?.toString().trim() ?? '';
     if (task.isEmpty || task.length > 12000) throw ArgumentError('Tarefa do especialista vazia ou muito longa.');
     final context = args['context']?.toString() ?? '';
-    final endpoint = await ai.endpoint, model = await ai.model, token = await ai.apiKey;
     onProgress('Consultando ${profiles.length} especialistas em paralelo');
     final results = await Future.wait(profiles.map((profile) async {
       final specialist = profile!;
@@ -1346,8 +1142,7 @@ class ToolAgentService {
             {'role':'user','content':'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n${context.length > 12000 ? context.substring(0,12000) : context}'},
           ];
           response = await _streamTurn(
-            endpoint:endpoint,model:model,token:token,
-            messages:specialistMessages,tools:const [],onTextChunk:(_) {},requestClient:client,
+            messages:specialistMessages,tools:const [],onTextChunk:(_) {},
           );
         } catch (error) {
           failure = error;
@@ -1573,8 +1368,7 @@ class ToolAgentService {
       final packageAtInferenceStart = _latestScreenEvent?['package']?.toString();
       onProgress('Raciocinando');
       final message = await _streamTurnWithRetry(
-        endpoint:endpoint,model:model,token:token,messages:messages,
-        tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
+        messages:messages,tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
       );
       // O checkpoint será gravado uma vez com a resposta do modelo; evita serializar
       // novamente o mesmo histórico antes de acrescentar a mensagem recebida.
