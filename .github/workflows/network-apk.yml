@@ -231,7 +231,20 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Check GitHub Release asset size limit
+        id: apk_size
+        shell: bash
+        run: |
+          SIZE="$(stat -c%s micro_apk/build/app/outputs/flutter-apk/app-release.apk)"
+          if [ "$SIZE" -lt 1900000000 ]; then
+            echo "release_upload=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_upload=false" >> "$GITHUB_OUTPUT"
+            echo "APK exceeds the GitHub Release per-file limit; the full APK remains available as the NETWORK-APK Actions artifact."
+          fi
+
       - name: Publish installable APK on GitHub Releases
+        if: steps.apk_size.outputs.release_upload == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: network-apk-${{ github.run_number }}
