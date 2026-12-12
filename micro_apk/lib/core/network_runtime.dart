@@ -1142,7 +1142,7 @@ class ToolAgentService {
           },
           {
             'role': 'user',
-            'content': 'TAREFA:\n\$task\n\nCONTEXTO DISPONÍVEL:\n'
+            'content': 'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n'
                 '${context.length > 12000 ? context.substring(0, 12000) : context}',
           },
         ];
