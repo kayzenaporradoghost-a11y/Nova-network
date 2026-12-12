@@ -35,9 +35,9 @@ class LocalAiRuntime {
 
   Future<File> get _modelFile async {
     final support = await getApplicationSupportDirectory();
-    final directory = Directory('\${support.path}/models');
+    final directory = Directory('${support.path}/models');
     if (!await directory.exists()) await directory.create(recursive: true);
-    return File('\${directory.path}/S5-nano-Q4_K_M.gguf');
+    return File('${directory.path}/S5-nano-Q4_K_M.gguf');
   }
 
   Future<bool> get isModelDownloaded async {
@@ -71,7 +71,7 @@ class LocalAiRuntime {
     }
     if (await target.exists()) await target.delete();
 
-    final partial = File('\${target.path}.part');
+    final partial = File('${target.path}.part');
     var offset = await partial.exists() ? await partial.length() : 0;
     if (offset > expectedModelBytes) {
       await partial.delete();
@@ -89,7 +89,7 @@ class LocalAiRuntime {
       if (response.statusCode != HttpStatus.ok && !append) {
         final detail = await response.transform(utf8.decoder).join();
         final excerpt = detail.length > 500 ? detail.substring(0, 500) : detail;
-        throw HttpException('Download do S5-nano falhou (HTTP \${response.statusCode}). \$excerpt');
+        throw HttpException('Download do S5-nano falhou (HTTP ${response.statusCode}). \$excerpt');
       }
       if (!append) offset = 0;
 
@@ -175,7 +175,7 @@ class LocalAiRuntime {
   Future<void> deleteModel() async {
     await unloadModel();
     final file = await _modelFile;
-    final partial = File('\${file.path}.part');
+    final partial = File('${file.path}.part');
     if (await file.exists()) await file.delete();
     if (await partial.exists()) await partial.delete();
   }
@@ -240,7 +240,7 @@ class LocalAiRuntime {
         };
       }).toList();
       systemParts.add(
-        'FERRAMENTAS DISPONÍVEIS (use somente nomes desta lista):\\n\${jsonEncode(compactTools)}\\n'
+        'FERRAMENTAS DISPONÍVEIS (use somente nomes desta lista):\n${jsonEncode(compactTools)}\n'
         'Se precisar executar uma ferramenta, responda SOMENTE com JSON válido: '
         '{"tool_calls":[{"name":"nome_exato","arguments":{}}]}. '
         'Pode incluir várias chamadas independentes. Não use Markdown nem texto antes/depois do JSON. '
@@ -251,28 +251,28 @@ class LocalAiRuntime {
     final selected = messages.where((m) => m['role'] != 'system').toList();
     final recent = selected.length > 10 ? selected.sublist(selected.length - 10) : selected;
     final prompt = StringBuffer();
-    final systemText = systemParts.join('\\n\\n');
+    final systemText = systemParts.join('\n\n');
     prompt
-      ..write('<|im_start|>system\\n')
+      ..write('<|im_start|>system\n')
       ..write(systemText.length > 12000 ? systemText.substring(0, 12000) : systemText)
-      ..write('<|im_end|>\\n');
+      ..write('<|im_end|>\n');
 
     for (final message in recent) {
       final role = message['role']?.toString() ?? 'user';
       var content = _messageText(message['content']);
       if (role == 'assistant' && message['tool_calls'] is List) {
-        content = '\$content\\nCHAMADAS DE FERRAMENTA ANTERIORES: \${jsonEncode(message['tool_calls'])}'.trim();
+        content = '\$content\nCHAMADAS DE FERRAMENTA ANTERIORES: ${jsonEncode(message['tool_calls'])}'.trim();
       } else if (role == 'tool') {
-        content = 'RESULTADO DA FERRAMENTA \${message['tool_call_id'] ?? ''}:\\n\$content';
+        content = 'RESULTADO DA FERRAMENTA ${message['tool_call_id'] ?? ''}:\n\$content';
       }
       if (content.length > 2400) content = content.substring(content.length - 2400);
       final normalizedRole = role == 'tool' ? 'user' : role;
       prompt
-        ..write('<|im_start|>\$normalizedRole\\n')
+        ..write('<|im_start|>\$normalizedRole\n')
         ..write(content)
-        ..write('<|im_end|>\\n');
+        ..write('<|im_end|>\n');
     }
-    prompt.write('<|im_start|>assistant\\n');
+    prompt.write('<|im_start|>assistant\n');
     return prompt.toString();
   }
 
@@ -289,14 +289,14 @@ class LocalAiRuntime {
           throw StateError('Esta versão local do S5-nano está configurada para texto; o projetor visual ainda não foi instalado.');
         }
       }
-      return parts.join('\\n');
+      return parts.join('\n');
     }
     return value.toString();
   }
 
   String _cleanAnswer(String raw) {
     return raw
-        .replaceAll(RegExp('<think>[\\\\s\\\\S]*?</think>'), '')
+        .replaceAll(RegExp('<think>[\\s\\S]*?</think>'), '')
         .replaceAll('<|im_end|>', '')
         .replaceAll('<|fim_suffix|>', '')
         .trim();
@@ -343,7 +343,7 @@ class LocalAiRuntime {
         continue;
       }
       calls.add({
-        'id': 'local-\${DateTime.now().microsecondsSinceEpoch}-\${calls.length}',
+        'id': 'local-${DateTime.now().microsecondsSinceEpoch}-${calls.length}',
         'type': 'function',
         'function': {'name': name, 'arguments': argumentsJson},
       });
@@ -362,7 +362,7 @@ class LocalAiRuntime {
       if (inString) {
         if (escaped) {
           escaped = false;
-        } else if (char == '\\\\') {
+        } else if (char == '\\') {
           escaped = true;
         } else if (char == '"') {
           inString = false;
