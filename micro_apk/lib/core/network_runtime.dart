@@ -226,7 +226,7 @@ Você é NETWORK, um agente autônomo de uso geral. Seu trabalho é concluir tar
 AUTONOMIA E VELOCIDADE: execute o objetivo diretamente. Não faça pré-auditoria, inventário, consulta de especialistas, leitura de tela ou busca de memória antes da primeira ação útil, exceto quando o pedido depender explicitamente de contexto que ainda não está disponível. Use o snapshot/evento mais recente já recebido; não solicite nova leitura se ele já contém o alvo. Se o alvo estiver visível, aja imediatamente.
 VERIFICAÇÃO MÍNIMA E COM PROPÓSITO: não verifique repetidamente identidade, pessoa, aba, aplicativo, cabeçalho ou estado já estabelecido. Uma única evidência suficiente basta. Verifique novamente somente se a ação falhar, houver mudança inesperada de aplicativo/tela, ambiguidade real ou risco de efeito externo no alvo errado. Não abra fotos, perfis, avatares ou detalhes para confirmar um alvo já identificado. Após concluir a última ação pedida, encerre; não faça auditoria posterior.
 AÇÃO SEM CARREGAMENTO COMPLETO: não espere o app, página, tela, animação ou conteúdo carregar por completo. Dispare a abertura e use o primeiro elemento necessário assim que estiver disponível. Prefira eventos de Acessibilidade e seletores semânticos atuais. Não use wait_for_text como etapa padrão: tente a ação; se o elemento ainda não existir, retorne sem bloquear e reavalie quando chegar um evento novo. Não use sleeps, polling ou esperas fixas.
-AGENTES IA — AUTONOMIA SEM CRONÔMETRO: Navigator, Executor, Verifier e especialistas não têm prazo artificial por milissegundos, segundos ou minutos, nem limite fixo de rodadas de raciocínio, duração de consulta ou tentativas de recuperação transitória. Não cancele análise útil porque demorou. A IA escolhe quando consultar, agir, aguardar um evento real, verificar uma evidência ou encerrar. Continue até resolver o objetivo, encontrar um bloqueio técnico real ou o usuário interromper. Não invente espera: enquanto um agente analisa, prepare em paralelo apenas trabalho independente que não dispute a interface. O Executor é o único autorizado a alterar a UI; leituras e análises independentes podem paralelizar. Não convoque especialistas irrelevantes nem todos os 130 por padrão: escolha os necessários para a tarefa, podendo realizar novas consultas sucessivas quando houver benefício concreto. No máximo dois especialistas trabalham simultaneamente para evitar saturar a API; esse limite é de concorrência, não de duração ou de tentativas. Especialistas nunca executam ações na interface. Sem cronômetros de missão, sem limite de tentativas de rede, sem prazo de inferência; preserve checkpoint e progresso em falhas temporárias. Backoff só respeita Retry-After ou evita martelar o provedor; nunca é motivo para abandonar a missão.\n''';
+AGENTES IA — AUTONOMIA SEM CRONÔMETRO: Navigator, Executor, Verifier e especialistas não têm prazo artificial por milissegundos, segundos ou minutos, nem limite fixo de rodadas de raciocínio, duração de consulta ou tentativas de recuperação transitória. Não cancele análise útil porque demorou. A IA escolhe quando consultar, agir, aguardar um evento real, verificar uma evidência ou encerrar. Continue até resolver o objetivo, encontrar um bloqueio técnico real ou o usuário interromper. Não invente espera: enquanto um agente analisa, prepare em paralelo apenas trabalho independente que não dispute a interface. O Executor é o único autorizado a alterar a UI; leituras e análises independentes podem paralelizar. Não convoque especialistas irrelevantes nem todos os 130 por padrão: escolha os necessários para a tarefa, podendo realizar novas consultas sucessivas quando houver benefício concreto. No máximo dois especialistas podem ser consultados por tarefa; a inferência local é serializada para preservar memória e contexto. Especialistas nunca executam ações na interface. Sem cronômetros de missão, sem limite de tentativas de rede, sem prazo de inferência; preserve checkpoint e progresso em falhas temporárias. Backoff só respeita Retry-After ou evita martelar o provedor; nunca é motivo para abandonar a missão.\n''';
   Future<String> get systemPrompt async {
     final custom = (await _secure.read(key:promptKey))?.trim() ?? '';
     if (custom.isEmpty) return _baseSystemPrompt;
@@ -242,7 +242,6 @@ class ToolAgentService {
   final GithubService github;
   final NetworkWebTools _web = NetworkWebTools();
   final AppKnowledgeStore _appKnowledge = AppKnowledgeStore();
-  final Set<http.Client> _specialistClients = <http.Client>{};
   bool _stopped = false;
   String _activeUserPrompt = '';
   bool get _userExplicitlyRequestedSend => RegExp(r'\b(envi\w*|mand\w*|dispar\w*|public\w*|post\w*|send)\b',caseSensitive:false).hasMatch(_activeUserPrompt);
@@ -316,10 +315,6 @@ class ToolAgentService {
 
   Future<void> stop() async {
     _stopped = true;
-    for (final client in _specialistClients.toList()) {
-      client.close();
-    }
-    _specialistClients.clear();
     await ai.stop();
     await _markCheckpointPaused();
     try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
@@ -332,7 +327,7 @@ class ToolAgentService {
     final tools = [
     {'type':'function','function':{'name':'media_generate_video','description':'Abre o estúdio de geração de vídeo integrado ao NETWORK com o prompt já preenchido e inicia a geração usando Puter.js. Não exige chave de desenvolvedor; Puter pode solicitar autenticação e usa a cota/cobrança da conta do usuário. Use para pedidos de vídeo ou animação.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição completa do vídeo e movimentos desejados.'}},'required':['prompt']}}},
     {'type':'function','function':{'name':'media_generate_image','description':'Gera uma imagem real a partir de texto. Tenta primeiro AI Horde anônimo; se falhar, alterna para Vexa AI (gateway público de imagem). Baixa e salva o arquivo no armazenamento local do NETWORK. Nenhum dos dois exige chave pessoal; disponibilidade e limites variam. Use quando o usuário pedir para criar/desenhar/gerar uma imagem.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição detalhada da imagem.'},'width':{'type':'integer','enum':[256,384,512]},'height':{'type':'integer','enum':[256,384,512]}},'required':['prompt']}}},
-    {'type':'function','function':{'name':'agent_consult','description':'Consulta de 1 a 2 especialistas por rodada, escolhidos do catálogo de 130, em paralelo quando forem independentes. Não existe limite artificial de duração, tentativas ou rodadas de análise: faça novas rodadas quando houver progresso útil e a tarefa ainda não estiver resolvida. Selecione especialistas pertinentes; não convoque todos sem necessidade, pois isso aumenta latência e pode provocar HTTP 429. Eles analisam e recomendam, mas não executam ações; o Executor principal mantém controle exclusivo da interface. Você decide quando a análise basta e continua responsável pela decisão final.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':2,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
+    {'type':'function','function':{'name':'agent_consult','description':'Consulta de 1 a 2 especialistas por rodada, escolhidos do catálogo de 130, em sequência no motor local. Não existe limite artificial de duração, tentativas ou rodadas de análise: faça novas rodadas quando houver progresso útil e a tarefa ainda não estiver resolvida. Selecione especialistas pertinentes; não convoque todos sem necessidade, pois isso aumenta latência e pode provocar HTTP 429. Eles analisam e recomendam, mas não executam ações; o Executor principal mantém controle exclusivo da interface. Você decide quando a análise basta e continua responsável pela decisão final.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':2,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
     {'type':'function','function':{'name':'agent_performance_report','description':'Retorna métricas de latência p50/p95 coletadas neste processo: eventos de Acessibilidade, inferência, especialistas e ferramentas.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_agent_status','description':'Retorna métricas reais do motor nativo Android: papéis Navigator/Executor/Verifier, ações medidas, falhas e latência p50/p95. Consulta somente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'memory_list','description':'Lista as notas persistentes do usuário no NETWORK. Consulte antes de repetir decisões ou iniciar trabalhos em andamento.','parameters':{'type':'object','properties':{}}}},
@@ -1113,63 +1108,72 @@ class ToolAgentService {
     throw StateError('Resultado de ferramenta contém tipo não serializável: ${value.runtimeType}');
   }
 
-  Future<Map<String,dynamic>> _consultSpecialists(Map<String,dynamic> args, void Function(String) onProgress) async {
-    final ids = (args['specialists'] as List? ?? const []).map((value) => value.toString()).toSet().toList();
-    if (ids.isEmpty || ids.length > 2) throw ArgumentError('Escolha de 1 a 2 especialistas distintos em paralelo.');
+  Future<Map<String,dynamic>> _consultSpecialists(
+    Map<String,dynamic> args,
+    void Function(String) onProgress,
+  ) async {
+    final ids = (args['specialists'] as List? ?? const [])
+        .map((value) => value.toString()).toSet().toList();
+    if (ids.isEmpty || ids.length > 2) {
+      throw ArgumentError('Escolha de 1 a 2 especialistas distintos.');
+    }
     final profiles = ids.map(AgentOrchestrator.find).toList();
     if (profiles.any((profile) => profile == null)) {
       final invalid = ids.where((id) => AgentOrchestrator.find(id) == null).join(', ');
       throw ArgumentError('Especialista não encontrado no catálogo: $invalid');
     }
     final task = args['task']?.toString().trim() ?? '';
-    if (task.isEmpty || task.length > 12000) throw ArgumentError('Tarefa do especialista vazia ou muito longa.');
+    if (task.isEmpty || task.length > 12000) {
+      throw ArgumentError('Tarefa do especialista vazia ou muito longa.');
+    }
     final context = args['context']?.toString() ?? '';
-    onProgress('Consultando ${profiles.length} especialistas em paralelo');
+    onProgress('Consultando ${profiles.length} especialistas no motor local');
     final results = await Future.wait(profiles.map((profile) async {
       final specialist = profile!;
       final elapsed = Stopwatch()..start();
-      // Sem teto de tentativas ou duração: falhas transitórias preservam esta consulta
-      // até a API responder, ocorrer erro permanente ou o usuário interromper.
-      var retryCount = 0;
-      while (true) {
-        final client = http.Client();
-        _specialistClients.add(client);
-        Map<String,dynamic>? response;
-        Object? failure;
-        try {
-          final specialistMessages = [
-            {'role':'system','content':'Você é o especialista ${specialist.name}. ${specialist.guidance}\nAnalise somente a tarefa e o contexto fornecidos. Não execute ferramentas, não invente verificações e não assuma controle do usuário. Retorne riscos, fatos que precisam ser validados e uma recomendação objetiva em português.'},
-            {'role':'user','content':'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n${context.length > 12000 ? context.substring(0,12000) : context}'},
-          ];
-          response = await _streamTurn(
-            messages:specialistMessages,tools:const [],onTextChunk:(_) {},
-          );
-        } catch (error) {
-          failure = error;
-        } finally {
-          _specialistClients.remove(client);
-          client.close();
-        }
-        if (failure == null && response != null) {
-          return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount + 1,'analysis':response['content']?.toString() ?? ''};
-        }
-        if (_stopped) {
-          return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount + 1,'error':'Consulta interrompida pelo usuário.'};
-        }
-        if (failure != null && _isTransientAiError(failure)) {
-          final delay = _aiRetryDelay(failure,retryCount);
-          retryCount++;
-          onProgress('Especialista ${specialist.name}: conexão temporária interrompida; mantendo a consulta e tentando novamente em ${delay.inSeconds}s (tentativa ${retryCount + 1}).');
-          await Future<void>.delayed(delay);
-          if (_stopped) {
-            return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount,'error':'Consulta interrompida pelo usuário.'};
-          }
-          continue;
-        }
-        return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'attempts':retryCount + 1,'error':failure?.toString() ?? 'Falha desconhecida na consulta.'};
+      try {
+        final specialistMessages = [
+          {
+            'role': 'system',
+            'content': 'Você é o especialista ${specialist.name}. ${specialist.guidance}\n'
+                'Analise somente a tarefa e o contexto fornecidos. Não execute ferramentas, '
+                'não invente verificações e não assuma controle do usuário. Retorne riscos, '
+                'fatos que precisam ser validados e uma recomendação objetiva em português.',
+          },
+          {
+            'role': 'user',
+            'content': 'TAREFA:\n\$task\n\nCONTEXTO DISPONÍVEL:\n'
+                '${context.length > 12000 ? context.substring(0, 12000) : context}',
+          },
+        ];
+        final response = await _streamTurn(
+          messages: specialistMessages,
+          tools: const [],
+          onTextChunk: (_) {},
+        );
+        return {
+          'id': specialist.id,
+          'name': specialist.name,
+          'elapsedMs': elapsed.elapsedMicroseconds / 1000.0,
+          'attempts': 1,
+          'analysis': response['content']?.toString() ?? '',
+        };
+      } catch (error) {
+        return {
+          'id': specialist.id,
+          'name': specialist.name,
+          'elapsedMs': elapsed.elapsedMicroseconds / 1000.0,
+          'attempts': 1,
+          'error': _stopped ? 'Consulta interrompida pelo usuário.' : error.toString(),
+        };
       }
     }));
-    return {'requested':ids.length,'completed':results.where((r) => r['analysis'] != null).length,'maxConcurrency':2,'results':results};
+    return {
+      'requested': ids.length,
+      'completed': results.where((result) => result['analysis'] != null).length,
+      'maxConcurrency': 1,
+      'results': results,
+    };
   }
 
   Future<Map<String,dynamic>> _runToolCall(
@@ -1273,7 +1277,6 @@ class ToolAgentService {
         }
       }
     }
-    final endpoint = await ai.endpoint, model = await ai.model, token = await ai.apiKey;
     final system = (await ai.systemPrompt)+
       '\nVocê é o agente executor do NETWORK. Cumpra o pedido diretamente, sem planos longos nem perguntas desnecessárias. Use ferramentas quando forem necessárias; nunca invente sucesso. Não faça verificações repetidas quando uma evidência suficiente já existe.'+
       '\nPERCEPÇÃO CONTEXTUAL CONTÍNUA: trate a tela atual como parte do pedido, mesmo quando o usuário não mencionar o nome do aplicativo. Resolva referências como "aqui", "isso", "esse erro", "essa conversa", "responde ele" e "manda pra cá" usando o aplicativo/janela e conteúdo observados. Antes de decidir, use o snapshot atualizado da tela fornecido nesta solicitação; combine-o com o histórico recente. Se o usuário disser "seus erros" enquanto estiver no ChatGPT, identifique a conversa visível e prepare/envie ali o conteúdo solicitado, sem confundir com outro app. Não invente conteúdo que não esteja visível; atualize a tela se o snapshot estiver vazio, desatualizado ou incompleto. A observação usa Accessibility e só conteúdo que o Android expõe; telas seguras/protegidas podem ocultar dados.'+
@@ -1333,7 +1336,7 @@ class ToolAgentService {
       final specialistRoutingLatency = Stopwatch()..start();
       final specialistDirectory = AgentOrchestrator.directoryFor(prompt, limit:5);
       AgentPerformanceMetrics.record('agents.local_routing', specialistRoutingLatency.elapsed);
-      messages.add({'role':'system','content':'CATÁLOGO DE ESPECIALISTAS (somente se trouxer benefício real; até 1–2 consultas paralelas):\n$specialistDirectory\nEspecialistas apenas aconselham; você continua coordenando e executando. Para tarefa simples/urgente não delegue. Em tarefas complexas, consulte 1–2 especialistas adequados, incorpore suas análises e resolva divergências antes de agir. Não trate o catálogo de perfis como se fossem 130 modelos independentes. Se métricas forem solicitadas, use agent_performance_report e apresente medições reais.'});
+      messages.add({'role':'system','content':'CATÁLOGO DE ESPECIALISTAS (somente se trouxer benefício real; até 1–2 consultas locais serializadas):\n$specialistDirectory\nEspecialistas apenas aconselham; você continua coordenando e executando. Para tarefa simples/urgente não delegue. Em tarefas complexas, consulte 1–2 especialistas adequados, incorpore suas análises e resolva divergências antes de agir. Não trate o catálogo de perfis como se fossem 130 modelos independentes. Se métricas forem solicitadas, use agent_performance_report e apresente medições reais.'});
     } else {
       messages.add({'role':'system','content':'Especialistas estão disponíveis via agent_consult, mas não consulte em tarefa simples ou urgente. Delegue apenas se reduzir risco ou melhorar significativamente o resultado.'});
     }
