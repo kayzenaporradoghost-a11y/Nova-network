@@ -417,6 +417,7 @@ class ToolAgentService {
     required List<Map<String,dynamic>> tools,
     required void Function(String) onTextChunk,
   }) async {
+    if (_stopped) throw StateError('Execução interrompida pelo usuário.');
     final latency = Stopwatch()..start();
     try {
       return await ai.generateTurn(
