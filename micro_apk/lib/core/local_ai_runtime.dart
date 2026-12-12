@@ -77,6 +77,18 @@ class LocalAiRuntime {
       await partial.delete();
       offset = 0;
     }
+    if (offset == expectedModelBytes) {
+      final handle = await partial.open(mode: FileMode.read);
+      final magic = await handle.read(4);
+      await handle.close();
+      if (ascii.decode(magic, allowInvalid: true) == 'GGUF') {
+        await partial.rename(target.path);
+        onProgress?.call(1);
+        return;
+      }
+      await partial.delete();
+      offset = 0;
+    }
 
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 30)
