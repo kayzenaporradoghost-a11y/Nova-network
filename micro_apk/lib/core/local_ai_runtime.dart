@@ -229,13 +229,13 @@ class LocalAiRuntime {
     final systemParts = <String>[];
     if (systemMessages.isNotEmpty) {
       final first = systemMessages.first;
-      systemParts.add(first.length > 7000 ? first.substring(0, 7000) : first);
+      systemParts.add(first.length > 4500 ? first.substring(0, 4500) : first);
       final recentSystem = systemMessages.length > 4
           ? systemMessages.sublist(systemMessages.length - 4)
           : systemMessages.skip(1).toList();
       for (final item in recentSystem) {
         if (systemParts.length >= 5) break;
-        systemParts.add(item.length > 850 ? item.substring(0, 850) : item);
+        systemParts.add(item.length > 600 ? item.substring(0, 600) : item);
       }
     }
 
@@ -245,7 +245,7 @@ class LocalAiRuntime {
         final description = function['description']?.toString() ?? '';
         return <String, dynamic>{
           'name': function['name'],
-          'description': description.length > 280 ? description.substring(0, 280) : description,
+          'description': description.length > 200 ? description.substring(0, 200) : description,
           'parameters': function['parameters'] ?? const <String, dynamic>{},
         };
       }).toList();
@@ -262,12 +262,12 @@ class LocalAiRuntime {
     }
 
     final selected = messages.where((message) => message['role'] != 'system').toList();
-    final recent = selected.length > 6 ? selected.sublist(selected.length - 6) : selected;
+    final recent = selected.length > 4 ? selected.sublist(selected.length - 4) : selected;
     final prompt = StringBuffer();
     final systemText = systemParts.join('\n\n');
     prompt
       ..write('<|im_start|>system\n')
-      ..write(systemText.length > 14500 ? systemText.substring(0, 14500) : systemText)
+      ..write(systemText.length > 11000 ? systemText.substring(0, 11000) : systemText)
       ..write('<|im_end|>\n');
 
     for (final message in recent) {
@@ -278,7 +278,7 @@ class LocalAiRuntime {
       } else if (role == 'tool') {
         content = 'RESULTADO DA FERRAMENTA ${message['tool_call_id'] ?? ''}:\n\$content';
       }
-      if (content.length > 900) content = content.substring(content.length - 900);
+      if (content.length > 600) content = content.substring(content.length - 600);
       final normalizedRole = role == 'tool' ? 'user' : role;
       prompt
         ..write('<|im_start|>\$normalizedRole\n')
