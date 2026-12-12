@@ -13,7 +13,7 @@ class LocalAiRuntime {
   static const int expectedModelBytes = 2783446688;
   static const String modelUrl =
       'https://huggingface.co/maritaca-ai/S5-nano-GGUF/resolve/main/S5-nano-Q4_K_M.gguf?download=true';
-  static const int contextSize = 2048;
+  static const int contextSize = 4096;
   static const int minimumFreeRamBytes = 1200 * 1024 * 1024;
 
   LlamaController _controller = LlamaController();
@@ -102,7 +102,7 @@ class LocalAiRuntime {
           received += chunk.length;
           final now = DateTime.now();
           if (now.difference(lastUpdate).inMilliseconds >= 350) {
-            onProgress?.call((received / expectedModelBytes).clamp(0.0, 1.0));
+            onProgress?.call((received / expectedModelBytes).clamp(0.0, 1.0).toDouble());
             lastUpdate = now;
           }
         }
@@ -221,11 +221,21 @@ class LocalAiRuntime {
   }
 
   String _buildPrompt(List<Map<String, dynamic>> messages, List<Map<String, dynamic>> tools) {
+    final systemMessages = messages
+        .where((message) => message['role'] == 'system')
+        .map((message) => _messageText(message['content']))
+        .where((content) => content.isNotEmpty)
+        .toList();
     final systemParts = <String>[];
-    for (final message in messages) {
-      if (message['role'] == 'system') {
-        final content = _messageText(message['content']);
-        if (content.isNotEmpty) systemParts.add(content);
+    if (systemMessages.isNotEmpty) {
+      final first = systemMessages.first;
+      systemParts.add(first.length > 7000 ? first.substring(0, 7000) : first);
+      final recentSystem = systemMessages.length > 4
+          ? systemMessages.sublist(systemMessages.length - 4)
+          : systemMessages.skip(1).toList();
+      for (final item in recentSystem) {
+        if (systemParts.length >= 5) break;
+        systemParts.add(item.length > 850 ? item.substring(0, 850) : item);
       }
     }
 
@@ -235,26 +245,29 @@ class LocalAiRuntime {
         final description = function['description']?.toString() ?? '';
         return <String, dynamic>{
           'name': function['name'],
-          'description': description.length > 420 ? description.substring(0, 420) : description,
+          'description': description.length > 280 ? description.substring(0, 280) : description,
           'parameters': function['parameters'] ?? const <String, dynamic>{},
         };
       }).toList();
       systemParts.add(
         'FERRAMENTAS DISPONÍVEIS (use somente nomes desta lista):\n${jsonEncode(compactTools)}\n'
-        'Se precisar executar uma ferramenta, responda SOMENTE com JSON válido: '
+        'MODO INSTRUCT: não produza raciocínio privado nem tags think. '
+        'Se precisar executar ferramenta, responda SOMENTE com JSON válido: '
         '{"tool_calls":[{"name":"nome_exato","arguments":{}}]}. '
         'Pode incluir várias chamadas independentes. Não use Markdown nem texto antes/depois do JSON. '
         'Se nenhuma ferramenta for necessária, responda normalmente em português. Nunca invente ferramentas ou argumentos.',
       );
+    } else {
+      systemParts.add('MODO INSTRUCT: responda diretamente em português, sem tags think.');
     }
 
-    final selected = messages.where((m) => m['role'] != 'system').toList();
-    final recent = selected.length > 10 ? selected.sublist(selected.length - 10) : selected;
+    final selected = messages.where((message) => message['role'] != 'system').toList();
+    final recent = selected.length > 6 ? selected.sublist(selected.length - 6) : selected;
     final prompt = StringBuffer();
     final systemText = systemParts.join('\n\n');
     prompt
       ..write('<|im_start|>system\n')
-      ..write(systemText.length > 12000 ? systemText.substring(0, 12000) : systemText)
+      ..write(systemText.length > 14500 ? systemText.substring(0, 14500) : systemText)
       ..write('<|im_end|>\n');
 
     for (final message in recent) {
@@ -265,7 +278,7 @@ class LocalAiRuntime {
       } else if (role == 'tool') {
         content = 'RESULTADO DA FERRAMENTA ${message['tool_call_id'] ?? ''}:\n\$content';
       }
-      if (content.length > 2400) content = content.substring(content.length - 2400);
+      if (content.length > 900) content = content.substring(content.length - 900);
       final normalizedRole = role == 'tool' ? 'user' : role;
       prompt
         ..write('<|im_start|>\$normalizedRole\n')
