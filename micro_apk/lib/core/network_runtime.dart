@@ -190,6 +190,8 @@ class BlackChatService {
     }
   }
 
+  Future<void> prepareBundledModel() => local.prepareBundledModel();
+
   Future<bool> get isModelDownloaded => local.isModelDownloaded;
   Future<bool> get isModelLoaded => local.isModelLoaded;
   Future<int?> get freeRamBytes => local.freeRamBytes;
