@@ -114,6 +114,24 @@ jobs:
         working-directory: micro_apk
         run: flutter create --platforms=android --project-name micro_apk .
 
+      - name: Embed S5-nano model inside the installable application
+        working-directory: micro_apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p assets/bundle
+          MODEL="assets/bundle/S5-nano-Q4_K_M.gguf"
+          curl -fL --retry 6 --retry-all-errors --retry-delay 5 \
+            "https://huggingface.co/maritaca-ai/S5-nano-GGUF/resolve/main/S5-nano-Q4_K_M.gguf?download=true" \
+            -o "$MODEL"
+          ACTUAL="$(stat -c%s "$MODEL")"
+          EXPECTED="2783446688"
+          test "$ACTUAL" = "$EXPECTED"
+          test "$(head -c 4 "$MODEL")" = "GGUF"
+          echo "Embedded local model validated: $ACTUAL bytes"
+          df -h .
+          du -h "$MODEL"
+
       - name: Analyze and test Flutter application
         working-directory: micro_apk
         run: |
@@ -213,7 +231,20 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Check GitHub Release asset size limit
+        id: apk_size
+        shell: bash
+        run: |
+          SIZE="$(stat -c%s micro_apk/build/app/outputs/flutter-apk/app-release.apk)"
+          if [ "$SIZE" -lt 1900000000 ]; then
+            echo "release_upload=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_upload=false" >> "$GITHUB_OUTPUT"
+            echo "APK exceeds the GitHub Release per-file limit; the full APK remains available as the NETWORK-APK Actions artifact."
+          fi
+
       - name: Publish installable APK on GitHub Releases
+        if: steps.apk_size.outputs.release_upload == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: network-apk-${{ github.run_number }}

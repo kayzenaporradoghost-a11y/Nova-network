@@ -27,6 +27,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.EventChannel
 import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
     private val channel = "micro/runtime"
@@ -241,6 +242,42 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
             when (call.method) {
+                "copyBundledAiModel" -> {
+                    Thread {
+                        val destination = call.argument<String>("destination")
+                        val expectedBytes = call.argument<Number>("expectedBytes")?.toLong()
+                        try {
+                            require(!destination.isNullOrBlank()) { "Destino inválido." }
+                            require(expectedBytes != null && expectedBytes > 0L) { "Tamanho esperado inválido." }
+                            val output = File(destination)
+                            output.parentFile?.mkdirs()
+                            var copied = 0L
+                            assets.open("flutter_assets/assets/bundle/S5-nano-Q4_K_M.gguf").use { input ->
+                                FileOutputStream(output).use { stream ->
+                                    val buffer = ByteArray(1024 * 1024)
+                                    while (true) {
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        stream.write(buffer, 0, count)
+                                        copied += count
+                                    }
+                                    stream.fd.sync()
+                                }
+                            }
+                            require(copied == expectedBytes) { "Pacote de IA incompleto: $copied/$expectedBytes bytes." }
+                            val header = ByteArray(4)
+                            output.inputStream().use { input ->
+                                require(input.read(header) == 4 && String(header, Charsets.US_ASCII) == "GGUF") {
+                                    "Arquivo interno inválido."
+                                }
+                            }
+                            runOnUiThread { result.success(copied) }
+                        } catch (error: Exception) {
+                            File(destination ?: "").delete()
+                            runOnUiThread { result.error("BUNDLED_AI_MODEL", error.message ?: "Falha ao preparar os arquivos internos.", null) }
+                        }
+                    }.start()
+                }
                 "agent_keep_alive_start" -> {
                     val serviceIntent = Intent(this, MicroRuntimeService::class.java).setAction(MicroRuntimeService.ACTION_AGENT_START)
                     try {

@@ -39,7 +39,7 @@ class NetworkApplication extends StatelessWidget {
   );
 }
 
-enum WorkspaceSection { chat, projects, servers, terminal, browser, memory, settings, connectors, agents, android, performance, aiSettings, localTerminal, tasks, video, focus }
+enum WorkspaceSection { chat, projects, servers, terminal, browser, memory, settings, connectors, agents, android, performance, localTerminal, tasks, video, focus }
 
 class NetworkWorkspace extends StatefulWidget {
   const NetworkWorkspace({super.key});
@@ -85,6 +85,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     WidgetsBinding.instance.addObserver(this);
     _voiceCommandSubscription = const EventChannel('micro/voice_events').receiveBroadcastStream().listen(_handleVoiceCommand, onError: (_) {});
     _restoreConversation();
+    unawaited(_ai.prepareBundledModel().catchError((Object error) {
+      debugPrint('NETWORK local asset preparation failed: $error');
+    }));
     _voiceTtsLoading = _initializeVoiceModel();
     WidgetsBinding.instance.addPostFrameCallback((_) => _requestFirstLaunchPermissions());
   }
@@ -1269,7 +1272,6 @@ Future<void> _deleteConversation(String id) async {
       case WorkspaceSection.agents: return const AgentsWorkspace();
       case WorkspaceSection.android: return const AndroidControlWorkspace();
       case WorkspaceSection.performance: return const AgentPerformanceWorkspace();
-      case WorkspaceSection.aiSettings: return AiConfigurationWorkspace(ai: _ai);
       case WorkspaceSection.localTerminal: return const LocalTerminalWorkspace();
       case WorkspaceSection.tasks: return TaskStatusWorkspace(agent: _agent, running: _running, activity: _activity, onStop: _stopAgent);
       case WorkspaceSection.video: return const VideoGenerationWorkspace();
