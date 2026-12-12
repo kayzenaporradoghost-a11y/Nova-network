@@ -197,8 +197,10 @@ class BlackChatService {
   Future<int?> get freeRamBytes => local.freeRamBytes;
 
   Future<void> downloadModel({void Function(double progress)? onProgress}) async {
+    // Compatibilidade com chamadas antigas: o modelo agora vem dentro do APK.
     await initialize();
-    await local.downloadModel(onProgress: onProgress);
+    await local.prepareBundledModel();
+    onProgress?.call(1.0);
   }
 
   Future<void> loadModel({bool force = false}) async {
