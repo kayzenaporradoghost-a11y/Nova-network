@@ -326,7 +326,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             startActivity(launch)
         } catch (error: Exception) {
             pendingGeminiRequest = null
-            callback("ERRO: não foi possível abrir o Gemini: \${error.message}")
+            callback("ERRO: não foi possível abrir o Gemini: ${error.message}")
         }
     }
 
@@ -398,7 +398,7 @@ class NetworkAccessibilityService : AccessibilityService() {
                 request.stage = 1
             }
             1 -> {
-                val send = findAction(root, Regex("\\\\b(send|enviar|submit|mandar)\\\\b", RegexOption.IGNORE_CASE))
+                val send = findAction(root, Regex("\\b(send|enviar|submit|mandar)\\b", RegexOption.IGNORE_CASE))
                 if (send != null && send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                     request.stage = 2
                 }
@@ -407,7 +407,7 @@ class NetworkAccessibilityService : AccessibilityService() {
                 val texts = mutableListOf<String>()
                 collectText(root, texts)
                 val snapshot = texts.joinToString("\\n")
-                val generating = findAction(root, Regex("\\\\b(stop|parar|interromper|cancelar resposta|stop generating)\\\\b", RegexOption.IGNORE_CASE)) != null
+                val generating = findAction(root, Regex("\\b(stop|parar|interromper|cancelar resposta|stop generating)\\b", RegexOption.IGNORE_CASE)) != null
                 if (generating) request.sawGenerating = true
                 if (snapshot == request.lastSnapshot) request.stableEvents++ else {
                     request.lastSnapshot = snapshot
