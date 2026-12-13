@@ -180,11 +180,14 @@ class BlackChatService {
   static const defaultBaseUrl = 'https://ai-gateway.kilo.ai/api/v1';
   static const defaultModel = 'kilo-auto/free';
   Future<void> saveConfig({required String apiKey,required String endpoint,required String modelName,required String prompt}) async {
+    final isGeminiSession = endpoint.trim() == 'gemini://session';
     final u = Uri.tryParse(endpoint.trim());
-    if (u == null || u.scheme != 'https' || u.host.isEmpty || modelName.trim().isEmpty) throw FormatException('Endpoint HTTPS e modelo são obrigatórios');
+    if ((!isGeminiSession && (u == null || u.scheme != 'https' || u.host.isEmpty)) || modelName.trim().isEmpty) {
+      throw FormatException('Use HTTPS ou selecione a sessão do Gemini instalada.');
+    }
     await _secure.write(key:endpointKey,value:endpoint.trim().replaceAll(RegExp(r'/+$'),''));
     await _secure.write(key:modelKey,value:modelName.trim());
-    if (apiKey.trim().isEmpty) { await _secure.delete(key:tokenKey); } else { await _secure.write(key:tokenKey,value:apiKey.trim()); }
+    if (isGeminiSession || apiKey.trim().isEmpty) { await _secure.delete(key:tokenKey); } else { await _secure.write(key:tokenKey,value:apiKey.trim()); }
     await _secure.write(key:promptKey,value:prompt.trim());
   }
   Future<void> configureGeminiSession() async {
@@ -192,8 +195,16 @@ class BlackChatService {
     await _secure.write(key:modelKey,value:'gemini-web-session');
     await _secure.delete(key:tokenKey);
   }
-  Future<String> get endpoint async => await _secure.read(key:endpointKey) ?? defaultBaseUrl;
+  Future<String> get endpoint async {
+    final saved = await _secure.read(key:endpointKey);
+    if (saved == null || saved == defaultBaseUrl || saved.contains('ai-gateway.kilo.ai')) {
+      await configureGeminiSession();
+      return 'gemini://session';
+    }
+    return saved;
+  }
   Future<String> get model async {
+    if (await endpoint == 'gemini://session') return 'gemini-web-session';
     final saved = await _secure.read(key:modelKey);
     // Migra automaticamente a configuração antiga de teste NVIDIA para o roteador
     // gratuito do Kilo, que escolhe modelos free disponíveis dinamicamente.
@@ -202,7 +213,7 @@ class BlackChatService {
     }
     return saved;
   }
-  Future<String> get apiKey async => await _secure.read(key:tokenKey) ?? '';
+  Future<String> get apiKey async => await endpoint == 'gemini://session' ? '' : await _secure.read(key:tokenKey) ?? '';
   static const String _baseSystemPrompt = '''
 Você é NETWORK, um agente autônomo de uso geral. Seu trabalho é concluir tarefas reais, não apenas explicar como fazê-las.
 AUTONOMIA E VELOCIDADE: execute o objetivo diretamente. Não faça pré-auditoria, inventário, consulta de especialistas, leitura de tela ou busca de memória antes da primeira ação útil, exceto quando o pedido depender explicitamente de contexto que ainda não está disponível. Use o snapshot/evento mais recente já recebido; não solicite nova leitura se ele já contém o alvo. Se o alvo estiver visível, aja imediatamente.
