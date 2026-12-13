@@ -135,6 +135,16 @@ class NetworkAccessibilityService : AccessibilityService() {
             service.waitForEditableFocus(callback, timeoutMs)
         }
 
+        fun askGemini(prompt: String, callback: (String) -> Unit) {
+            val service = active ?: run {
+                callback("ERRO: Ative NETWORK - Controle do celular nas configurações de Acessibilidade.")
+                return
+            }
+            service.beginGeminiRequest(prompt, callback)
+        }
+
+        fun cancelGeminiRequest(): Boolean = active?.cancelGeminiRequest() ?: false
+
         fun cancelPendingActions(): Boolean {
             return active?.cancelPendingActions() ?: false
         }
@@ -164,6 +174,12 @@ class NetworkAccessibilityService : AccessibilityService() {
     @Volatile private var pendingInputFocus: PendingInputFocus? = null
     private data class PendingSamsungPopup(val packageName: String, val appLabel: String, var stage: Int, val timeout: Runnable)
     @Volatile private var pendingSamsungPopup: PendingSamsungPopup? = null
+    private data class PendingGeminiRequest(
+        val packageName: String, val prompt: String, val callback: (String) -> Unit,
+        var stage: Int = 0, var sawGenerating: Boolean = false,
+        var lastSnapshot: String = "", var stableEvents: Int = 0
+    )
+    @Volatile private var pendingGeminiRequest: PendingGeminiRequest? = null
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
@@ -184,6 +200,7 @@ class NetworkAccessibilityService : AccessibilityService() {
         if (pendingWindowRead != null) resolvePendingWindowRead(event)
         if (pendingInputFocus != null) resolvePendingInputFocus()
         if (pendingSamsungPopup != null) advanceSamsungPopupAutomation()
+        if (pendingGeminiRequest != null) processGeminiRequest(event)
         if (pendingTextTap == null) return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
@@ -281,8 +298,147 @@ class NetworkAccessibilityService : AccessibilityService() {
         callback(matched)
     }
 
+    private fun beginGeminiRequest(prompt: String, callback: (String) -> Unit) {
+        val value = prompt.trim()
+        if (value.isEmpty() || value.length > 90000) {
+            callback("ERRO: prompt vazio ou grande demais para enviar ao Gemini.")
+            return
+        }
+        if (pendingGeminiRequest != null) {
+            callback("ERRO: já existe uma solicitação ao Gemini em andamento.")
+            return
+        }
+        val candidates = listOf("com.google.android.apps.bard", "com.google.android.apps.gemini")
+        val target = candidates.firstOrNull { packageManager.getLaunchIntentForPackage(it) != null }
+        if (target == null) {
+            callback("ERRO: aplicativo oficial Gemini não encontrado. Instale/atualize o Gemini e entre na sua conta.")
+            return
+        }
+        val launch = packageManager.getLaunchIntentForPackage(target)
+        if (launch == null) {
+            callback("ERRO: o Gemini não disponibilizou uma tela inicializável.")
+            return
+        }
+        val request = PendingGeminiRequest(target, value, callback)
+        pendingGeminiRequest = request
+        try {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            startActivity(launch)
+        } catch (error: Exception) {
+            pendingGeminiRequest = null
+            callback("ERRO: não foi possível abrir o Gemini: \${error.message}")
+        }
+    }
+
+    private fun cancelGeminiRequest(): Boolean {
+        val request = pendingGeminiRequest ?: return false
+        pendingGeminiRequest = null
+        request.callback("ERRO: solicitação ao Gemini interrompida pelo usuário.")
+        return true
+    }
+
+    private fun processGeminiRequest(event: AccessibilityEvent) {
+        val request = pendingGeminiRequest ?: return
+        if (event.packageName?.toString() != request.packageName) return
+        val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return
+        if (root.packageName?.toString() != request.packageName) return
+
+        fun findEditable(node: AccessibilityNodeInfo, depth: Int = 0): AccessibilityNodeInfo? {
+            if (depth > 24) return null
+            if (node.isVisibleToUser && node.isEnabled && node.isEditable) return node
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                findEditable(child, depth + 1)?.let { return it }
+            }
+            return null
+        }
+        fun findAction(node: AccessibilityNodeInfo, pattern: Regex, depth: Int = 0): AccessibilityNodeInfo? {
+            if (depth > 24) return null
+            val label = listOf(node.text?.toString().orEmpty(), node.contentDescription?.toString().orEmpty())
+                .joinToString(" ").lowercase()
+            if (label.isNotBlank() && pattern.containsMatchIn(label)) {
+                var current: AccessibilityNodeInfo? = node
+                var hops = 0
+                while (current != null && hops++ < 8) {
+                    if (current.isVisibleToUser && current.isEnabled && current.isClickable) return current
+                    current = current.parent
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                findAction(child, pattern, depth + 1)?.let { return it }
+            }
+            return null
+        }
+        fun collectText(node: AccessibilityNodeInfo, out: MutableList<String>, depth: Int = 0) {
+            if (depth > 28 || out.size >= 240) return
+            if (!node.isEditable && node.isVisibleToUser) {
+                val text = node.text?.toString()?.trim().orEmpty()
+                val description = node.contentDescription?.toString()?.trim().orEmpty()
+                if (text.length > 1) out.add(text)
+                if (description.length > 2 && description != text) out.add(description)
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                collectText(child, out, depth + 1)
+            }
+        }
+
+        when (request.stage) {
+            0 -> {
+                val input = findEditable(root) ?: return
+                val args = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, request.prompt)
+                }
+                if (!input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    pendingGeminiRequest = null
+                    request.callback("ERRO: o campo de mensagem do Gemini não aceitou o texto pela Acessibilidade.")
+                    return
+                }
+                request.stage = 1
+            }
+            1 -> {
+                val send = findAction(root, Regex("\\\\b(send|enviar|submit|mandar)\\\\b", RegexOption.IGNORE_CASE))
+                if (send != null && send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    request.stage = 2
+                }
+            }
+            2 -> {
+                val texts = mutableListOf<String>()
+                collectText(root, texts)
+                val snapshot = texts.joinToString("\\n")
+                val generating = findAction(root, Regex("\\\\b(stop|parar|interromper|cancelar resposta|stop generating)\\\\b", RegexOption.IGNORE_CASE)) != null
+                if (generating) request.sawGenerating = true
+                if (snapshot == request.lastSnapshot) request.stableEvents++ else {
+                    request.lastSnapshot = snapshot
+                    request.stableEvents = 0
+                }
+                val promptNeedle = request.prompt.take(72)
+                val promptIndex = texts.indexOfLast { it.contains(promptNeedle) }
+                val answerParts = if (promptIndex >= 0) texts.drop(promptIndex + 1) else texts.filter { it.length > 24 }
+                val answer = answerParts
+                    .filterNot { it.equals("copiar", true) || it.equals("compartilhar", true) || it.equals("editar", true) }
+                    .takeLast(12).joinToString("\\n").trim()
+                val finished = !generating && answer.length >= 12 &&
+                    ((request.sawGenerating && request.stableEvents >= 1) ||
+                     (!request.sawGenerating && request.stableEvents >= 3))
+                if (finished) {
+                    pendingGeminiRequest = null
+                    request.callback(answer)
+                    mainHandler.post {
+                        val app = packageManager.getLaunchIntentForPackage(packageName)
+                        if (app != null) {
+                            app.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            try { startActivity(app) } catch (_: Exception) {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun cancelPendingActions(): Boolean {
-        var cancelled = false
+        var cancelled = cancelGeminiRequest()
         if (pendingWindowRead != null) {
             cancelPendingWindowRead("EXECUÇÃO INTERROMPIDA PELO USUÁRIO")
             cancelled = true

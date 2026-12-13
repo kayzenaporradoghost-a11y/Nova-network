@@ -151,7 +151,26 @@ class _AiConfigurationWorkspaceState extends State<AiConfigurationWorkspace>{
   Future<void> _save()async{setState(()=>_saving=true);try{await widget.ai.saveConfig(apiKey:_token.text,endpoint:_endpoint.text,modelName:_model.text,prompt:_prompt.text);if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Configuração da IA salva no armazenamento seguro.')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Falha ao salvar: '+e.toString())));}finally{if(mounted)setState(()=>_saving=false);}}
   @override void dispose(){_endpoint.dispose();_model.dispose();_token.dispose();_prompt.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>_WorkspacePage(title:'Configuração da IA',description:'Configure o provedor e o modelo usados pelo agente. O NETWORK mantém a inferência no endpoint escolhido e não encaminha suas conversas automaticamente para serviços terceiros.',child:_loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(16),children:[
-    TextField(controller:_endpoint,onChanged:(_)=>setState((){}),keyboardType:TextInputType.url,decoration:const InputDecoration(labelText:'Endpoint HTTPS',hintText:'https://api.exemplo.com/v1')),
+    OutlinedButton.icon(
+      onPressed:_saving?null:() async {
+        setState(()=>_saving=true);
+        try {
+          await widget.ai.configureGeminiSession();
+          _endpoint.text=await widget.ai.endpoint;
+          _model.text=await widget.ai.model;
+          _token.clear();
+          if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Gemini instalado selecionado.')));
+        } catch(e) {
+          if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Falha: '+e.toString())));
+        } finally { if(mounted) setState(()=>_saving=false); }
+      },
+      icon:const Icon(Icons.auto_awesome),
+      label:const Text('USAR GEMINI INSTALADO · SEM API'),
+    ),
+    const SizedBox(height:10),
+    const Text('O NETWORK abre o aplicativo Gemini, envia o prompt pela interface e lê a resposta exposta pela Acessibilidade. Não usa chave, endpoint HTTP ou servidor local. O Gemini precisa estar instalado e com sua conta conectada.',style:TextStyle(fontSize:10,color:_muted,height:1.5)),
+    const SizedBox(height:14),
+    TextField(controller:_endpoint,onChanged:(_)=>setState((){}),keyboardType:TextInputType.url,decoration:const InputDecoration(labelText:'Endpoint HTTPS (ou Gemini instalado)',hintText:'https://api.exemplo.com/v1')),
     const SizedBox(height:12),TextField(controller:_model,onChanged:(_)=>setState((){}),decoration:const InputDecoration(labelText:'Identificador do modelo')),
     const SizedBox(height:12),TextField(controller:_token,obscureText:!_showToken,decoration:InputDecoration(labelText:'API key / token',suffixIcon:IconButton(onPressed:()=>setState(()=>_showToken=!_showToken),icon:Icon(_showToken?Icons.visibility_off:Icons.visibility)))),
 

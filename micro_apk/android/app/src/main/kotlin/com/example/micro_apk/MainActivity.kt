@@ -258,6 +258,14 @@ class MainActivity : FlutterActivity() {
                         result.error("AGENT_SERVICE", e.message, null)
                     }
                 }
+                "gemini_session_chat" -> {
+                    val prompt = call.argument<String>("prompt")?.trim().orEmpty()
+                    if (prompt.isEmpty()) result.error("GEMINI_PROMPT", "Prompt vazio.", null)
+                    else NetworkAccessibilityService.askGemini(prompt) { response ->
+                        if (response.startsWith("ERRO:")) result.error("GEMINI_SESSION", response, null)
+                        else result.success(response)
+                    }
+                }
                 "phone_android_sensitivity" -> result.success(androidSensitivitySnapshot())
                 "phone_device_snapshot", "phone_battery_info", "phone_network_info", "phone_storage_info" -> {
                     val snapshot = NetworkNativeCapabilities.snapshot(this)

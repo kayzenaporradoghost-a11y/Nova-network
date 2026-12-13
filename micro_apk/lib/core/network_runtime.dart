@@ -187,6 +187,11 @@ class BlackChatService {
     if (apiKey.trim().isEmpty) { await _secure.delete(key:tokenKey); } else { await _secure.write(key:tokenKey,value:apiKey.trim()); }
     await _secure.write(key:promptKey,value:prompt.trim());
   }
+  Future<void> configureGeminiSession() async {
+    await _secure.write(key:endpointKey,value:'gemini://session');
+    await _secure.write(key:modelKey,value:'gemini-web-session');
+    await _secure.delete(key:tokenKey);
+  }
   Future<String> get endpoint async => await _secure.read(key:endpointKey) ?? defaultBaseUrl;
   Future<String> get model async {
     final saved = await _secure.read(key:modelKey);
@@ -413,6 +418,63 @@ class ToolAgentService {
         requestClient == null ? 'model.time_to_first_token' : 'specialist.time_to_first_token',
         latency.elapsed,
       );
+    }
+    if (endpoint == 'gemini://session') {
+      final requestPrompt = StringBuffer()
+        ..writeln('Você é o modelo conversacional do NETWORK. Use o histórico e as instruções fornecidas.')
+        ..writeln('Devolva SOMENTE JSON válido, sem Markdown e sem texto fora do JSON.')
+        ..writeln('Formato: {"content":"resposta","tool_calls":[{"id":"call_1","type":"function","function":{"name":"NOME_EXATO","arguments":"{\"campo\":\"valor\"}"}}]}')
+        ..writeln('Se não precisar de ferramenta, devolva tool_calls como []. Use somente ferramentas listadas; nunca invente resultados.')
+        ..writeln('MENSAGENS E CONTEXTO:');
+      for (final item in messages) {
+        final role = item['role']?.toString() ?? 'user';
+        final value = item['content'];
+        requestPrompt.writeln('--- $role ---');
+        requestPrompt.writeln(value is String ? value : jsonEncode(value));
+      }
+      if (tools.isNotEmpty) {
+        requestPrompt.writeln('FERRAMENTAS DISPONÍVEIS:');
+        requestPrompt.writeln(jsonEncode(tools));
+      } else {
+        requestPrompt.writeln('Nenhuma ferramenta disponível nesta rodada.');
+      }
+      final raw = await _channel.invokeMethod<String>('gemini_session_chat', {'prompt':requestPrompt.toString()});
+      if (raw == null || raw.trim().isEmpty) throw StateError('O Gemini não retornou uma resposta legível pela Acessibilidade.');
+      final candidate = raw.trim();
+      final firstBrace = candidate.indexOf('{');
+      final lastBrace = candidate.lastIndexOf('}');
+      if (firstBrace >= 0 && lastBrace > firstBrace) {
+        try {
+          final decoded = jsonDecode(candidate.substring(firstBrace,lastBrace + 1));
+          if (decoded is Map) {
+            final content = decoded['content']?.toString() ?? '';
+            final rawCalls = decoded['tool_calls'];
+            if (rawCalls is List && rawCalls.isNotEmpty) {
+              final calls = <Map<String,dynamic>>[];
+              for (var i = 0; i < rawCalls.length; i++) {
+                final call = Map<String,dynamic>.from(rawCalls[i] as Map);
+                call['id'] ??= 'gemini_call_$i';
+                call['type'] ??= 'function';
+                final fn = Map<String,dynamic>.from(call['function'] as Map);
+                final args = fn['arguments'];
+                fn['arguments'] = args is String ? args : jsonEncode(args ?? <String,dynamic>{});
+                call['function'] = fn;
+                calls.add(call);
+              }
+              recordFirstToken();
+              return {'role':'assistant','content':content,'tool_calls':calls};
+            }
+            if (content.isNotEmpty) {
+              recordFirstToken();
+              onTextChunk(content);
+              return {'role':'assistant','content':content};
+            }
+          }
+        } catch (_) {}
+      }
+      recordFirstToken();
+      onTextChunk(raw);
+      return {'role':'assistant','content':raw};
     }
     if (endpoint == 'https://vexa-ai.pages.dev') {
       if (requestClient == null) _activeClient = client;
@@ -1529,7 +1591,7 @@ class ToolAgentService {
         }).join('\n');
     final availableTools = _availableTools('$prompt\n$recentContext');
     final isAndroidExecutionTask = AgentIntentRouter.isAndroidExecutionTask(prompt);
-    final taskNeedsSpecialists = (prompt.trim().length > 220 ||
+    final taskNeedsSpecialists = endpoint != 'gemini://session' && (prompt.trim().length > 220 ||
       RegExp(r'\b(pesquis|investig|compar|analis|arquitet|planej|projet|código|codigo|debug|auditor|estrateg|relat[oó]rio|v[aá]rios apps|m[uú]ltipl|complex)\b',caseSensitive:false).hasMatch(prompt)) && !isAndroidExecutionTask;
     if (isAndroidExecutionTask) {
       messages.add({'role':'system','content':'EXECUÇÃO ANDROID ACTION-FIRST: não faça pré-auditoria, consulta de memória nem especialistas antes da primeira ação útil. Em pedido de abrir app, abrir e ler estado na primeira chamada. Para tarefas de vários passos, inicie imediatamente com phone_batch que execute a primeira sequência previsível e retorne a tela; se app/alvo estiver explícito, inclua abertura na primeira ação. Use phone_list_apps apenas se o nome/pacote não puder ser resolvido, phone_android_sensitivity somente se permissão for explicitamente solicitada ou falhar por permissão, e app_knowledge_search somente se o fluxo estiver desconhecido, a ação falhar, houver ambiguidade real ou o usuário pedir os fluxos aprendidos. Agrupe todos os passos mecânicos previsíveis em phone_batch, sem limite artificial de quantidade. Execute o lote mecânico direto. Não faça leitura ou verificação posterior por rotina; só replaneje se uma ferramenta retornar erro técnico que impeça a conclusão. Não divida uma sequência previsível em chamadas de ferramenta ou inferências separadas.'});
