@@ -218,7 +218,7 @@ class NetworkAccessibilityService : AccessibilityService() {
     private fun openAppAndReadWindow(packageName: String, callback: (String) -> Unit) {
         if (packageName.isBlank() || packageName.length > 200) { callback("ERRO: pacote inválido."); return }
         val currentPackage = rootInActiveWindow?.packageName?.toString()
-        if (currentPackage == packageName) { callback("APP_JA_ATIVO\\n${readScreen()}"); return }
+        if (currentPackage == packageName) { callback("APP_JA_ATIVO\n${readScreen()}"); return }
         val launch = packageManager.getLaunchIntentForPackage(packageName)
         if (launch == null) { callback("ERRO: aplicativo não instalado ou sem atividade inicializável: $packageName"); return }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -406,7 +406,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             2 -> {
                 val texts = mutableListOf<String>()
                 collectText(root, texts)
-                val snapshot = texts.joinToString("\\n")
+                val snapshot = texts.joinToString("\n")
                 val generating = findAction(root, Regex("\\b(stop|parar|interromper|cancelar resposta|stop generating)\\b", RegexOption.IGNORE_CASE)) != null
                 if (generating) request.sawGenerating = true
                 if (snapshot == request.lastSnapshot) request.stableEvents++ else {
@@ -418,7 +418,7 @@ class NetworkAccessibilityService : AccessibilityService() {
                 val answerParts = if (promptIndex >= 0) texts.drop(promptIndex + 1) else texts.filter { it.length > 24 }
                 val answer = answerParts
                     .filterNot { it.equals("copiar", true) || it.equals("compartilhar", true) || it.equals("editar", true) }
-                    .takeLast(12).joinToString("\\n").trim()
+                    .takeLast(12).joinToString("\n").trim()
                 val finished = !generating && answer.length >= 12 &&
                     ((request.sawGenerating && request.stableEvents >= 1) ||
                      (!request.sawGenerating && request.stableEvents >= 3))
@@ -735,7 +735,7 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun readScreen(): String {
         if (!featureFlag("FF_INDEX")) return readScreenLegacy()
-        val root = rootInActiveWindow ?: return "A janela atual não disponibilizou elementos para acessibilidade.\\nNODE_COUNT_RAW: 0\\nNODE_COUNT_FILTERED: 0"
+        val root = rootInActiveWindow ?: return "A janela atual não disponibilizou elementos para acessibilidade.\nNODE_COUNT_RAW: 0\nNODE_COUNT_FILTERED: 0"
         return UiIndex(root).summary()
     }
 
