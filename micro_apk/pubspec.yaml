@@ -1,7 +1,7 @@
 name: micro_apk
 description: NETWORK - assistente de IA com automação e conexão SSH multi-VPS
 publish_to: "none"
-version: 3.2.1+6
+version: 3.2.1+7
 environment:
   sdk: ">=3.3.0 <4.0.0"
 dependencies:
