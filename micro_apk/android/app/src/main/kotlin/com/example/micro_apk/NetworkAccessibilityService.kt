@@ -308,25 +308,30 @@ class NetworkAccessibilityService : AccessibilityService() {
             callback("ERRO: já existe uma solicitação ao Gemini em andamento.")
             return
         }
-        val candidates = listOf("com.google.android.apps.bard", "com.google.android.apps.gemini")
-        val target = candidates.firstOrNull { packageManager.getLaunchIntentForPackage(it) != null }
-        if (target == null) {
-            callback("ERRO: aplicativo oficial Gemini não encontrado. Instale/atualize o Gemini e entre na sua conta.")
+        // Use o Gemini Apps pelo site, com a sessão Google do navegador do usuário.
+        // Não abre o aplicativo Gemini e não utiliza Gemini Developer API/chave.
+        val chromePackage = "com.android.chrome"
+        val page = Uri.parse("https://gemini.google.com/app")
+        val launch = Intent(Intent.ACTION_VIEW, page).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val target = if (packageManager.getLaunchIntentForPackage(chromePackage) != null) {
+            chromePackage
+        } else {
+            launch.resolveActivity(packageManager)?.packageName
+        }
+        if (target.isNullOrBlank()) {
+            callback("ERRO: não foi encontrado um navegador compatível para abrir o Gemini Web.")
             return
         }
-        val launch = packageManager.getLaunchIntentForPackage(target)
-        if (launch == null) {
-            callback("ERRO: o Gemini não disponibilizou uma tela inicializável.")
-            return
-        }
+        launch.setPackage(target)
         val request = PendingGeminiRequest(target, value, callback)
         pendingGeminiRequest = request
         try {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             startActivity(launch)
         } catch (error: Exception) {
             pendingGeminiRequest = null
-            callback("ERRO: não foi possível abrir o Gemini: ${error.message}")
+            callback("ERRO: não foi possível abrir o Gemini Web: ${error.message}")
         }
     }
 
@@ -426,10 +431,10 @@ class NetworkAccessibilityService : AccessibilityService() {
                     pendingGeminiRequest = null
                     request.callback(answer)
                     mainHandler.post {
-                        val app = packageManager.getLaunchIntentForPackage(packageName)
-                        if (app != null) {
-                            app.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            try { startActivity(app) } catch (_: Exception) {}
+                        val networkApp = packageManager.getLaunchIntentForPackage(this@NetworkAccessibilityService.packageName)
+                        if (networkApp != null) {
+                            networkApp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            try { startActivity(networkApp) } catch (_: Exception) {}
                         }
                     }
                 }
