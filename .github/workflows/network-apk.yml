@@ -58,6 +58,20 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Download and bundle original Qwen3.5-2B GGUF
+        shell: bash
+        run: |
+          set -euo pipefail
+          MODEL_DIR="$GITHUB_WORKSPACE/micro_apk/assets/bundle"
+          mkdir -p "$MODEL_DIR"
+          MODEL_FILE="$MODEL_DIR/Qwen3.5-2B-Q4_K_M.gguf"
+          curl -fL --retry 5 --retry-delay 3 --connect-timeout 30 \
+            "https://huggingface.co/gguf/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf?download=true" \
+            -o "$MODEL_FILE"
+          MODEL_BYTES="$(stat -c%s "$MODEL_FILE")"
+          test "$MODEL_BYTES" -gt 1000000000
+          sha256sum "$MODEL_FILE"
+          du -h "$MODEL_FILE"
       - name: Prepare bundled female Brazilian Portuguese neural voice
         shell: bash
         run: |
