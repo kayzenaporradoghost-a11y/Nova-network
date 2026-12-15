@@ -63,6 +63,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   final NetworkVoiceApi _voiceApi = NetworkVoiceApi();
   final AudioPlayer _voicePlayer = AudioPlayer();
   bool _listening = false;
+  bool _continuousVoiceMode = false;
   String _voiceDraft = '';
   String? _queuedVoicePrompt;
   String _speechBuffer = '';
@@ -423,57 +424,20 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
   }
 
-  Future<void> _toggleVoiceInput({bool autoSend = true}) async {
-    if (_listening) {
-      String? recordedPath;
-      try {
-        recordedPath = await _audioRecorder.stop();
-      } finally {
-        if (mounted) setState(() => _listening = false);
-      }
-      if (recordedPath == null || recordedPath.isEmpty) return;
-      final audio = File(recordedPath);
-      if (!await audio.exists() || await audio.length() < 512) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Não foi possível capturar o áudio.')),
-        );
-        return;
-      }
-      try {
-        if (mounted) setState(() => _activity = 'TRANSCRIBINDO SUA FALA');
-        final transcript = await _voiceApi.transcribe(audio);
-        if (transcript.trim().isEmpty) {
-          if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Não identifiquei fala no áudio. Tente novamente.')),
-          );
-          return;
-        }
-        _voiceDraft = transcript.trim();
-        _composer.text = _voiceDraft;
-        await _setFloatingBubbleState('working');
-        await _send(speakResponse: true, promptOverride: _voiceDraft);
-        await _setFloatingBubbleState('idle');
-      } catch (e) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Reconhecimento de voz: $e')),
-        );
-      } finally {
-        try { await audio.delete(); } catch (_) {}
-      }
-      return;
-    }
-
+  Future<void> _startVoiceCapture() async {
     final configured = await _voiceApi.isConfigured;
     if (!configured) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Configure as APIs Deepgram e ElevenLabs em Configurações > Voz.')),
       );
+      _continuousVoiceMode = false;
       return;
     }
     final micStatus = await Permission.microphone.status;
     if (!micStatus.isGranted) {
       final requested = await Permission.microphone.request();
       if (!requested.isGranted) {
+        _continuousVoiceMode = false;
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Permita o microfone para conversar com o NETWORK.')),
         );
@@ -487,14 +451,71 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         const RecordConfig(encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1),
         path: path,
       );
-      _voiceDraft = '';
       if (mounted) setState(() => _listening = true);
-      if (autoSend) await _setFloatingBubbleState('listening');
+      await _setFloatingBubbleState('listening');
     } catch (e) {
+      _continuousVoiceMode = false;
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Não foi possível iniciar o microfone: $e')),
       );
     }
+  }
+
+  Future<void> _toggleVoiceInput({bool autoSend = true}) async {
+    if (_running) return;
+    if (_listening) {
+      String? recordedPath;
+      try {
+        recordedPath = await _audioRecorder.stop();
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Falha ao encerrar gravação: $e')),
+        );
+      } finally {
+        if (mounted) setState(() => _listening = false);
+      }
+      if (recordedPath == null || recordedPath.isEmpty) {
+        if (_continuousVoiceMode && mounted) await _startVoiceCapture();
+        return;
+      }
+      final audio = File(recordedPath);
+      try {
+        if (!await audio.exists() || await audio.length() < 512) {
+          throw StateError('Áudio vazio. Tente falar novamente.');
+        }
+        if (mounted) setState(() => _activity = 'TRANSCRIBINDO SUA FALA');
+        final transcript = await _voiceApi.transcribe(audio);
+        if (transcript.trim().isEmpty) {
+          throw StateError('Não identifiquei fala no áudio. Tente novamente.');
+        }
+        _voiceDraft = transcript.trim();
+        _composer.text = _voiceDraft;
+        await _setFloatingBubbleState('working');
+        await _send(speakResponse: true, promptOverride: _voiceDraft);
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Voz: $e')),
+        );
+      } finally {
+        try { await audio.delete(); } catch (_) {}
+        if (_continuousVoiceMode && mounted && !_running) {
+          await _startVoiceCapture();
+        }
+      }
+      return;
+    }
+    _continuousVoiceMode = true;
+    await _startVoiceCapture();
+  }
+
+  Future<void> _endVoiceConversation() async {
+    _continuousVoiceMode = false;
+    if (_listening) {
+      try { await _audioRecorder.stop(); } catch (_) {}
+      if (mounted) setState(() => _listening = false);
+    }
+    await _voicePlayer.stop();
+    await _setFloatingBubbleState('idle');
   }
 
   List<String> _speechChunks(String text, {int maxLength = 320}) {
@@ -1186,7 +1207,8 @@ Future<void> _deleteConversation(String id) async {
             decoration: const InputDecoration(hintText: 'Faça qualquer coisa', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, fillColor: Colors.transparent, contentPadding: EdgeInsets.fromLTRB(13, 12, 13, 6))),
           Padding(padding: const EdgeInsets.fromLTRB(7, 0, 7, 6), child: Row(children: [
             _composerAction(Icons.add, 'Adicionar anexo', _running ? null : _pickFiles),
-            _composerAction(_listening ? Icons.mic : Icons.mic_none, _listening ? 'Parar ditado' : 'Ditado em português', _running ? null : _toggleVoiceInput),
+            _composerAction(_listening ? Icons.mic : Icons.mic_none, _listening ? 'Enviar fala' : 'Conversa por voz', _running ? null : _toggleVoiceInput),
+            if (_continuousVoiceMode) _composerAction(Icons.close, 'Encerrar conversa por voz', _endVoiceConversation),
             const Spacer(),
             SizedBox(width: 30, height: 30, child: FilledButton(
               onPressed: _running ? _stopAgent : _send,
