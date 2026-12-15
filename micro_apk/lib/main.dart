@@ -633,8 +633,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _voskService?.stop();
     _voskPartialSubscription?.cancel();
     _voskResultSubscription?.cancel();
-    _voiceTts?.free();
     _voskService?.dispose();
+    _luaNovaTts.dispose();
     _voskRecognizer?.dispose();
     _voskModel?.dispose();
     _voicePlayer.dispose();
