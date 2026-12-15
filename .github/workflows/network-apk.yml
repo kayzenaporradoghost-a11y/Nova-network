@@ -153,13 +153,13 @@ jobs:
               source = path.read_text(encoding="utf-8")
               updated, count = re.subn(
                   r"(?m)^(\s*(?:compileSdkVersion|compileSdk)\s*(?:=\s*)?).*$",
-                  r"\g<1>36",
+                  r"\g<1>37",
                   source,
               )
               if count:
                   path.write_text(updated, encoding="utf-8")
                   patched.append(str(path))
-              elif re.search(r"(?m)^\s*(?:compileSdkVersion|compileSdk)\s*=?\s*36\s*$", source):
+              elif re.search(r"(?m)^\s*(?:compileSdkVersion|compileSdk)\s*=?\s*37\s*$", source):
                   patched.append(str(path))
           if len(patched) != len(candidates):
               raise SystemExit("Could not safely patch compileSdk in every file_picker Android Gradle file.")
