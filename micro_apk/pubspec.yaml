@@ -21,7 +21,6 @@ dependencies:
   crypto: ^3.0.6
   url_launcher: ^6.3.1
   permission_handler: ^13.0.0
-  llama_flutter_android: ^0.2.6
   audioplayers: ^6.5.1
   record: ^6.1.2
   google_mlkit_text_recognition: ^0.15.0
