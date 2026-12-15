@@ -209,6 +209,39 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
+    private fun prepareBundledLocalModel(assetPath: String, fileName: String): String {
+        if (assetPath != "flutter_assets/assets/bundle/Qwen3.5-2B-Q4_K_M.gguf" ||
+            fileName != "Qwen3.5-2B-Q4_K_M.gguf") {
+            throw IllegalArgumentException("Modelo local não autorizado.")
+        }
+        val directory = File(filesDir, "models")
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw java.io.IOException("Não foi possível criar a pasta privada do modelo.")
+        }
+        val target = File(directory, fileName)
+        if (target.exists() && target.length() > 1_000_000_000L) return target.absolutePath
+        val temporary = File(directory, "$fileName.part")
+        assets.open(assetPath).use { input ->
+            temporary.outputStream().buffered(1024 * 1024).use { output ->
+                input.copyTo(output, 1024 * 1024)
+                output.flush()
+            }
+        }
+        if (temporary.length() < 1_000_000_000L) {
+            temporary.delete()
+            throw java.io.IOException("O GGUF empacotado está incompleto.")
+        }
+        if (target.exists() && !target.delete()) {
+            temporary.delete()
+            throw java.io.IOException("Não foi possível substituir o modelo local.")
+        }
+        if (!temporary.renameTo(target)) {
+            temporary.copyTo(target, overwrite = true)
+            temporary.delete()
+        }
+        return target.absolutePath
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "micro/screen_events").setStreamHandler(
@@ -241,6 +274,15 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
             when (call.method) {
+                "local_ai_prepare_model" -> {
+                    try {
+                        val assetPath = call.argument<String>("assetPath") ?: ""
+                        val fileName = call.argument<String>("fileName") ?: ""
+                        result.success(prepareBundledLocalModel(assetPath, fileName))
+                    } catch (error: Exception) {
+                        result.error("LOCAL_MODEL", error.message ?: "Falha ao preparar o modelo local.", null)
+                    }
+                }
                 "agent_keep_alive_start" -> {
                     val serviceIntent = Intent(this, MicroRuntimeService::class.java).setAction(MicroRuntimeService.ACTION_AGENT_START)
                     try {
