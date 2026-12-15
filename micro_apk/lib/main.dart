@@ -244,7 +244,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   void _handleVoiceCommand(dynamic event) {
-    if (event == 'toggle' && mounted) _toggleVoiceInput(autoSend: true);
+    if (event == 'toggle' && mounted) _toggleVoiceInput();
   }
 
   Future<void> _setFloatingBubbleState(String state) async {
@@ -461,7 +461,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
   }
 
-  Future<void> _toggleVoiceInput({bool autoSend = true}) async {
+  Future<void> _toggleVoiceInput() async {
     if (_running) return;
     if (_listening) {
       String? recordedPath;
