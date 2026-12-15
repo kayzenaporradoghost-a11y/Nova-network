@@ -403,6 +403,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         openAppFeature: _openFeature,
       );
       if (mounted) setState(() => _messages.last['content'] = result);
+      await _speakIfEnabled(result);
     } catch (error) {
       if (mounted) setState(() {
         final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
@@ -684,6 +685,13 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     await _persist();
   }
 
+  Future<void> _speakIfEnabled(String response) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('network_auto_speech_v1') ?? true) {
+      await _speakNetworkText(response);
+    }
+  }
+
   Future<void> _send({bool speakResponse = false, String? promptOverride}) async {
     final prompt = (promptOverride ?? _composer.text).trim();
     if (prompt.isEmpty && _attachments.isEmpty) return;
@@ -761,10 +769,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         openAppFeature: _openFeature,
       );
       if (mounted) setState(() => _messages.last['content'] = result);
-      final speechPrefs = await SharedPreferences.getInstance();
-      if (speechPrefs.getBool('network_auto_speech_v1') ?? true) {
-        await _speakNetworkText(result);
-      }
+      await _speakIfEnabled(result);
     } catch (error) {
       if (mounted) setState(() {
         final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
