@@ -112,7 +112,7 @@ jobs:
 
       - name: Prepare Android project scaffolding
         working-directory: micro_apk
-        run: flutter create --platforms=android --project-name micro_apk .
+        run: flutter create --platforms=android --project-name micro_apk --no-pub .
 
       - name: Analyze and test Flutter application
         working-directory: micro_apk
