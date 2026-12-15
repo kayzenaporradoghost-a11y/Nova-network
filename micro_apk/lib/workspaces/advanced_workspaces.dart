@@ -142,29 +142,103 @@ class _AndroidControlWorkspaceState extends State<AndroidControlWorkspace>{
   ]));
 }
 
-class AiConfigurationWorkspace extends StatefulWidget { const AiConfigurationWorkspace({super.key,required this.ai}); final BlackChatService ai; @override State<AiConfigurationWorkspace> createState()=>_AiConfigurationWorkspaceState(); }
-class _AiConfigurationWorkspaceState extends State<AiConfigurationWorkspace>{
-  final _endpoint=TextEditingController(),_model=TextEditingController(),_token=TextEditingController(),_prompt=TextEditingController();
-  bool _loading=true,_saving=false,_showToken=false;
-  @override void initState(){super.initState();_load();}
-  Future<void> _load()async{_endpoint.text=await widget.ai.endpoint;_model.text=await widget.ai.model;_token.text=await widget.ai.apiKey;_prompt.text=await widget.ai.systemPrompt;if(mounted)setState(()=>_loading=false);}
-  Future<void> _save()async{setState(()=>_saving=true);try{await widget.ai.saveConfig(apiKey:_token.text,endpoint:_endpoint.text,modelName:_model.text,prompt:_prompt.text);if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Configuração da IA salva no armazenamento seguro.')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Falha ao salvar: '+e.toString())));}finally{if(mounted)setState(()=>_saving=false);}}
-  @override void dispose(){_endpoint.dispose();_model.dispose();_token.dispose();_prompt.dispose();super.dispose();}
-  @override Widget build(BuildContext context)=>_WorkspacePage(title:'Configuração da IA',description:'Configure o provedor e o modelo usados pelo agente. O NETWORK mantém a inferência no endpoint escolhido e não encaminha suas conversas automaticamente para serviços terceiros.',child:_loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(16),children:[
-    TextField(controller:_endpoint,onChanged:(_)=>setState((){}),keyboardType:TextInputType.url,decoration:const InputDecoration(labelText:'Endpoint HTTPS',hintText:'https://api.exemplo.com/v1')),
-    const SizedBox(height:12),TextField(controller:_model,onChanged:(_)=>setState((){}),decoration:const InputDecoration(labelText:'Identificador do modelo')),
-    const SizedBox(height:12),TextField(controller:_token,obscureText:!_showToken,decoration:InputDecoration(labelText:'API key / token',suffixIcon:IconButton(onPressed:()=>setState(()=>_showToken=!_showToken),icon:Icon(_showToken?Icons.visibility_off:Icons.visibility)))),
+class AiConfigurationWorkspace extends StatefulWidget {
+  const AiConfigurationWorkspace({super.key, required this.ai});
+  final BlackChatService ai;
+  @override
+  State<AiConfigurationWorkspace> createState() => _AiConfigurationWorkspaceState();
+}
 
-    const SizedBox(height:18),const Text('ROTEAMENTO DO MODELO',style:TextStyle(fontSize:12,fontWeight:FontWeight.bold,letterSpacing:1.1)),
-    const SizedBox(height:6),const Text('Somente o endpoint e o modelo configurados recebem solicitações. Em caso de falha, o NETWORK informa o erro em vez de transferir seu histórico para outro provedor.',style:TextStyle(fontSize:10,color:_muted,height:1.5)),
-    if(_endpoint.text.contains('ai-gateway.kilo.ai') && _model.text.startsWith('nvidia/')) ...[
-      const SizedBox(height:10),
-      Container(padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:Colors.orange.withValues(alpha:.08),border:Border.all(color:Colors.orange.withValues(alpha:.35)),borderRadius:BorderRadius.circular(8)),child:const Text('AVISO DE PRIVACIDADE: o modelo NVIDIA gratuito do Kilo é classificado como endpoint de teste. Não envie dados pessoais, senhas, tokens, documentos privados ou informações confidenciais por essa configuração.',style:TextStyle(fontSize:10,color:Colors.orangeAccent,height:1.5))),
-    ],
-    const SizedBox(height:12),TextField(controller:_prompt,minLines:7,maxLines:14,decoration:const InputDecoration(labelText:'Instruções principais da IA',alignLabelWithHint:true)),
-    const SizedBox(height:16),FilledButton.icon(onPressed:_saving?null:_save,icon:const Icon(Icons.save_outlined),label:Text(_saving?'SALVANDO…':'SALVAR CONFIGURAÇÃO')),
-    const SizedBox(height:10),const Text('O endpoint precisa usar HTTPS. Deixe a chave vazia somente se o provedor não exigir autenticação.',style:TextStyle(fontSize:10,color:_muted,height:1.5)),
-  ]));
+class _AiConfigurationWorkspaceState extends State<AiConfigurationWorkspace> {
+  final _prompt = TextEditingController();
+  bool _loading = true, _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    _prompt.text = await widget.ai.systemPrompt;
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      await widget.ai.saveConfig(
+        apiKey: '',
+        endpoint: BlackChatService.localEndpoint,
+        modelName: BlackChatService.defaultModel,
+        prompt: _prompt.text,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Instruções salvas. O Qwen3.5 continua local.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Falha ao salvar: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _prompt.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _WorkspacePage(
+    title: 'IA local · Qwen3.5',
+    description: 'O modelo é executado no próprio Android. Nenhum provedor externo recebe as conversas do agente.',
+    child: _loading
+      ? const Center(child: CircularProgressIndicator())
+      : ListView(padding: const EdgeInsets.all(16), children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: _panel,
+              border: Border.all(color: _line),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
+              Text('QWEN3.5-2B · Q4_K_M', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+              SizedBox(height: 8),
+              Text('Modelo original da Alibaba · GGUF empacotado no APK', style: TextStyle(fontSize: 11, color: _muted)),
+              SizedBox(height: 5),
+              Text('Motor: llama.cpp · CPU ARM64 · 4 threads · contexto 2048', style: TextStyle(fontSize: 10, color: _muted)),
+              SizedBox(height: 5),
+              Text('Idioma padrão: português brasileiro', style: TextStyle(fontSize: 10, color: _muted)),
+              SizedBox(height: 5),
+              Text('Sem chave, endpoint ou API externa de inferência.', style: TextStyle(fontSize: 10, color: _muted)),
+            ]),
+          ),
+          const SizedBox(height: 18),
+          TextField(
+            controller: _prompt,
+            minLines: 7,
+            maxLines: 14,
+            decoration: const InputDecoration(
+              labelText: 'Instruções adicionais do agente',
+              alignLabelWithHint: true,
+            ),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _saving ? null : _save,
+            icon: const Icon(Icons.save_outlined),
+            label: Text(_saving ? 'SALVANDO…' : 'SALVAR INSTRUÇÕES'),
+          ),
+        ]),
+  );
 }
 
 class LocalTerminalWorkspace extends StatefulWidget { const LocalTerminalWorkspace({super.key}); @override State<LocalTerminalWorkspace> createState()=>_LocalTerminalWorkspaceState(); }
