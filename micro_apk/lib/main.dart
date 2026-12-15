@@ -602,7 +602,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       if (sentence.length > maxLength) {
         if (current.isNotEmpty) { chunks.add(current); current = ''; }
         for (var start = 0; start < sentence.length; start += maxLength) {
-          chunks.add(sentence.substring(start, (start + maxLength).clamp(0, sentence.length)));
+          chunks.add(sentence.substring(start, (start + maxLength).clamp(0, sentence.length).toInt()));
         }
         continue;
       }
