@@ -9,8 +9,8 @@ import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:vosk_flutter_service/vosk_flutter_service.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'design/void_design_system.dart';
@@ -18,7 +18,7 @@ import 'core/network_runtime.dart';
 import 'core/agent_orchestrator.dart';
 import 'core/agent_performance.dart';
 import 'workspaces/advanced_workspaces.dart';
-import 'core/lua_nova_tts.dart';
+import 'core/network_voice_api.dart';
 
 void main() => runApp(const NetworkApplication());
 
@@ -59,23 +59,18 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   String _activity = 'SISTEMA PRONTO';
   final List<Map<String, dynamic>> _toolActivities = [];
   final TextEditingController _composer = TextEditingController();
-  VoskFlutterPlugin? _vosk;
-  Model? _voskModel;
-  Recognizer? _voskRecognizer;
-  SpeechService? _voskService;
-  StreamSubscription<String>? _voskPartialSubscription;
-  StreamSubscription<String>? _voskResultSubscription;
+  final AudioRecorder _audioRecorder = AudioRecorder();
+  final NetworkVoiceApi _voiceApi = NetworkVoiceApi();
   final AudioPlayer _voicePlayer = AudioPlayer();
-  final LuaNovaTts _luaNovaTts = LuaNovaTts();
-  Future<void>? _luaNovaLoading;
-  bool _speechReady = false, _listening = false;
+  bool _listening = false;
   bool _autoSendVoice = false;
-  Future<bool>? _speechInitialization;
-  Timer? _voiceAutoSendTimer;
   String _voiceDraft = '';
-  String _voiceCommitted = '';
   String? _queuedVoicePrompt;
-  int _voiceSessionId = 0;
+  String? _recordingPath;
+  String _speechBuffer = '';
+  Future<void> _speechQueue = Future<void>.value();
+  bool _speechQueueEnabled = false;
+  bool _speechQueueFailed = false;
   StreamSubscription<dynamic>? _voiceCommandSubscription;
   final ScrollController _chatScroll = ScrollController();
   final List<Map<String, dynamic>> _messages = [];
@@ -430,192 +425,159 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
   }
 
-  String _voskText(String raw, String key) {
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map) return (decoded[key] ?? '').toString().trim();
-    } catch (_) {}
-    return raw.trim();
-  }
-
-  Future<bool> _ensureSpeechInitialized() async {
-    if (_speechReady && _voskService != null) return true;
-    _speechInitialization ??= () async {
-      final vosk = _vosk ??= VoskFlutterPlugin.instance();
-      const modelUrl = 'https://alphacephei.com/vosk/models/vosk-model-small-pt-0.3.zip';
-      final loader = ModelLoader();
-      final modelPath = await loader.loadFromNetwork(modelUrl);
-      _voskModel ??= await vosk.createModel(modelPath);
-      _voskRecognizer ??= await vosk.createRecognizer(
-        model: _voskModel!,
-        sampleRate: 16000,
-      );
-      _voskService ??= await vosk.initSpeechService(_voskRecognizer!);
-      await _voskPartialSubscription?.cancel();
-      await _voskResultSubscription?.cancel();
-      _voskPartialSubscription = _voskService!.onPartial().listen((raw) {
-        if (!mounted) return;
-        final partial = _voskText(raw, 'partial');
-        if (partial.isEmpty) return;
-        _voiceDraft = [_voiceCommitted, partial].where((part) => part.isNotEmpty).join(' ').trim();
-        setState(() {
-          _composer.value = TextEditingValue(
-            text: _voiceDraft,
-            selection: TextSelection.collapsed(offset: partial.length),
-          );
-        });
-      });
-      _voskResultSubscription = _voskService!.onResult().listen((raw) {
-        if (!mounted) return;
-        final result = _voskText(raw, 'text');
-        if (result.isEmpty) return;
-        _voiceCommitted = [_voiceCommitted, result].where((part) => part.isNotEmpty).join(' ').trim();
-        _voiceDraft = _voiceCommitted;
-        setState(() {
-          _composer.value = TextEditingValue(
-            text: _voiceDraft,
-            selection: TextSelection.collapsed(offset: _voiceDraft.length),
-          );
-        });
-      });
-      _speechReady = true;
-      return true;
-    }();
-    try {
-      final ready = await _speechInitialization!;
-      if (!ready) _speechInitialization = null;
-      return ready;
-    } catch (_) {
-      _speechReady = false;
-      _speechInitialization = null;
-      rethrow;
-    }
-  }
-
-  Future<void> _toggleVoiceInput({bool autoSend = false}) async {
+  Future<void> _toggleVoiceInput({bool autoSend = true}) async {
     if (_listening) {
-      final shouldAutoSend = _autoSendVoice && autoSend;
-      await _voskService?.stop();
-      if (mounted) setState(() => _listening = false);
-      if (shouldAutoSend) _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 500));
+      String? recordedPath;
+      try {
+        recordedPath = await _audioRecorder.stop();
+      } finally {
+        if (mounted) setState(() => _listening = false);
+      }
+      if (recordedPath == null || recordedPath.isEmpty) return;
+      final audio = File(recordedPath);
+      if (!await audio.exists() || await audio.length() < 512) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Não foi possível capturar o áudio.')),
+        );
+        return;
+      }
+      try {
+        if (mounted) setState(() => _activity = 'TRANSCRIBINDO SUA FALA');
+        final transcript = await _voiceApi.transcribe(audio);
+        if (transcript.trim().isEmpty) {
+          if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Não identifiquei fala no áudio. Tente novamente.')),
+          );
+          return;
+        }
+        _voiceDraft = transcript.trim();
+        _composer.text = _voiceDraft;
+        await _setFloatingBubbleState('working');
+        await _send(speakResponse: true, promptOverride: _voiceDraft);
+        await _setFloatingBubbleState('idle');
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Reconhecimento de voz: $e')),
+        );
+      } finally {
+        try { await audio.delete(); } catch (_) {}
+      }
       return;
     }
 
-    // Revalida a permissão a cada acionamento: o usuário pode ter revogado
-    // o microfone nas configurações depois da instalação.
+    final configured = await _voiceApi.isConfigured;
+    if (!configured) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Configure as APIs Deepgram e ElevenLabs em Configurações > Voz.')),
+      );
+      return;
+    }
     final micStatus = await Permission.microphone.status;
     if (!micStatus.isGranted) {
       final requested = await Permission.microphone.request();
       if (!requested.isGranted) {
-        _autoSendVoice = false;
-        await _setFloatingBubbleState('error');
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(requested.isPermanentlyDenied
-            ? 'Microfone bloqueado. Ative a permissão do NETWORK nas configurações do Android.'
-            : 'Permita o microfone para falar com o NETWORK.')),
+          const SnackBar(content: Text('Permita o microfone para conversar com o NETWORK.')),
         );
         return;
       }
     }
-
-    _voiceAutoSendTimer?.cancel();
-    _voiceSessionId++;
-    _voiceDraft = '';
-    _voiceCommitted = '';
-    _composer.clear();
-    _autoSendVoice = autoSend;
     try {
-      // Inicia sem parada preventiva: o clique na bolinha deve começar a ouvir
-      // imediatamente. A inicialização já é antecipada no primeiro acesso.
-      if (mounted) setState(() => _listening = true);
-      if (!await _ensureSpeechInitialized()) {
-        if (mounted) setState(() => _listening = false);
-        _autoSendVoice = false;
-        await _setFloatingBubbleState('error');
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Reconhecimento de voz indisponível. Verifique o microfone e o serviço de voz do Android.')),
-        );
-        return;
-      }
-      final sessionId = _voiceSessionId;
-      if (sessionId != _voiceSessionId) return;
-      final started = await _voskService!.start();
-      if (started != true) throw StateError('Vosk não iniciou a captura do microfone.');
-
+      final temp = await getTemporaryDirectory();
+      final path = '${temp.path}/network_voice_${DateTime.now().microsecondsSinceEpoch}.wav';
+      await _audioRecorder.start(
+        const RecordConfig(encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1),
+        path: path,
+      );
+      _recordingPath = path;
+      _autoSendVoice = autoSend;
+      _voiceDraft = '';
       if (mounted) setState(() => _listening = true);
       if (autoSend) await _setFloatingBubbleState('listening');
     } catch (e) {
-      _speechReady = false;
-      _speechInitialization = null;
-      _autoSendVoice = false;
-      await _setFloatingBubbleState('error');
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Voz: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Não foi possível iniciar o microfone: $e')),
+      );
     }
   }
 
-  void _scheduleVoiceAutoSend({Duration delay = const Duration(milliseconds: 300)}) {
-    if (!_autoSendVoice || _voiceDraft.trim().isEmpty) return;
-    _voiceAutoSendTimer?.cancel();
-    final sessionId = _voiceSessionId;
-    _voiceAutoSendTimer = Timer(delay, () async {
-      if (!mounted || !_autoSendVoice || sessionId != _voiceSessionId) return;
-      final transcript = _voiceDraft.trim();
-      if (transcript.isEmpty) return;
-      _autoSendVoice = false;
-      _voiceDraft = '';
-      _composer.clear();
-      await _setFloatingBubbleState('working');
-      // Usa uma cópia imutável da fala atual; nunca relê o texto antigo do campo.
-      await _send(speakResponse: true, promptOverride: transcript);
-      await _setFloatingBubbleState('idle');
-    });
-  }
-
-  List<String> _speechChunks(String text, {int maxLength = 280}) {
-    final sentences = text
-        .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
-        .replaceAll(RegExp(r'[#*_>`]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim()
-        .split(RegExp(r'(?<=[.!?])\s+'));
+  List<String> _speechChunks(String text, {int maxLength = 320}) {
+    final clean = text
+        .replaceAll(RegExp(r'```[\\s\\S]*?```'), ' ')
+        .replaceAll(RegExp(r'[#*_>`\\[\\]]'), ' ')
+        .replaceAll(RegExp(r'\\s+'), ' ')
+        .trim();
     final chunks = <String>[];
     var current = '';
-    for (final sentence in sentences) {
+    for (final sentence in clean.split(RegExp(r'(?<=[.!?])\\s+|(?<=,)\\s+'))) {
       if (sentence.isEmpty) continue;
-      if (sentence.length > maxLength) {
-        if (current.isNotEmpty) { chunks.add(current); current = ''; }
-        for (var start = 0; start < sentence.length; start += maxLength) {
-          chunks.add(sentence.substring(start, (start + maxLength).clamp(0, sentence.length).toInt()));
-        }
-        continue;
-      }
       if (current.isNotEmpty && current.length + sentence.length + 1 > maxLength) {
         chunks.add(current);
         current = sentence;
       } else {
         current = current.isEmpty ? sentence : '$current $sentence';
       }
+      if (current.length >= maxLength) {
+        chunks.add(current);
+        current = '';
+      }
     }
     if (current.isNotEmpty) chunks.add(current);
     return chunks;
   }
 
+  void _enqueueSpeech(String text) {
+    final value = text.trim();
+    if (value.isEmpty || !_speechQueueEnabled) return;
+    _speechQueue = _speechQueue.then((_) async {
+      if (!_speechQueueEnabled || _speechQueueFailed) return;
+      final bytes = await _voiceApi.synthesize(value);
+      if (!_speechQueueEnabled || !mounted) return;
+      await _voicePlayer.stop();
+      final completed = _voicePlayer.onPlayerComplete.first;
+      await _voicePlayer.play(BytesSource(bytes, mimeType: 'audio/mpeg'));
+      await completed;
+    }).catchError((Object error) {
+      _speechQueueFailed = true;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Voz da API: $error')),
+        );
+      }
+    });
+  }
+
+  void _appendStreamingSpeech(String chunk) {
+    if (!_speechQueueEnabled || chunk.isEmpty) return;
+    _speechBuffer += chunk;
+    final parts = _speechBuffer.split(RegExp(r'(?<=[.!?])\\s+|\\n+'));
+    if (parts.length <= 1) return;
+    _speechBuffer = parts.removeLast();
+    for (final part in parts) {
+      final clean = part.trim();
+      if (clean.length >= 2) _enqueueSpeech(clean);
+    }
+  }
+
+  Future<void> _finishStreamingSpeech() async {
+    if (!_speechQueueEnabled) return;
+    final rest = _speechBuffer.trim();
+    _speechBuffer = '';
+    if (rest.isNotEmpty) _enqueueSpeech(rest);
+    await _speechQueue;
+    _speechQueueEnabled = false;
+  }
+
   Future<void> _speakNetworkText(String text) async {
     final chunks = _speechChunks(text);
-    if (chunks.isEmpty) return;
-    try {
-      _luaNovaLoading ??= _luaNovaTts.initialize();
-      await _luaNovaLoading;
-      final temp = await getTemporaryDirectory();
-      final wav = '${temp.path}/network_lua_nova_reply.wav';
-      for (final chunk in chunks) {
-        await _luaNovaTts.synthesizeToWav(chunk, wav);
-        await _voicePlayer.stop();
-        final completed = _voicePlayer.onPlayerComplete.first;
-        await _voicePlayer.play(DeviceFileSource(wav));
-        await completed;
-      }
-    } catch (_) {}
+    if (chunks.isEmpty || !await _voiceApi.isConfigured) return;
+    _speechQueueEnabled = true;
+    _speechQueueFailed = false;
+    _speechQueue = Future<void>.value();
+    for (final chunk in chunks) {
+      _enqueueSpeech(chunk);
+    }
+    await _finishStreamingSpeech();
   }
 
   Future<void> _persist() async {
@@ -639,14 +601,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _voiceCommandSubscription?.cancel();
-    _voiceAutoSendTimer?.cancel();
-    _voskService?.stop();
-    _voskPartialSubscription?.cancel();
-    _voskResultSubscription?.cancel();
-    _voskService?.dispose();
-    _luaNovaTts.dispose();
-    _voskRecognizer?.dispose();
-    _voskModel?.dispose();
+    _audioRecorder.dispose();
     _voicePlayer.dispose();
     _composer.dispose();
     _chatScroll.dispose();
@@ -678,6 +633,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       if (promptOverride != null) _queuedVoicePrompt = prompt;
       return;
     }
+    final prefs = await SharedPreferences.getInstance();
+    final shouldSpeak = speakResponse || (prefs.getBool('network_auto_speech_v1') ?? true);
+    _speechQueueEnabled = shouldSpeak && await _voiceApi.isConfigured;
+    _speechQueueFailed = false;
+    _speechBuffer = '';
+    _speechQueue = Future<void>.value();
     final files = List<PlatformFile>.from(_attachments);
     // Keep the prompt context bounded: resending the entire chat on every tool turn
     // makes inference progressively slower as the conversation grows.
@@ -733,6 +694,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
+          _appendStreamingSpeech(chunk);
           if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
           if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
@@ -748,8 +710,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         openAppFeature: _openFeature,
       );
       if (mounted) setState(() => _messages.last['content'] = result);
-      await _speakIfEnabled(result);
+      await _finishStreamingSpeech();
     } catch (error) {
+      await _finishStreamingSpeech();
       if (mounted) setState(() {
         final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
         final failure = 'FALHA NA EXECUÇÃO\\n\\n$error';
@@ -1689,6 +1652,7 @@ class SettingsWorkspace extends StatefulWidget {
 class _SettingsWorkspaceState extends State<SettingsWorkspace> {
   late final TextEditingController _appName = TextEditingController(text: 'NET work');
   bool _loading = true, _saving = false, _multiWindowEnabled = false, _floatingBubbleEnabled = true, _screenReadingEnabled = true, _autoSpeechEnabled = true;
+  final NetworkVoiceApi _voiceApi = NetworkVoiceApi();
   static const _autoSpeechKey = 'network_auto_speech_v1';
   static const _appearanceKey = 'network_void_appearance_v1';
   static const _multiWindowKey = 'network_multi_window_mode_v1';
@@ -1727,6 +1691,43 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       'motion': VoidDesignSystem.motion.value,
     }));
   }
+  Future<void> _configureVoiceApis() async {
+    final current = await _voiceApi.readConfig();
+    final deepgram = TextEditingController(text: current['deepgram']);
+    final eleven = TextEditingController(text: current['elevenlabs']);
+    final voiceId = TextEditingController(text: current['voiceId']);
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('APIs de voz do NETWORK'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: deepgram, obscureText: true, decoration: const InputDecoration(labelText: 'Chave Deepgram', hintText: 'API key')),
+          const SizedBox(height: 10),
+          TextField(controller: eleven, obscureText: true, decoration: const InputDecoration(labelText: 'Chave ElevenLabs', hintText: 'API key')),
+          const SizedBox(height: 10),
+          TextField(controller: voiceId, decoration: const InputDecoration(labelText: 'ID da voz ElevenLabs')),
+          const SizedBox(height: 8),
+          const Text('Deepgram transcreve sua fala em português. ElevenLabs fala as respostas. O Kilo continua sendo o cérebro do NETWORK.', style: TextStyle(fontSize: 10)),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCELAR')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('SALVAR')),
+        ],
+      ),
+    );
+    if (accepted == true) {
+      try {
+        await _voiceApi.saveConfig(deepgramKey: deepgram.text, elevenLabsKey: eleven.text, voiceId: voiceId.text);
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('APIs de voz salvas com segurança.')));
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Configuração de voz: $e')));
+      }
+    }
+    deepgram.dispose();
+    eleven.dispose();
+    voiceId.dispose();
+  }
+
   Future<void> _setMultiWindowEnabled(bool enabled) async {
     setState(() => _multiWindowEnabled = enabled);
     final prefs = await SharedPreferences.getInstance();
@@ -1868,6 +1869,12 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
             if (mounted) setState(() => _autoSpeechEnabled = value);
           },
         ),
+        const SizedBox(height: 8),
+        SizedBox(width: double.infinity, child: OutlinedButton.icon(
+          onPressed: _configureVoiceApis,
+          icon: const Icon(Icons.tune, size: 16),
+          label: const Text('CONFIGURAR APIs DE VOZ'),
+        )),
       ])),
       const Divider(height: 1),
       Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
