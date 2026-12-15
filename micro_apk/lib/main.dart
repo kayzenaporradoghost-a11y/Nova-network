@@ -63,10 +63,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   final NetworkVoiceApi _voiceApi = NetworkVoiceApi();
   final AudioPlayer _voicePlayer = AudioPlayer();
   bool _listening = false;
-  bool _autoSendVoice = false;
   String _voiceDraft = '';
   String? _queuedVoicePrompt;
-  String? _recordingPath;
   String _speechBuffer = '';
   Future<void> _speechQueue = Future<void>.value();
   bool _speechQueueEnabled = false;
@@ -489,8 +487,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         const RecordConfig(encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1),
         path: path,
       );
-      _recordingPath = path;
-      _autoSendVoice = autoSend;
       _voiceDraft = '';
       if (mounted) setState(() => _listening = true);
       if (autoSend) await _setFloatingBubbleState('listening');
@@ -503,13 +499,13 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   List<String> _speechChunks(String text, {int maxLength = 320}) {
     final clean = text
-        .replaceAll(RegExp(r'```[\\s\\S]*?```'), ' ')
-        .replaceAll(RegExp(r'[#*_>`\\[\\]]'), ' ')
-        .replaceAll(RegExp(r'\\s+'), ' ')
+        .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
+        .replaceAll(RegExp(r'[#*_>`\[\]]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     final chunks = <String>[];
     var current = '';
-    for (final sentence in clean.split(RegExp(r'(?<=[.!?])\\s+|(?<=,)\\s+'))) {
+    for (final sentence in clean.split(RegExp(r'(?<=[.!?])\s+|(?<=,)\s+'))) {
       if (sentence.isEmpty) continue;
       if (current.isNotEmpty && current.length + sentence.length + 1 > maxLength) {
         chunks.add(current);
@@ -550,7 +546,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   void _appendStreamingSpeech(String chunk) {
     if (!_speechQueueEnabled || chunk.isEmpty) return;
     _speechBuffer += chunk;
-    final parts = _speechBuffer.split(RegExp(r'(?<=[.!?])\\s+|\\n+'));
+    final parts = _speechBuffer.split(RegExp(r'(?<=[.!?])\s+|\n+'));
     if (parts.length <= 1) return;
     _speechBuffer = parts.removeLast();
     for (final part in parts) {
