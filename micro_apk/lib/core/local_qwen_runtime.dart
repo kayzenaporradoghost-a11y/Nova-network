@@ -92,6 +92,11 @@ class LocalQwenRuntime {
         final content = raw['content']?.toString() ?? '';
         if (role == 'system' || role == 'user' || role == 'assistant') {
           if (content.isNotEmpty) chat.add(ChatMessage(role: role, content: content));
+        } else if (role == 'assistant' && raw['tool_calls'] is List) {
+          chat.add(ChatMessage(
+            role: 'assistant',
+            content: 'Ferramentas solicitadas anteriormente: ${jsonEncode(raw['tool_calls'])}',
+          ));
         } else if (role == 'tool') {
           chat.add(ChatMessage(
             role: 'user',
@@ -126,6 +131,7 @@ Não diga que executou uma ação antes de receber o resultado real da ferrament
       final output = StringBuffer();
       await for (final token in _controller.generateChat(
         messages: chat,
+        template: 'chatml',
         maxTokens: 384,
         temperature: 0.65,
         topP: 0.85,
