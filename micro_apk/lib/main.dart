@@ -9,7 +9,6 @@ import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:audioplayers/audioplayers.dart';
-import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vosk_flutter/vosk_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -19,6 +18,7 @@ import 'core/network_runtime.dart';
 import 'core/agent_orchestrator.dart';
 import 'core/agent_performance.dart';
 import 'workspaces/advanced_workspaces.dart';
+import 'core/lua_nova_tts.dart';
 
 void main() => runApp(const NetworkApplication());
 
@@ -66,8 +66,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   StreamSubscription<String>? _voskPartialSubscription;
   StreamSubscription<String>? _voskResultSubscription;
   final AudioPlayer _voicePlayer = AudioPlayer();
-  sherpa.OfflineTts? _voiceTts;
-  Future<void>? _voiceTtsLoading;
+  final LuaNovaTts _luaNovaTts = LuaNovaTts();
+  Future<void>? _luaNovaLoading;
   bool _speechReady = false, _listening = false;
   bool _autoSendVoice = false;
   Future<bool>? _speechInitialization;
@@ -91,7 +91,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     WidgetsBinding.instance.addObserver(this);
     _voiceCommandSubscription = const EventChannel('micro/voice_events').receiveBroadcastStream().listen(_handleVoiceCommand, onError: (_) {});
     _restoreConversation();
-    _voiceTtsLoading = _initializeVoiceModel();
     WidgetsBinding.instance.addPostFrameCallback((_) => _requestFirstLaunchPermissions());
   }
 
@@ -562,36 +561,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     });
   }
 
-  Future<void> _initializeVoiceModel() async {
-    try {
-      final support = await getApplicationSupportDirectory();
-      final voiceDir = Directory('${support.path}/network_voice');
-      final modelFile = File('${voiceDir.path}/dii_pt-BR.onnx');
-      final tokensFile = File('${voiceDir.path}/tokens.txt');
-      final espeakDir = Directory('${voiceDir.path}/espeak-ng-data');
-      if (!await modelFile.exists() || !await tokensFile.exists() || !await espeakDir.exists()) {
-        await voiceDir.create(recursive: true);
-        final manifest = jsonDecode(await rootBundle.loadString('AssetManifest.json')) as Map<String, dynamic>;
-        final paths = manifest.keys.where((path) => path.startsWith('assets/network_voice/')).toList();
-        for (final assetPath in paths) {
-          final relative = assetPath.substring('assets/network_voice/'.length);
-          final target = File('${voiceDir.path}/$relative');
-          await target.parent.create(recursive: true);
-          final data = await rootBundle.load(assetPath);
-          await target.writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), flush: false);
-        }
-      }
-      final config = sherpa.OfflineTtsConfig(
-        model: sherpa.OfflineTtsModelConfig(
-          vits: sherpa.OfflineTtsVitsModelConfig(model: modelFile.path, tokens: tokensFile.path, dataDir: espeakDir.path),
-          numThreads: 2, debug: false, provider: 'cpu',
-        ),
-        maxNumSenetences: 1,
-      );
-      _voiceTts = sherpa.OfflineTts(config);
-    } catch (_) { _voiceTts = null; }
-  }
-
   List<String> _speechChunks(String text, {int maxLength = 280}) {
     final sentences = text
         .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
@@ -625,15 +594,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     final chunks = _speechChunks(text);
     if (chunks.isEmpty) return;
     try {
-      _voiceTtsLoading ??= _initializeVoiceModel();
-      await _voiceTtsLoading;
-      final tts = _voiceTts;
-      if (tts == null) return;
+      _luaNovaLoading ??= _luaNovaTts.initialize();
+      await _luaNovaLoading;
       final temp = await getTemporaryDirectory();
-      final wav = '${temp.path}/network_voice_reply.wav';
+      final wav = '${temp.path}/network_lua_nova_reply.wav';
       for (final chunk in chunks) {
-        final audio = tts.generate(text: chunk, sid: 0, speed: 1.08);
-        sherpa.writeWave(filename: wav, samples: audio.samples, sampleRate: audio.sampleRate);
+        await _luaNovaTts.synthesizeToWav(chunk, wav);
         await _voicePlayer.stop();
         final completed = _voicePlayer.onPlayerComplete.first;
         await _voicePlayer.play(DeviceFileSource(wav));
