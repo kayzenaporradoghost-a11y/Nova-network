@@ -73,6 +73,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   Future<bool>? _speechInitialization;
   Timer? _voiceAutoSendTimer;
   String _voiceDraft = '';
+  String _voiceCommitted = '';
   String? _queuedVoicePrompt;
   int _voiceSessionId = 0;
   StreamSubscription<dynamic>? _voiceCommandSubscription;
@@ -447,10 +448,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         if (!mounted) return;
         final partial = _voskText(raw, 'partial');
         if (partial.isEmpty) return;
-        _voiceDraft = partial;
+        _voiceDraft = [_voiceCommitted, partial].where((part) => part.isNotEmpty).join(' ').trim();
         setState(() {
           _composer.value = TextEditingValue(
-            text: partial,
+            text: _voiceDraft,
             selection: TextSelection.collapsed(offset: partial.length),
           );
         });
@@ -459,7 +460,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         if (!mounted) return;
         final result = _voskText(raw, 'text');
         if (result.isEmpty) return;
-        _voiceDraft = (_voiceDraft.isEmpty ? result : '$_voiceDraft $result').trim();
+        _voiceCommitted = [_voiceCommitted, result].where((part) => part.isNotEmpty).join(' ').trim();
+        _voiceDraft = _voiceCommitted;
         setState(() {
           _composer.value = TextEditingValue(
             text: _voiceDraft,
@@ -510,6 +512,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _voiceAutoSendTimer?.cancel();
     _voiceSessionId++;
     _voiceDraft = '';
+    _voiceCommitted = '';
     _composer.clear();
     _autoSendVoice = autoSend;
     try {
