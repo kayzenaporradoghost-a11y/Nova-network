@@ -95,7 +95,7 @@ class LocalQwenRuntime {
         } else if (role == 'tool') {
           chat.add(ChatMessage(
             role: 'user',
-            content: 'RESULTADO DA FERRAMENTA \${raw['tool_call_id'] ?? ''}:\n$content',
+            content: 'RESULTADO DA FERRAMENTA ${raw['tool_call_id'] ?? ''}:\n$content',
           ));
         }
       }
@@ -110,14 +110,14 @@ Quando não precisar de ferramenta, responda normalmente em texto, sem JSON e se
 Não diga que executou uma ação antes de receber o resultado real da ferramenta.
 ''';
       if (toolCatalog.isNotEmpty) {
-        final catalogMessage = '\$localSystem\n\nCATÁLOGO DE FERRAMENTAS DISPONÍVEIS:\n\${jsonEncode(toolCatalog)}';
+        final catalogMessage = '$localSystem\n\nCATÁLOGO DE FERRAMENTAS DISPONÍVEIS:\n${jsonEncode(toolCatalog)}';
         if (chat.isNotEmpty && chat.first.role == 'system') {
-          chat[0] = ChatMessage(role: 'system', content: '\$catalogMessage\n\n\${chat.first.content}');
+          chat[0] = ChatMessage(role: 'system', content: '$catalogMessage\n\n${chat.first.content}');
         } else {
           chat.insert(0, ChatMessage(role: 'system', content: catalogMessage));
         }
       } else if (chat.isNotEmpty && chat.first.role == 'system') {
-        chat[0] = ChatMessage(role: 'system', content: '\$localSystem\n\n\${chat.first.content}');
+        chat[0] = ChatMessage(role: 'system', content: '$localSystem\n\n${chat.first.content}');
       } else {
         chat.insert(0, ChatMessage(role: 'system', content: localSystem));
       }
@@ -153,13 +153,13 @@ Não diga que executou uma ação antes de receber o resultado real da ferrament
             }
             if (args is! Map) args = <String, dynamic>{};
             calls.add({
-              'id': 'local-\${DateTime.now().microsecondsSinceEpoch}-\${calls.length}',
+              'id': 'local-${DateTime.now().microsecondsSinceEpoch}-${calls.length}',
               'type': 'function',
               'function': {'name': name, 'arguments': jsonEncode(args)},
             });
           }
           if (calls.isNotEmpty) {
-            onProgress?.call('Qwen3.5 solicitou \${calls.length} ferramenta(s)');
+            onProgress?.call('Qwen3.5 solicitou ${calls.length} ferramenta(s)');
             return {'role': 'assistant', 'content': '', 'tool_calls': calls};
           }
         }
