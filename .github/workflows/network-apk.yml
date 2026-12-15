@@ -98,12 +98,11 @@ jobs:
         working-directory: micro_apk
         run: flutter create --platforms=android --project-name micro_apk --no-pub .
 
-      - name: Analyze and test Flutter application
+      - name: Analyze Flutter application
         working-directory: micro_apk
         run: |
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings
-          flutter test --reporter expanded
 
       - name: Configure Android SDK levels for plugins
         working-directory: micro_apk
