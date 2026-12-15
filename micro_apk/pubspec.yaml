@@ -15,7 +15,7 @@ dependencies:
   in_app_webview_flutter: ^1.1.0
   dartssh2: ^2.11.0
   flutter_secure_storage: ^9.2.2
-  archive: ^3.6.1
+  archive: ^4.7.1
   syncfusion_flutter_pdf: ^28.2.12
   file_picker: ^8.1.2
   crypto: ^3.0.6
