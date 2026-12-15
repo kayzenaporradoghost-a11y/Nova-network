@@ -59,7 +59,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   String _activity = 'SISTEMA PRONTO';
   final List<Map<String, dynamic>> _toolActivities = [];
   final TextEditingController _composer = TextEditingController();
-  final VoskFlutterPlugin _vosk = VoskFlutterPlugin.instance();
+  VoskFlutterPlugin? _vosk;
   Model? _voskModel;
   Recognizer? _voskRecognizer;
   SpeechService? _voskService;
@@ -432,15 +432,16 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   Future<bool> _ensureSpeechInitialized() async {
     if (_speechReady && _voskService != null) return true;
     _speechInitialization ??= () async {
+      final vosk = _vosk ??= VoskFlutterPlugin.instance();
       const modelUrl = 'https://alphacephei.com/vosk/models/vosk-model-small-pt-0.3.zip';
       final loader = ModelLoader();
       final modelPath = await loader.loadFromNetwork(modelUrl);
-      _voskModel ??= await _vosk.createModel(modelPath);
-      _voskRecognizer ??= await _vosk.createRecognizer(
+      _voskModel ??= await vosk.createModel(modelPath);
+      _voskRecognizer ??= await vosk.createRecognizer(
         model: _voskModel!,
         sampleRate: 16000,
       );
-      _voskService ??= await _vosk.initSpeechService(_voskRecognizer!);
+      _voskService ??= await vosk.initSpeechService(_voskRecognizer!);
       await _voskPartialSubscription?.cancel();
       await _voskResultSubscription?.cancel();
       _voskPartialSubscription = _voskService!.onPartial().listen((raw) {
