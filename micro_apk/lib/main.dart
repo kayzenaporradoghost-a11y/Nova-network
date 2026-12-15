@@ -510,6 +510,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   Future<void> _endVoiceConversation() async {
     _continuousVoiceMode = false;
+    _speechQueueEnabled = false;
+    _speechBuffer = '';
     if (_listening) {
       try { await _audioRecorder.stop(); } catch (_) {}
       if (mounted) setState(() => _listening = false);
@@ -552,8 +554,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       if (!_speechQueueEnabled || !mounted) return;
       await _voicePlayer.stop();
       final completed = _voicePlayer.onPlayerComplete.first;
+      final stopped = _voicePlayer.onPlayerStateChanged.firstWhere(
+        (state) => state == PlayerState.stopped || state == PlayerState.completed,
+      );
       await _voicePlayer.play(BytesSource(bytes, mimeType: 'audio/mpeg'));
-      await completed;
+      await Future.any([completed, stopped]);
     }).catchError((Object error) {
       _speechQueueFailed = true;
       if (mounted) {
