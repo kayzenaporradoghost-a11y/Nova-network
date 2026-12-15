@@ -127,11 +127,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     // Sobreposição exige autorização especial nas configurações do Android.
     if (!mounted) return;
     const channel = MethodChannel('micro/runtime');
-    var hasOverlay = true;
+    final bool hasOverlay;
     try {
       hasOverlay = await channel.invokeMethod<bool>('hasOverlayPermission') ?? false;
     } catch (_) {
-      // Keep startup usable in tests or builds without the optional native overlay bridge.
+      // The optional native bridge is unavailable in widget tests; do not launch permission flows.
+      return;
     }
     if (!hasOverlay && mounted) {
       final shouldOpenSettings = await showDialog<bool>(
