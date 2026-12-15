@@ -14,6 +14,7 @@ import 'agent_orchestrator.dart';
 import 'agent_performance.dart';
 import 'app_knowledge.dart';
 import 'agent_intent_router.dart';
+import 'local_qwen_runtime.dart';
 
 /// Classifica falhas estruturais sem confundir "error": null com erro.
 bool _toolResultHasFailure(String raw) {
@@ -177,29 +178,21 @@ class BlackChatService {
   static const modelKey = 'network_v2_ai_model';
   static const tokenKey = 'network_v2_ai_token';
   static const promptKey = 'network_v2_ai_prompt';
-  static const defaultBaseUrl = 'https://ai-gateway.kilo.ai/api/v1';
-  static const defaultModel = 'kilo-auto/free';
+  static const defaultBaseUrl = 'local://qwen35';
+  static const defaultModel = 'Qwen3.5-2B-Q4_K_M';
+  static const localEndpoint = 'local://qwen35';
   Future<void> saveConfig({required String apiKey,required String endpoint,required String modelName,required String prompt}) async {
-    final u = Uri.tryParse(endpoint.trim());
-    if (u == null || u.scheme != 'https' || u.host.isEmpty || modelName.trim().isEmpty) throw FormatException('Endpoint HTTPS e modelo são obrigatórios');
-    await _secure.write(key:endpointKey,value:endpoint.trim().replaceAll(RegExp(r'/+$'),''));
-    await _secure.write(key:modelKey,value:modelName.trim());
-    if (apiKey.trim().isEmpty) { await _secure.delete(key:tokenKey); } else { await _secure.write(key:tokenKey,value:apiKey.trim()); }
     await _secure.write(key:promptKey,value:prompt.trim());
+    await _secure.delete(key:endpointKey);
+    await _secure.delete(key:modelKey);
+    await _secure.delete(key:tokenKey);
   }
-  Future<String> get endpoint async => await _secure.read(key:endpointKey) ?? defaultBaseUrl;
-  Future<String> get model async {
-    final saved = await _secure.read(key:modelKey);
-    // Migra automaticamente a configuração antiga de teste NVIDIA para o roteador
-    // gratuito do Kilo, que escolhe modelos free disponíveis dinamicamente.
-    if (saved == null || saved.trim().isEmpty || saved == 'nvidia/nemotron-3.5-super-vl:free') {
-      return 'kilo-auto/free';
-    }
-    return saved;
-  }
-  Future<String> get apiKey async => await _secure.read(key:tokenKey) ?? '';
+  Future<String> get endpoint async => localEndpoint;
+  Future<String> get model async => defaultModel;
+  Future<String> get apiKey async => '';
   static const String _baseSystemPrompt = '''
 Você é NETWORK, um agente autônomo de uso geral. Seu trabalho é concluir tarefas reais, não apenas explicar como fazê-las.
+IDIOMA PADRÃO OBRIGATÓRIO: português brasileiro natural. Responda em pt-BR, inclusive mensagens curtas, status e explicações, salvo pedido explícito por outro idioma.
 AUTONOMIA E VELOCIDADE: execute o objetivo diretamente. Não faça pré-auditoria, inventário, consulta de especialistas, leitura de tela ou busca de memória antes da primeira ação útil, exceto quando o pedido depender explicitamente de contexto que ainda não está disponível. Use o snapshot/evento mais recente já recebido; não solicite nova leitura se ele já contém o alvo. Se o alvo estiver visível, aja imediatamente.
 VERIFICAÇÃO MÍNIMA E COM PROPÓSITO: não verifique repetidamente identidade, pessoa, aba, aplicativo, cabeçalho ou estado já estabelecido. Uma única evidência suficiente basta. Verifique novamente somente se a ação falhar, houver mudança inesperada de aplicativo/tela, ambiguidade real ou risco de efeito externo no alvo errado. Não abra fotos, perfis, avatares ou detalhes para confirmar um alvo já identificado. Após concluir a última ação pedida, encerre; não faça auditoria posterior.
 AÇÃO SEM CARREGAMENTO COMPLETO: não espere o app, página, tela, animação ou conteúdo carregar por completo. Dispare a abertura e use o primeiro elemento necessário assim que estiver disponível. Prefira eventos de Acessibilidade e seletores semânticos atuais. Não use wait_for_text como etapa padrão: tente a ação; se o elemento ainda não existir, retorne sem bloquear e reavalie quando chegar um evento novo. Não use sleeps, polling ou esperas fixas.
@@ -403,6 +396,13 @@ class ToolAgentService {
     required void Function(String) onTextChunk,
     http.Client? requestClient,
   }) async {
+    if (endpoint == BlackChatService.localEndpoint) {
+      return LocalQwenRuntime.instance.infer(
+        messages: messages,
+        tools: tools,
+        onTextChunk: onTextChunk,
+      );
+    }
     final client = requestClient ?? _sessionClient;
     final latency = Stopwatch()..start();
     var firstTokenRecorded = false;
