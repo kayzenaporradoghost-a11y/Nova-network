@@ -126,16 +126,16 @@ jobs:
               if "minSdk = 26" not in source and "minSdkVersion 26" not in source:
                   raise SystemExit("Could not locate the generated minSdk declaration.")
           compile_replacements = (
-              ("compileSdk = flutter.compileSdkVersion", "compileSdk = 36"),
-              ("compileSdk flutter.compileSdkVersion", "compileSdk 36"),
+              ("compileSdk = flutter.compileSdkVersion", "compileSdk = 37"),
+              ("compileSdk flutter.compileSdkVersion", "compileSdk 37"),
           )
           for old, new in compile_replacements:
               if old in source:
                   source = source.replace(old, new, 1)
-                  print("Configured compileSdk 36 for AndroidX/plugin metadata.")
+                  print("Configured compileSdk 37 for permission_handler_android and plugin metadata.")
                   break
           else:
-              if "compileSdk = 36" not in source and "compileSdk 36" not in source:
+              if "compileSdk = 37" not in source and "compileSdk 37" not in source:
                   raise SystemExit("Could not locate the generated compileSdk declaration.")
           path.write_text(source, encoding="utf-8")
           PY
@@ -163,7 +163,7 @@ jobs:
                   patched.append(str(path))
           if len(patched) != len(candidates):
               raise SystemExit("Could not safely patch compileSdk in every file_picker Android Gradle file.")
-          print("Patched file_picker compileSdk to 36:", *patched, sep="\n")
+          print("Patched file_picker compileSdk to 37:", *patched, sep="\n")
           PY
 
       - name: Add all ML Kit OCR script dependencies for R8
