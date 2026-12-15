@@ -56,7 +56,8 @@ class LuaNovaTts {
   }
 
   Future<void> _downloadIfNeeded(File file, void Function(String)? status, String label) async {
-    if (await file.exists() && await file.length() > 1024 * 1024) return;
+    final minimumBytes = file.path.endsWith('.json') ? 512 : 1024 * 1024;
+    if (await file.exists() && await file.length() > minimumBytes) return;
     status?.call(label);
     await file.parent.create(recursive: true);
     final partial = File('${file.path}.part');
@@ -71,7 +72,7 @@ class LuaNovaTts {
       }
       final sink = partial.openWrite();
       await response.pipe(sink);
-      if (await partial.length() < 1024 * 1024) {
+      if (await partial.length() < minimumBytes) {
         throw const FileSystemException('Arquivo do modelo recebido está incompleto.');
       }
       if (await file.exists()) await file.delete();
@@ -217,12 +218,12 @@ class LuaNovaTts {
     final tokens = encoded[0];
     final stress = encoded[1];
     if (tokens.length < 3) throw StateError('A frase não gerou fonemas válidos para Lua Nova.');
-    final tokenTensor = ort.OrtValueTensor.createTensorWithDataList(tokens, [1, tokens.length]);
-    final stressTensor = ort.OrtValueTensor.createTensorWithDataList(stress, [1, stress.length]);
-    final voiceTensor = ort.OrtValueTensor.createTensorWithDataList([0], [1]);
-    final speedTensor = ort.OrtValueTensor.createTensorWithDataList([1.0], [1]);
-    final pitchShiftTensor = ort.OrtValueTensor.createTensorWithDataList([0.0], [1]);
-    final pitchRangeTensor = ort.OrtValueTensor.createTensorWithDataList([1.05], [1]);
+    final tokenTensor = ort.OrtValueTensor.createTensorWithDataList(Int64List.fromList(tokens), [1, tokens.length]);
+    final stressTensor = ort.OrtValueTensor.createTensorWithDataList(Int64List.fromList(stress), [1, stress.length]);
+    final voiceTensor = ort.OrtValueTensor.createTensorWithDataList(Int64List.fromList([0]), [1]);
+    final speedTensor = ort.OrtValueTensor.createTensorWithDataList(Float32List.fromList([1.0]), [1]);
+    final pitchShiftTensor = ort.OrtValueTensor.createTensorWithDataList(Float32List.fromList([0.0]), [1]);
+    final pitchRangeTensor = ort.OrtValueTensor.createTensorWithDataList(Float32List.fromList([1.05]), [1]);
     final cfmRun = ort.OrtRunOptions();
     List<ort.OrtValue?>? cfmOutputs;
     try {
@@ -255,7 +256,7 @@ class LuaNovaTts {
     final frames = frameLengths.first;
     final melCount = frames * 100;
     if (mel.length < melCount) throw StateError('Espectrograma Lua Nova incompleto.');
-    final melTensor = ort.OrtValueTensor.createTensorWithDataList(mel.take(melCount).toList(), [1, frames, 100]);
+    final melTensor = ort.OrtValueTensor.createTensorWithDataList(Float32List.fromList(mel.take(melCount).toList()), [1, frames, 100]);
     final vocRun = ort.OrtRunOptions();
     List<ort.OrtValue?>? vocOutputs;
     try {
