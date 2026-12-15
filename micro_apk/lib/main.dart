@@ -11,7 +11,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:speech_to_text/speech_to_text.dart';
+import 'package:vosk_flutter/vosk_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'design/void_design_system.dart';
@@ -59,7 +59,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   String _activity = 'SISTEMA PRONTO';
   final List<Map<String, dynamic>> _toolActivities = [];
   final TextEditingController _composer = TextEditingController();
-  final SpeechToText _speech = SpeechToText();
+  final VoskFlutterPlugin _vosk = VoskFlutterPlugin.instance();
+  Model? _voskModel;
+  Recognizer? _voskRecognizer;
+  SpeechService? _voskService;
+  StreamSubscription<String>? _voskPartialSubscription;
+  StreamSubscription<String>? _voskResultSubscription;
   final AudioPlayer _voicePlayer = AudioPlayer();
   sherpa.OfflineTts? _voiceTts;
   Future<void>? _voiceTtsLoading;
@@ -415,39 +420,59 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
   }
 
-  Future<bool> _ensureSpeechInitialized() async {
-    if (_speechReady && _speech.isAvailable) return true;
-    _speechInitialization ??= _speech.initialize(
-      onStatus: (status) {
-        if (!mounted) return;
-        if (status == 'listening') {
-          setState(() => _listening = true);
-          _setFloatingBubbleState('listening');
-        } else if (status == 'notListening' && _listening) {
-          setState(() => _listening = false);
-          // Aguarda o resultado final do plugin antes de enviar o rascunho.
-          if (_autoSendVoice && _voiceDraft.trim().isNotEmpty) {
-            _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 900));
-          }
-        }
-      },
-      onError: (error) {
-        if (mounted) setState(() => _listening = false);
-        _speechReady = false;
-        _speechInitialization = null;
-        if (_autoSendVoice) {
-          _autoSendVoice = false;
-          _setFloatingBubbleState('error');
-          if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Falha no reconhecimento de voz: ${error.errorMsg}')),
-          );
-        }
-      },
-    );
+  String _voskText(String raw, String key) {
     try {
-      _speechReady = await _speechInitialization!;
-      if (!_speechReady) _speechInitialization = null;
-      return _speechReady;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) return (decoded[key] ?? '').toString().trim();
+    } catch (_) {}
+    return raw.trim();
+  }
+
+  Future<bool> _ensureSpeechInitialized() async {
+    if (_speechReady && _voskService != null) return true;
+    _speechInitialization ??= () async {
+      const modelUrl = 'https://alphacephei.com/vosk/models/vosk-model-small-pt-0.3.zip';
+      final loader = ModelLoader();
+      final modelPath = await loader.loadFromNetwork(modelUrl);
+      _voskModel ??= await _vosk.createModel(modelPath);
+      _voskRecognizer ??= await _vosk.createRecognizer(
+        model: _voskModel!,
+        sampleRate: 16000,
+      );
+      _voskService ??= await _vosk.initSpeechService(_voskRecognizer!);
+      await _voskPartialSubscription?.cancel();
+      await _voskResultSubscription?.cancel();
+      _voskPartialSubscription = _voskService!.onPartial().listen((raw) {
+        if (!mounted) return;
+        final partial = _voskText(raw, 'partial');
+        if (partial.isEmpty) return;
+        _voiceDraft = partial;
+        setState(() {
+          _composer.value = TextEditingValue(
+            text: partial,
+            selection: TextSelection.collapsed(offset: partial.length),
+          );
+        });
+      });
+      _voskResultSubscription = _voskService!.onResult().listen((raw) {
+        if (!mounted) return;
+        final result = _voskText(raw, 'text');
+        if (result.isEmpty) return;
+        _voiceDraft = (_voiceDraft.isEmpty ? result : '$_voiceDraft $result').trim();
+        setState(() {
+          _composer.value = TextEditingValue(
+            text: _voiceDraft,
+            selection: TextSelection.collapsed(offset: _voiceDraft.length),
+          );
+        });
+      });
+      _speechReady = true;
+      return true;
+    }();
+    try {
+      final ready = await _speechInitialization!;
+      if (!ready) _speechInitialization = null;
+      return ready;
     } catch (_) {
       _speechReady = false;
       _speechInitialization = null;
@@ -458,7 +483,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   Future<void> _toggleVoiceInput({bool autoSend = false}) async {
     if (_listening) {
       final shouldAutoSend = _autoSendVoice && autoSend;
-      await _speech.stop();
+      await _voskService?.stop();
       if (mounted) setState(() => _listening = false);
       if (shouldAutoSend) _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 500));
       return;
@@ -500,23 +525,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         return;
       }
       final sessionId = _voiceSessionId;
-      await _speech.listen(
-        localeId: 'pt_BR',
-        listenFor: const Duration(minutes: 2),
-        pauseFor: const Duration(seconds: 10),
-        onResult: (result) {
-          if (!mounted || sessionId != _voiceSessionId) return;
-          _voiceDraft = result.recognizedWords.trim();
-          setState(() {
-            _composer.value = TextEditingValue(
-              text: _voiceDraft,
-              selection: TextSelection.collapsed(offset: _voiceDraft.length),
-            );
-          });
-          // Não envia automaticamente quando o Android entrega resultado final parcial.
-          // Espera a pausa configurada ou o usuário parar a gravação.
-        },
-      );
+      if (sessionId != _voiceSessionId) return;
+      final started = await _voskService!.start();
+      if (started != true) throw StateError('Vosk não iniciou a captura do microfone.');
+
       if (mounted) setState(() => _listening = true);
       if (autoSend) await _setFloatingBubbleState('listening');
     } catch (e) {
@@ -616,8 +628,13 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     WidgetsBinding.instance.removeObserver(this);
     _voiceCommandSubscription?.cancel();
     _voiceAutoSendTimer?.cancel();
-    _speech.stop();
+    _voskService?.stop();
+    _voskPartialSubscription?.cancel();
+    _voskResultSubscription?.cancel();
     _voiceTts?.free();
+    _voskService?.dispose();
+    _voskRecognizer?.free();
+    _voskModel?.free();
     _voicePlayer.dispose();
     _composer.dispose();
     _chatScroll.dispose();
