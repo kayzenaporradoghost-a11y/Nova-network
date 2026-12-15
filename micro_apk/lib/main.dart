@@ -485,6 +485,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         }
         if (mounted) setState(() => _activity = 'TRANSCRIBINDO SUA FALA');
         final transcript = await _voiceApi.transcribe(audio);
+        if (!_continuousVoiceMode) return;
         if (transcript.trim().isEmpty) {
           throw StateError('Não identifiquei fala no áudio. Tente novamente.');
         }
@@ -513,7 +514,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _speechQueueEnabled = false;
     _speechBuffer = '';
     if (_listening) {
-      try { await _audioRecorder.stop(); } catch (_) {}
+      try { await _audioRecorder.cancel(); } catch (_) {}
       if (mounted) setState(() => _listening = false);
     }
     await _voicePlayer.stop();
