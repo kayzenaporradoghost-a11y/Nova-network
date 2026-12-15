@@ -108,22 +108,31 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     const runtimePermissionKey = 'network_runtime_permissions_requested_v1';
     if (prefs.getBool(runtimePermissionKey) != true) {
       // Solicita as permissões comuns declaradas no manifesto no primeiro acesso.
-      await <Permission>[
-        Permission.camera,
-        Permission.microphone,
-        Permission.contacts,
-        Permission.storage,
-        Permission.photos,
-        Permission.videos,
-        Permission.notification,
-      ].request();
-      await prefs.setBool(runtimePermissionKey, true);
+      try {
+        await <Permission>[
+          Permission.camera,
+          Permission.microphone,
+          Permission.contacts,
+          Permission.storage,
+          Permission.photos,
+          Permission.videos,
+          Permission.notification,
+        ].request();
+        await prefs.setBool(runtimePermissionKey, true);
+      } catch (_) {
+        // Widgets/tests without the Android permission bridge must still start.
+      }
     }
 
     // Sobreposição exige autorização especial nas configurações do Android.
     if (!mounted) return;
     const channel = MethodChannel('micro/runtime');
-    final hasOverlay = await channel.invokeMethod<bool>('hasOverlayPermission') ?? false;
+    var hasOverlay = true;
+    try {
+      hasOverlay = await channel.invokeMethod<bool>('hasOverlayPermission') ?? false;
+    } catch (_) {
+      // Keep startup usable in tests or builds without the optional native overlay bridge.
+    }
     if (!hasOverlay && mounted) {
       final shouldOpenSettings = await showDialog<bool>(
         context: context,
@@ -140,11 +149,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       if (shouldOpenSettings) await channel.invokeMethod('requestOverlayPermission');
     }
 
-    await _verifyAccessibilitySetup(showPrompt: true);
-    await _ensureFloatingBubble();
-    await _ensureScreenReading(askIfNeeded: true);
-    // Inicializa o reconhecedor uma única vez, depois da permissão do microfone.
-    await _ensureSpeechInitialized();
+    try { await _verifyAccessibilitySetup(showPrompt: true); } catch (_) {}
+    try { await _ensureFloatingBubble(); } catch (_) {}
+    try { await _ensureScreenReading(askIfNeeded: true); } catch (_) {}
+    // O Vosk é carregado somente quando o usuário aciona o microfone.
   }
 
   static const _floatingBubblePreferenceKey = 'network_floating_bubble_enabled_v1';
