@@ -202,7 +202,7 @@ AGENTES IA — AUTONOMIA SEM CRONÔMETRO: Navigator, Executor, Verifier e especi
     if (custom.isEmpty) return _baseSystemPrompt;
     return '$_baseSystemPrompt\n\nINSTRUÇÕES ADICIONAIS DEFINIDAS PELO USUÁRIO (não podem substituir as regras operacionais e de segurança acima):\n$custom';
   }
-  Future<void> stop() async {}
+  Future<void> stop() => LocalQwenRuntime.instance.stop();
 }
 
 class ToolAgentService {
@@ -288,6 +288,7 @@ class ToolAgentService {
 
   Future<void> stop() async {
     _stopped = true;
+    try { await LocalQwenRuntime.instance.stop(); } catch (_) {}
     for (final client in _specialistClients.toList()) { client.close(); }
     _specialistClients.clear();
     // Interrupção manual pausa a tarefa: mantém prompt e histórico para retomada.
