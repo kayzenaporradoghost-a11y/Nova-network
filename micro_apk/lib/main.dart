@@ -588,21 +588,53 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     } catch (_) { _voiceTts = null; }
   }
 
+  List<String> _speechChunks(String text, {int maxLength = 280}) {
+    final sentences = text
+        .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
+        .replaceAll(RegExp(r'[#*_>`]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim()
+        .split(RegExp(r'(?<=[.!?])\s+'));
+    final chunks = <String>[];
+    var current = '';
+    for (final sentence in sentences) {
+      if (sentence.isEmpty) continue;
+      if (sentence.length > maxLength) {
+        if (current.isNotEmpty) { chunks.add(current); current = ''; }
+        for (var start = 0; start < sentence.length; start += maxLength) {
+          chunks.add(sentence.substring(start, (start + maxLength).clamp(0, sentence.length)));
+        }
+        continue;
+      }
+      if (current.isNotEmpty && current.length + sentence.length + 1 > maxLength) {
+        chunks.add(current);
+        current = sentence;
+      } else {
+        current = current.isEmpty ? sentence : '$current $sentence';
+      }
+    }
+    if (current.isNotEmpty) chunks.add(current);
+    return chunks;
+  }
+
   Future<void> _speakNetworkText(String text) async {
-    final clean = text.replaceAll(RegExp(r'```[\s\S]*?```'), ' ').replaceAll(RegExp(r'[#*_>`]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (clean.isEmpty) return;
+    final chunks = _speechChunks(text);
+    if (chunks.isEmpty) return;
     try {
       _voiceTtsLoading ??= _initializeVoiceModel();
       await _voiceTtsLoading;
       final tts = _voiceTts;
       if (tts == null) return;
-      final spoken = clean.length > 1200 ? clean.substring(0, 1200) : clean;
-      final audio = tts.generate(text: spoken, sid: 0, speed: 1.08);
       final temp = await getTemporaryDirectory();
       final wav = '${temp.path}/network_voice_reply.wav';
-      sherpa.writeWave(filename: wav, samples: audio.samples, sampleRate: audio.sampleRate);
-      await _voicePlayer.stop();
-      await _voicePlayer.play(DeviceFileSource(wav));
+      for (final chunk in chunks) {
+        final audio = tts.generate(text: chunk, sid: 0, speed: 1.08);
+        sherpa.writeWave(filename: wav, samples: audio.samples, sampleRate: audio.sampleRate);
+        await _voicePlayer.stop();
+        final completed = _voicePlayer.onPlayerComplete.first;
+        await _voicePlayer.play(DeviceFileSource(wav));
+        await completed;
+      }
     } catch (_) {}
   }
 
@@ -729,7 +761,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         openAppFeature: _openFeature,
       );
       if (mounted) setState(() => _messages.last['content'] = result);
-      if (speakResponse) await _speakNetworkText(result);
+      final speechPrefs = await SharedPreferences.getInstance();
+      if (speechPrefs.getBool('network_auto_speech_v1') ?? true) {
+        await _speakNetworkText(result);
+      }
     } catch (error) {
       if (mounted) setState(() {
         final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
@@ -1669,7 +1704,8 @@ class SettingsWorkspace extends StatefulWidget {
 }
 class _SettingsWorkspaceState extends State<SettingsWorkspace> {
   late final TextEditingController _appName = TextEditingController(text: 'NET work');
-  bool _loading = true, _saving = false, _multiWindowEnabled = false, _floatingBubbleEnabled = true, _screenReadingEnabled = true;
+  bool _loading = true, _saving = false, _multiWindowEnabled = false, _floatingBubbleEnabled = true, _screenReadingEnabled = true, _autoSpeechEnabled = true;
+  static const _autoSpeechKey = 'network_auto_speech_v1';
   static const _appearanceKey = 'network_void_appearance_v1';
   static const _multiWindowKey = 'network_multi_window_mode_v1';
   static const _floatingBubbleKey = 'network_floating_bubble_enabled_v1';
@@ -1681,6 +1717,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
     _multiWindowEnabled = prefs.getBool(_multiWindowKey) ?? false;
     _floatingBubbleEnabled = prefs.getBool(_floatingBubbleKey) ?? true;
     _screenReadingEnabled = prefs.getBool(_screenReadingKey) ?? true;
+    _autoSpeechEnabled = prefs.getBool(_autoSpeechKey) ?? true;
     final raw = prefs.getString(_appearanceKey);
     if (raw != null) {
       try {
@@ -1835,7 +1872,22 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       ])),
       const Divider(height: 1),
       Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _sectionTitle('Janelas de aplicativos', '07'),
+        _sectionTitle('Voz', '07'),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Fala automática', style: TextStyle(fontSize: 11)),
+          subtitle: const Text('Lê em voz alta as respostas completas do NETWORK. Respostas longas são divididas em partes.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
+          value: _autoSpeechEnabled,
+          onChanged: (value) async {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setBool(_autoSpeechKey, value);
+            if (mounted) setState(() => _autoSpeechEnabled = value);
+          },
+        ),
+      ])),
+      const Divider(height: 1),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _sectionTitle('Janelas de aplicativos', '08'),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text('Abrir em janelas flutuantes', style: TextStyle(fontSize: 11)),
