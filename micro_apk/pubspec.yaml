@@ -21,7 +21,7 @@ dependencies:
   crypto: ^3.0.6
   url_launcher: ^6.3.1
   permission_handler: ^12.0.1
-  speech_to_text: 7.4.0
+  vosk_flutter: ^0.3.48
   sherpa_onnx: ^1.13.8
   llama_flutter_android: ^0.2.6
   audioplayers: ^6.5.1
