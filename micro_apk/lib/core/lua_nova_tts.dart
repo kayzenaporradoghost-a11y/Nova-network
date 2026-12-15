@@ -26,8 +26,8 @@ class LuaNovaTts {
     if (_ready) return;
     onStatus?.call('Preparando fonetizador PT-BR');
     await piper.initBindingsAsync();
-    final espeakData = await piper.extractEspeakNgData();
-    piper.PiperPhonemize.initialize(espeakData);
+    await piper.extractEspeakNgData();
+    piper.PiperPhonemize.initialize('');
 
     final dir = Directory('${(await getApplicationSupportDirectory()).path}/network_voice/lua_nova_v1');
     await dir.create(recursive: true);
@@ -107,77 +107,105 @@ class LuaNovaTts {
     return out;
   }
 
-  List<int> _tokenize(String text) {
-    final result = <int>[_symbolIds['<bos>'] ?? 1];
-    final phones = _phones.where((p) => p.startsWith('<') == false && p.length > 1)
+  List<List<int>> _tokenize(String text) {
+    final ids = <int>[_symbolIds['<bos>'] ?? 1];
+    final stress = <int>[0];
+    final phones = _phones.where((p) => !p.startsWith('<') &&
+        !const {' ', ',', '.', '?', '!', ';', ':', '"', "'", '(', ')', '-', '—', '…'}.contains(p))
         .toList()..sort((a, b) => b.runes.length.compareTo(a.runes.length));
-    final phoneSet = _phones.toSet();
-    final words = text.replaceAll(RegExp(r'\\((?:_?[a-z0-9]_?){2,3}(?:-(?:_?[a-z0-9]_?)+)*\\)'), '')
-        .trim().split(RegExp(r'\\s+'));
-    for (final word in words) {
-      if (word.isEmpty) continue;
-      if (result.length > 1 && result.last != (_symbolIds['<sp>'] ?? 3)) {
-        result.add(_symbolIds['<sp>'] ?? 3);
-      }
-      final runes = word.runes.toList();
-      var i = 0;
-      var pendingStress = 0;
-      var wordHasPhone = false;
-      while (i < runes.length) {
-        final char = String.fromCharCode(runes[i]);
-        if (char == 'ˈ' || char == 'ˌ') {
-          pendingStress = char == 'ˈ' ? 1 : 2;
-          i++;
-          continue;
+    const vowels = {
+      'a','ɐ','æ','e','ɛ','ə','i','ɪ','y','o','ɔ','u','ʊ',
+      'aː','eː','iː','oː','uː','ɐ̃','ã','ẽ','ĩ','õ','ũ','ɐ̃ʊ̃',
+      'aɪ','aʊ','eɪ','eʊ','ɛɪ','ɛʊ','iʊ','oɪ','oʊ','ɔɪ','uɪ'
+    };
+    final runes = text.runes.toList();
+    var i = 0;
+    var pendingStress = 0;
+    var wordHasPhone = false;
+    while (i < runes.length) {
+      final char = String.fromCharCode(runes[i]);
+      if (char == ' ' || char == '\\n' || char == '\\t') {
+        if (wordHasPhone && ids.last != (_symbolIds['<sp>'] ?? 3)) {
+          ids.add(_symbolIds['<sp>'] ?? 3);
+          stress.add(0);
         }
-        if (char == '(' || char == ')') { i++; continue; }
-        String? matched;
-        var matchedLength = 0;
-        for (final candidate in phones) {
-          final candidateRunes = candidate.runes.toList();
-          if (i + candidateRunes.length > runes.length) continue;
-          var equal = true;
-          for (var j = 0; j < candidateRunes.length; j++) {
-            if (runes[i + j] != candidateRunes[j]) { equal = false; break; }
-          }
-          if (equal && candidateRunes.length > matchedLength) {
-            matched = candidate;
-            matchedLength = candidateRunes.length;
-          }
-        }
-        if (matched == null) {
-          final remaining = String.fromCharCodes(runes.skip(i));
-          final mapped = _fallback[remaining];
-          if (mapped != null) {
-            for (final item in mapped) {
-              result.add(_symbolIds[item] ?? (_symbolIds['<unk>'] ?? 4));
-              wordHasPhone = true;
-            }
-            break;
-          }
-          result.add(_symbolIds['<unk>'] ?? 4);
-          wordHasPhone = true;
-          i++;
-          continue;
-        }
-        final id = _symbolIds[matched];
-        if (id != null) {
-          result.add(id);
-          wordHasPhone = true;
-        }
-        i += matchedLength;
+        wordHasPhone = false;
         pendingStress = 0;
+        i++;
+        continue;
       }
-      if (!wordHasPhone) continue;
+      if (char == 'ˈ' || char == 'ˌ') {
+        pendingStress = char == 'ˈ' ? 1 : 2;
+        i++;
+        continue;
+      }
+      final punctuation = _symbolIds[char];
+      if (punctuation != null && const {',','.','?','!',';',':','"',"'",'(',')','-','—','…'}.contains(char)) {
+        ids.add(punctuation);
+        stress.add(0);
+        wordHasPhone = false;
+        pendingStress = 0;
+        i++;
+        continue;
+      }
+      String? matched;
+      var matchedLength = 0;
+      for (final candidate in phones) {
+        final candidateRunes = candidate.runes.toList();
+        if (i + candidateRunes.length > runes.length) continue;
+        var equal = true;
+        for (var j = 0; j < candidateRunes.length; j++) {
+          if (runes[i + j] != candidateRunes[j]) { equal = false; break; }
+        }
+        if (equal && candidateRunes.length > matchedLength) {
+          matched = candidate;
+          matchedLength = candidateRunes.length;
+        }
+      }
+      if (matched == null) {
+        String? fallbackKey;
+        for (final key in _fallback.keys) {
+          final keyRunes = key.runes.toList();
+          if (i + keyRunes.length > runes.length) continue;
+          var equal = true;
+          for (var j = 0; j < keyRunes.length; j++) {
+            if (runes[i + j] != keyRunes[j]) { equal = false; break; }
+          }
+          if (equal && (fallbackKey == null || keyRunes.length > fallbackKey.runes.length)) {
+            fallbackKey = key;
+          }
+        }
+        final mapped = fallbackKey == null ? null : _fallback[fallbackKey];
+        if (mapped != null) {
+          var assignedStress = false;
+          for (final item in mapped) {
+            ids.add(_symbolIds[item] ?? (_symbolIds['<unk>'] ?? 4));
+            stress.add(!assignedStress && vowels.contains(item) ? pendingStress : 0);
+            if (vowels.contains(item)) assignedStress = true;
+          }
+          i += fallbackKey!.runes.length;
+        } else {
+          ids.add(_symbolIds['<unk>'] ?? 4);
+          stress.add(pendingStress);
+          i++;
+        }
+        wordHasPhone = true;
+        pendingStress = 0;
+        continue;
+      }
+      ids.add(_symbolIds[matched] ?? (_symbolIds['<unk>'] ?? 4));
+      stress.add(vowels.contains(matched) ? pendingStress : 0);
+      if (vowels.contains(matched)) pendingStress = 0;
+      i += matchedLength;
+      wordHasPhone = true;
     }
-    result.add(_symbolIds['<eos>'] ?? 2);
-    return result;
-  }
-
-  List<int> _stressFor(List<int> tokens) {
-    // The model accepts a parallel stress tensor. The phonemizer output carries
-    // lexical stress; neutral values are safe for punctuation and non-stressed phones.
-    return List<int>.filled(tokens.length, 0);
+    while (ids.length > 1 && ids.last == (_symbolIds['<sp>'] ?? 3)) {
+      ids.removeLast();
+      stress.removeLast();
+    }
+    ids.add(_symbolIds['<eos>'] ?? 2);
+    stress.add(0);
+    return [ids, stress];
   }
 
   Future<void> synthesizeToWav(String text, String outputPath) async {
@@ -185,9 +213,10 @@ class LuaNovaTts {
     final phonemeSentences = piper.PiperPhonemize.phonemize(text, voice: 'pt-br');
     if (phonemeSentences.isEmpty) throw StateError('Não foi possível fonemizar o texto em PT-BR.');
     final phonemeText = phonemeSentences.map((sentence) => String.fromCharCodes(sentence)).join(' ');
-    final tokens = _tokenize(phonemeText);
+    final encoded = _tokenize(phonemeText);
+    final tokens = encoded[0];
+    final stress = encoded[1];
     if (tokens.length < 3) throw StateError('A frase não gerou fonemas válidos para Lua Nova.');
-    final stress = _stressFor(tokens);
     final tokenTensor = ort.OrtValueTensor.createTensorWithDataList(tokens, [1, tokens.length]);
     final stressTensor = ort.OrtValueTensor.createTensorWithDataList(stress, [1, stress.length]);
     final voiceTensor = ort.OrtValueTensor.createTensorWithDataList([0], [1]);
