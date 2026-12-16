@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1636,7 +1637,14 @@ class SettingsWorkspace extends StatefulWidget {
 }
 class _SettingsWorkspaceState extends State<SettingsWorkspace> {
   late final TextEditingController _appName = TextEditingController(text: 'NET work');
-  bool _loading = true, _saving = false, _multiWindowEnabled = false, _floatingBubbleEnabled = true, _screenReadingEnabled = true, _autoSpeechEnabled = true;
+  bool _loading = true, _saving = false, _multiWindowEnabled = false, _floatingBubbleEnabled = true, _screenReadingEnabled = true, _autoSpeechEnabled = true, _voicesLoading = false;
+  final FlutterTts _voicePreview = FlutterTts();
+  List<Map<String, dynamic>> _availableVoices = [];
+  String? _selectedVoiceKey;
+  double _voiceRate = 0.48, _voicePitch = 1.04;
+  static const _voiceKey = 'network_tts_voice_v1';
+  static const _voiceRateKey = 'network_tts_rate_v1';
+  static const _voicePitchKey = 'network_tts_pitch_v1';
   static const _autoSpeechKey = 'network_auto_speech_v1';
   static const _appearanceKey = 'network_void_appearance_v1';
   static const _multiWindowKey = 'network_multi_window_mode_v1';
@@ -1650,6 +1658,10 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
     _floatingBubbleEnabled = prefs.getBool(_floatingBubbleKey) ?? true;
     _screenReadingEnabled = prefs.getBool(_screenReadingKey) ?? true;
     _autoSpeechEnabled = prefs.getBool(_autoSpeechKey) ?? true;
+    _voiceRate = prefs.getDouble(_voiceRateKey) ?? 0.48;
+    _voicePitch = prefs.getDouble(_voicePitchKey) ?? 1.04;
+    _selectedVoiceKey = prefs.getString(_voiceKey);
+    await _loadVoices();
     final raw = prefs.getString(_appearanceKey);
     if (raw != null) {
       try {
@@ -1664,6 +1676,50 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       } catch (_) {}
     }
     if (mounted) setState(() => _loading = false);
+  }
+  String _voiceId(Map<String, dynamic> voice) => jsonEncode({'name': voice['name']?.toString() ?? '', 'locale': voice['locale']?.toString() ?? ''});
+  Future<void> _loadVoices() async {
+    if (mounted) setState(() => _voicesLoading = true);
+    try {
+      await _voicePreview.setLanguage('pt-BR');
+      final raw = await _voicePreview.getVoices;
+      final voices = raw is List ? raw.whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) {
+        final locale = (v['locale'] ?? '').toString().toLowerCase().replaceAll('_', '-');
+        return locale.startsWith('pt-br') || locale == 'pt';
+      }).toList() : <Map<String, dynamic>>[];
+      voices.sort((x, y) => (x['name'] ?? '').toString().compareTo((y['name'] ?? '').toString()));
+      if (mounted) setState(() {
+        _availableVoices = voices;
+        if (_selectedVoiceKey != null && !voices.any((v) => _voiceId(v) == _selectedVoiceKey)) _selectedVoiceKey = null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _availableVoices = []);
+    } finally {
+      if (mounted) setState(() => _voicesLoading = false);
+    }
+  }
+  Future<void> _saveVoiceSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (_selectedVoiceKey == null) {
+      await prefs.remove(_voiceKey);
+    } else {
+      await prefs.setString(_voiceKey, _selectedVoiceKey!);
+    }
+    await prefs.setDouble(_voiceRateKey, _voiceRate);
+    await prefs.setDouble(_voicePitchKey, _voicePitch);
+    await _voicePreview.setSpeechRate(_voiceRate);
+    await _voicePreview.setPitch(_voicePitch);
+    final chosen = _availableVoices.where((v) => _voiceId(v) == _selectedVoiceKey).toList();
+    if (chosen.isNotEmpty) await _voicePreview.setVoice({'name': chosen.first['name'].toString(), 'locale': chosen.first['locale'].toString()});
+  }
+  Future<void> _previewVoice() async {
+    try {
+      await _saveVoiceSettings();
+      await _voicePreview.setLanguage('pt-BR');
+      await _voicePreview.speak('Olá! Esta é a voz selecionada para o NETWORK.');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível reproduzir a prévia: $e')));
+    }
   }
   Future<void> _saveAppearance() async {
     VoidDesignSystem.appName.value = _appName.text.trim().isEmpty ? 'NET work' : _appName.text.trim();
@@ -1705,7 +1761,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Falha ao salvar: $e')));
     } finally { if (mounted) setState(() => _saving = false); }
   }
-  @override void dispose() { _appName.dispose(); super.dispose(); }
+  @override void dispose() { _appName.dispose(); _voicePreview.stop(); super.dispose(); }
 
   Widget _sectionTitle(String title, String number) => Padding(
     padding: const EdgeInsets.only(bottom: 13),
@@ -1816,8 +1872,39 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
             if (mounted) setState(() => _autoSpeechEnabled = value);
           },
         ),
+        const SizedBox(height: 14),
+        const Text('VOZ DE RESPOSTA', style: TextStyle(fontSize: 9, letterSpacing: .8, color: Color(0xFF888888))),
         const SizedBox(height: 8),
-        const Text('A escuta e a fala são iniciadas automaticamente. O Kilo continua sendo o cérebro da conversa; nenhuma chave de API é solicitada ao cliente.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
+        if (_voicesLoading) const LinearProgressIndicator(minHeight: 2)
+        else DropdownButtonFormField<String>(
+          value: _selectedVoiceKey != null && _availableVoices.any((v) => _voiceId(v) == _selectedVoiceKey) ? _selectedVoiceKey : '',
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Escolher voz', border: OutlineInputBorder(), isDense: true),
+          items: [
+            const DropdownMenuItem<String>(value: '', child: Text('Voz padrão do Android')),
+            ..._availableVoices.map((voice) {
+              final name = (voice['name'] ?? 'Voz').toString();
+              final locale = (voice['locale'] ?? '').toString();
+              return DropdownMenuItem<String>(value: _voiceId(voice), child: Text('$name ($locale)', overflow: TextOverflow.ellipsis));
+            }),
+          ],
+          onChanged: (value) async {
+            setState(() => _selectedVoiceKey = value == null || value.isEmpty ? null : value);
+            await _saveVoiceSettings();
+          },
+        ),
+        const SizedBox(height: 12),
+        Text('Velocidade  ${_voiceRate.toStringAsFixed(2)}', style: const TextStyle(fontSize: 10)),
+        Slider(value: _voiceRate, min: 0.25, max: 0.75, divisions: 20, onChanged: (v) => setState(() => _voiceRate = v), onChangeEnd: (_) => _saveVoiceSettings()),
+        Text('Tom  ${_voicePitch.toStringAsFixed(2)}', style: const TextStyle(fontSize: 10)),
+        Slider(value: _voicePitch, min: 0.5, max: 1.5, divisions: 20, onChanged: (v) => setState(() => _voicePitch = v), onChangeEnd: (_) => _saveVoiceSettings()),
+        Row(children: [
+          Expanded(child: OutlinedButton.icon(onPressed: _voicesLoading ? null : _loadVoices, icon: const Icon(Icons.refresh, size: 15), label: const Text('Atualizar vozes'))),
+          const SizedBox(width: 8),
+          Expanded(child: FilledButton.icon(onPressed: _previewVoice, icon: const Icon(Icons.volume_up, size: 15), label: const Text('Ouvir prévia'))),
+        ]),
+        const SizedBox(height: 8),
+        const Text('As opções dependem das vozes instaladas no Android. O Kilo continua sendo o cérebro da conversa.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
       ])),
       const Divider(height: 1),
       Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
