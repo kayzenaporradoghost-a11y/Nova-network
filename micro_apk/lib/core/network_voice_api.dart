@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Voz do NETWORK: reconhecimento e síntese disponibilizados pelo Android.
 /// O Kilo continua responsável pela inteligência e pelo histórico da conversa.
@@ -36,6 +38,13 @@ class NetworkVoiceApi {
 
   Future<void> _selectPortugueseFemaleVoice() async {
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedVoice = prefs.getString('network_tts_voice_v1');
+      if (savedVoice != null && savedVoice.isNotEmpty) {
+        final decoded = Map<String, dynamic>.from(jsonDecode(savedVoice) as Map);
+        await _tts.setVoice({'name': decoded['name'].toString(), 'locale': decoded['locale'].toString()});
+        return;
+      }
       final voices = await _tts.getVoices;
       if (voices is! List) return;
       final candidates = voices.whereType<Map>().where((voice) {
@@ -89,6 +98,10 @@ class NetworkVoiceApi {
     final value = text.trim();
     if (value.isEmpty) return;
     await _initialize();
+    final prefs = await SharedPreferences.getInstance();
+    await _tts.setSpeechRate(prefs.getDouble('network_tts_rate_v1') ?? 0.48);
+    await _tts.setPitch(prefs.getDouble('network_tts_pitch_v1') ?? 1.04);
+    await _selectPortugueseFemaleVoice();
     await _tts.speak(value);
   }
 
