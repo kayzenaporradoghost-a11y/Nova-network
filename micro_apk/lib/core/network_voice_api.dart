@@ -10,13 +10,19 @@ class NetworkVoiceApi {
   final FlutterTts _tts = FlutterTts();
   bool _initialized = false;
   bool _deliveringResult = false;
+  Future<void> Function()? _onSessionEnded;
 
   Future<bool> get isConfigured async => _initialize();
 
   Future<bool> _initialize() async {
     if (_initialized) return true;
     _initialized = await _speech.initialize(
-      onStatus: (_) {},
+      onStatus: (status) {
+        if (status != 'listening' && !_deliveringResult) {
+          final callback = _onSessionEnded;
+          if (callback != null) unawaited(callback());
+        }
+      },
       onError: (_) {},
       debugLogging: false,
     );
@@ -52,15 +58,17 @@ class NetworkVoiceApi {
 
   Future<void> startListening({
     required Future<void> Function(String text) onFinalResult,
+    required Future<void> Function() onSessionEnded,
   }) async {
     if (!await _initialize()) {
       throw StateError('O reconhecimento de voz do Android não está disponível. Verifique o serviço de reconhecimento de fala do aparelho.');
     }
     _deliveringResult = false;
+    _onSessionEnded = onSessionEnded;
     await _speech.listen(
       localeId: 'pt_BR',
       listenFor: const Duration(minutes: 1),
-      pauseFor: const Duration(seconds: 4),
+      pauseFor: const Duration(seconds: 2),
       partialResults: false,
       cancelOnError: true,
       listenMode: stt.ListenMode.dictation,
