@@ -60,6 +60,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   final List<Map<String, dynamic>> _toolActivities = [];
   final TextEditingController _composer = TextEditingController();
   bool _listening = false;
+  bool _voiceStarting = false;
   bool _continuousVoiceMode = false;
   String _voiceDraft = '';
   String? _queuedVoicePrompt;
@@ -422,62 +423,83 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   Future<void> _startVoiceCapture() async {
-    if (!_continuousVoiceMode || _listening || _running) return;
-    final micStatus = await Permission.microphone.status;
-    if (!micStatus.isGranted) {
-      final requested = await Permission.microphone.request();
-      if (!requested.isGranted) {
-        _continuousVoiceMode = false;
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Permita o microfone para conversar com o NETWORK.')),
-        );
-        return;
-      }
-    }
+    if (!_continuousVoiceMode || _voiceStarting || _listening || _running) return;
+    _voiceStarting = true;
     try {
-      await _voiceApi.startListening(onFinalResult: (transcript) async {
-        if (!_continuousVoiceMode || !mounted) return;
-        setState(() => _listening = false);
-        _voiceDraft = transcript.trim();
-        if (_voiceDraft.isEmpty) {
-          if (_continuousVoiceMode && mounted) await _startVoiceCapture();
-          return;
-        }
-        _composer.text = _voiceDraft;
-        await _setFloatingBubbleState('working');
-        await _send(speakResponse: true, promptOverride: _voiceDraft);
-        if (_continuousVoiceMode && mounted && !_running) {
-          await _startVoiceCapture();
-        }
-      }, onSessionEnded: () async {
-        if (!_continuousVoiceMode || !mounted || _running) return;
-        if (mounted) setState(() => _listening = false);
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        if (_continuousVoiceMode && mounted && !_running && !_listening) {
-          await _startVoiceCapture();
-        }
-      });
-      if (mounted) setState(() {
-        _listening = true;
-        _activity = 'ESCUTANDO VOCÊ';
-      });
-      await _setFloatingBubbleState('listening');
+      var micStatus = await Permission.microphone.status;
+      if (!micStatus.isGranted) {
+        micStatus = await Permission.microphone.request();
+      }
+      if (!micStatus.isGranted) {
+        throw StateError('Permissão de microfone negada. Autorize o microfone do NETWORK nas configurações do Android.');
+      }
+
+      await _voiceApi.startListening(
+        onFinalResult: (transcript) async {
+          if (!_continuousVoiceMode || !mounted) return;
+          setState(() => _listening = false);
+          _voiceDraft = transcript.trim();
+          if (_voiceDraft.isEmpty) {
+            if (_continuousVoiceMode && mounted) await _startVoiceCapture();
+            return;
+          }
+          _composer.text = _voiceDraft;
+          await _setFloatingBubbleState('working');
+          await _send(speakResponse: true, promptOverride: _voiceDraft);
+          if (_continuousVoiceMode && mounted && !_running) {
+            await _startVoiceCapture();
+          }
+        },
+        onSessionEnded: () async {
+          if (!_continuousVoiceMode || !mounted || _running) return;
+          if (mounted) setState(() => _listening = false);
+          await _setFloatingBubbleState('idle');
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          if (_continuousVoiceMode && mounted && !_running && !_listening && !_voiceStarting) {
+            await _startVoiceCapture();
+          }
+        },
+        onRecognitionError: (message) {
+          if (!mounted || message.isEmpty) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Reconhecimento de voz: $message')),
+          );
+        },
+      );
+      if (mounted) {
+        setState(() {
+          _listening = true;
+          _activity = 'ESCUTANDO VOCÊ';
+        });
+        await _setFloatingBubbleState('listening');
+      }
     } catch (e) {
       _continuousVoiceMode = false;
+      await _setFloatingBubbleState('error');
       if (mounted) {
-        setState(() => _listening = false);
+        setState(() {
+          _listening = false;
+          _activity = 'FALHA NO MICROFONE';
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Não foi possível iniciar a escuta: $e')),
         );
       }
+    } finally {
+      _voiceStarting = false;
     }
   }
 
   Future<void> _toggleVoiceInput() async {
-    if (_running) return;
+    if (_running || _voiceStarting) return;
     if (_listening) {
+      _continuousVoiceMode = false;
       await _voiceApi.stopListening();
-      if (mounted) setState(() => _listening = false);
+      if (mounted) setState(() {
+        _listening = false;
+        _activity = 'SISTEMA PRONTO';
+      });
+      await _setFloatingBubbleState('idle');
       return;
     }
     _continuousVoiceMode = true;
