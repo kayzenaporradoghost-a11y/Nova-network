@@ -459,7 +459,17 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
             await _startVoiceCapture();
           }
         },
-        onRecognitionError: (message) {
+        onRecognitionError: (message, permanent) {
+          if (permanent) {
+            _continuousVoiceMode = false;
+            if (mounted) {
+              setState(() {
+                _listening = false;
+                _activity = 'FALHA NO RECONHECIMENTO';
+              });
+              _setFloatingBubbleState('error');
+            }
+          }
           if (!mounted || message.isEmpty) return;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('Reconhecimento de voz: $message')),
