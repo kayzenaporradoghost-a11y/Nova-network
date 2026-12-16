@@ -16,6 +16,7 @@ class NetworkVoiceApi {
   String? _localeId;
   String? _lastError;
   Future<void> Function()? _onSessionEnded;
+  void Function(String message, bool permanent)? _onRecognitionError;
 
   Future<bool> get isConfigured async => _initialize();
 
@@ -33,7 +34,11 @@ class NetworkVoiceApi {
       },
       onError: (error) {
         _lastError = error.errorMsg;
-        if (error.permanent) _initialized = false;
+        _onRecognitionError?.call(error.errorMsg, error.permanent);
+        if (error.permanent) {
+          _sessionActive = false;
+          _initialized = false;
+        }
       },
       debugLogging: true,
     );
@@ -98,8 +103,9 @@ class NetworkVoiceApi {
   Future<void> startListening({
     required Future<void> Function(String text) onFinalResult,
     required Future<void> Function() onSessionEnded,
-    void Function(String message)? onRecognitionError,
+    void Function(String message, bool permanent)? onRecognitionError,
   }) async {
+    _onRecognitionError = onRecognitionError;
     if (!await _initialize()) {
       final detail = _lastError;
       throw StateError(detail == null || detail.isEmpty
