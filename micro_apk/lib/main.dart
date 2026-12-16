@@ -1636,7 +1636,6 @@ class SettingsWorkspace extends StatefulWidget {
 class _SettingsWorkspaceState extends State<SettingsWorkspace> {
   late final TextEditingController _appName = TextEditingController(text: 'NET work');
   bool _loading = true, _saving = false, _multiWindowEnabled = false, _floatingBubbleEnabled = true, _screenReadingEnabled = true, _autoSpeechEnabled = true;
-  final NetworkVoiceApi _voiceApi = NetworkVoiceApi();
   static const _autoSpeechKey = 'network_auto_speech_v1';
   static const _appearanceKey = 'network_void_appearance_v1';
   static const _multiWindowKey = 'network_multi_window_mode_v1';
