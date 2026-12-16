@@ -40,7 +40,8 @@ class NetworkVoiceApi {
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedVoice = prefs.getString('network_tts_voice_v1');
-      if (savedVoice != null && savedVoice.isNotEmpty) {
+      if (savedVoice != null) {
+        if (savedVoice.isEmpty) return;
         final decoded = Map<String, dynamic>.from(jsonDecode(savedVoice) as Map);
         await _tts.setVoice({'name': decoded['name'].toString(), 'locale': decoded['locale'].toString()});
         return;
