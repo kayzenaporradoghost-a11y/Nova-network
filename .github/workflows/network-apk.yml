@@ -15,8 +15,6 @@ permissions:
   contents: write
 
 concurrency:
-  # Isola cada branch: builds de outras branches não podem cancelar este APK.
-  # Na mesma branch, um commit novo substitui apenas a compilação anterior.
   group: network-apk-${{ github.ref }}
   cancel-in-progress: true
 
@@ -78,7 +76,7 @@ jobs:
           for old, new in compile_replacements:
               if old in source:
                   source = source.replace(old, new, 1)
-                  print("Configured compileSdk 37 for permission_handler_android and plugin metadata.")
+                  print("Configured compileSdk 37 for Android plugins.")
                   break
           else:
               if "compileSdk = 37" not in source and "compileSdk 37" not in source:
@@ -93,7 +91,6 @@ jobs:
           candidates = list(cache.glob("file_picker-*/android/build.gradle"))
           if not candidates:
               raise SystemExit("Could not find file_picker Android Gradle file in pub cache.")
-          patched = []
           patched = []
           for path in candidates:
               source = path.read_text(encoding="utf-8")
@@ -126,6 +123,39 @@ jobs:
               implementation("com.google.mlkit:text-recognition-korean:16.0.1")
           }
           EOF
+
+      - name: Install Android NDK with retry and validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          NDK_VERSION="28.2.13676358"
+          NDK_DIR="$SDK_ROOT/ndk/$NDK_VERSION"
+
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            echo "::error::Android sdkmanager not found at $SDKMANAGER"
+            exit 1
+          fi
+
+          for attempt in 1 2 3; do
+            echo "Installing NDK $NDK_VERSION (attempt $attempt/3)"
+            rm -rf "$NDK_DIR" "$SDK_ROOT/.temp"
+            if yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "ndk;$NDK_VERSION"; then
+              if [[ -s "$NDK_DIR/source.properties" ]] && grep -q "Pkg.Revision = $NDK_VERSION" "$NDK_DIR/source.properties"; then
+                echo "NDK $NDK_VERSION installed and validated."
+                exit 0
+              fi
+            fi
+            echo "::warning::NDK download/install attempt $attempt was incomplete."
+            rm -rf "$NDK_DIR" "$SDK_ROOT/.temp"
+            if [[ "$attempt" -lt 3 ]]; then
+              sleep $((attempt * 10))
+            fi
+          done
+
+          echo "::error::Could not install a valid NDK $NDK_VERSION after 3 attempts."
+          exit 1
 
       - name: Build NETWORK release APK
         working-directory: micro_apk
