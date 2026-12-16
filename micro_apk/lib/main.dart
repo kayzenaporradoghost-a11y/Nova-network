@@ -447,6 +447,13 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         if (_continuousVoiceMode && mounted && !_running) {
           await _startVoiceCapture();
         }
+      }, onSessionEnded: () async {
+        if (!_continuousVoiceMode || !mounted || _running) return;
+        if (mounted) setState(() => _listening = false);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        if (_continuousVoiceMode && mounted && !_running && !_listening) {
+          await _startVoiceCapture();
+        }
       });
       if (mounted) setState(() {
         _listening = true;
