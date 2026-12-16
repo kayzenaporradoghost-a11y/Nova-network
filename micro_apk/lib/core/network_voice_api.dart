@@ -67,9 +67,9 @@ class NetworkVoiceApi {
     _onSessionEnded = onSessionEnded;
     await _speech.listen(
       localeId: 'pt_BR',
-      listenFor: const Duration(minutes: 1),
-      pauseFor: const Duration(seconds: 2),
-      partialResults: false,
+      listenFor: const Duration(minutes: 2),
+      pauseFor: const Duration(seconds: 6),
+      partialResults: true,
       cancelOnError: true,
       listenMode: stt.ListenMode.dictation,
       onResult: (result) {
