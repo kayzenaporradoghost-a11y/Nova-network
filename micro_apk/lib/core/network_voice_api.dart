@@ -125,13 +125,6 @@ class NetworkVoiceApi {
         unawaited(onFinalResult(text));
       },
     );
-    if (!_speech.isListening) {
-      _sessionActive = false;
-      final detail = _lastError;
-      throw StateError(detail == null || detail.isEmpty
-          ? 'O serviço de voz não iniciou a escuta. Verifique se o reconhecimento de fala do Google está ativado.'
-          : 'O serviço de voz não iniciou: $detail');
-    }
   }
 
   Future<void> stopListening() async {
