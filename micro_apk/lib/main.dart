@@ -57,7 +57,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   String _activity = 'SISTEMA PRONTO';
   final List<Map<String, dynamic>> _toolActivities = [];
   final TextEditingController _composer = TextEditingController();
-  final NetworkVoiceApi _voiceApi = NetworkVoiceApi();
   bool _listening = false;
   bool _continuousVoiceMode = false;
   String _voiceDraft = '';
@@ -1669,43 +1668,6 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       'motion': VoidDesignSystem.motion.value,
     }));
   }
-  Future<void> _configureVoiceApis() async {
-    final current = await _voiceApi.readConfig();
-    final deepgram = TextEditingController(text: current['deepgram']);
-    final eleven = TextEditingController(text: current['elevenlabs']);
-    final voiceId = TextEditingController(text: current['voiceId']);
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('APIs de voz do NETWORK'),
-        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: deepgram, obscureText: true, decoration: const InputDecoration(labelText: 'Chave Deepgram', hintText: 'API key')),
-          const SizedBox(height: 10),
-          TextField(controller: eleven, obscureText: true, decoration: const InputDecoration(labelText: 'Chave ElevenLabs', hintText: 'API key')),
-          const SizedBox(height: 10),
-          TextField(controller: voiceId, decoration: const InputDecoration(labelText: 'ID da voz ElevenLabs')),
-          const SizedBox(height: 8),
-          const Text('Deepgram transcreve sua fala em português. ElevenLabs fala as respostas. O Kilo continua sendo o cérebro do NETWORK.', style: TextStyle(fontSize: 10)),
-        ])),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCELAR')),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('SALVAR')),
-        ],
-      ),
-    );
-    if (accepted == true) {
-      try {
-        await _voiceApi.saveConfig(deepgramKey: deepgram.text, elevenLabsKey: eleven.text, voiceId: voiceId.text);
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('APIs de voz salvas com segurança.')));
-      } catch (e) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Configuração de voz: $e')));
-      }
-    }
-    deepgram.dispose();
-    eleven.dispose();
-    voiceId.dispose();
-  }
-
   Future<void> _setMultiWindowEnabled(bool enabled) async {
     setState(() => _multiWindowEnabled = enabled);
     final prefs = await SharedPreferences.getInstance();
@@ -1839,7 +1801,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text('Fala automática', style: TextStyle(fontSize: 11)),
-          subtitle: const Text('Lê em voz alta as respostas completas do NETWORK. Respostas longas são divididas em partes.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
+          subtitle: const Text('Fala as respostas em partes enquanto o NETWORK gera o texto. Usa os serviços de voz disponíveis no Android.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
           value: _autoSpeechEnabled,
           onChanged: (value) async {
             final prefs = await SharedPreferences.getInstance();
@@ -1848,11 +1810,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
           },
         ),
         const SizedBox(height: 8),
-        SizedBox(width: double.infinity, child: OutlinedButton.icon(
-          onPressed: _configureVoiceApis,
-          icon: const Icon(Icons.tune, size: 16),
-          label: const Text('CONFIGURAR APIs DE VOZ'),
-        )),
+        const Text('A escuta e a fala são iniciadas automaticamente. O Kilo continua sendo o cérebro da conversa; nenhuma chave de API é solicitada ao cliente.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
       ])),
       const Divider(height: 1),
       Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
