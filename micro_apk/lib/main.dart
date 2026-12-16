@@ -45,6 +45,7 @@ class NetworkWorkspace extends StatefulWidget {
 }
 
 class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBindingObserver {
+  final NetworkVoiceApi _voiceApi = NetworkVoiceApi();
   final BlackChatService _ai = BlackChatService();
   final SshManager _ssh = SshManager();
   final GithubService _github = GithubService();
