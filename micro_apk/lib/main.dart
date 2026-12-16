@@ -8,8 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:audioplayers/audioplayers.dart';
-import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -59,9 +57,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   String _activity = 'SISTEMA PRONTO';
   final List<Map<String, dynamic>> _toolActivities = [];
   final TextEditingController _composer = TextEditingController();
-  final AudioRecorder _audioRecorder = AudioRecorder();
   final NetworkVoiceApi _voiceApi = NetworkVoiceApi();
-  final AudioPlayer _voicePlayer = AudioPlayer();
   bool _listening = false;
   bool _continuousVoiceMode = false;
   String _voiceDraft = '';
@@ -425,14 +421,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   Future<void> _startVoiceCapture() async {
-    final configured = await _voiceApi.isConfigured;
-    if (!configured) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Configure as APIs Deepgram e ElevenLabs em Configurações > Voz.')),
-      );
-      _continuousVoiceMode = false;
-      return;
-    }
+    if (!_continuousVoiceMode || _listening || _running) return;
     final micStatus = await Permission.microphone.status;
     if (!micStatus.isGranted) {
       final requested = await Permission.microphone.request();
@@ -445,64 +434,42 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       }
     }
     try {
-      final temp = await getTemporaryDirectory();
-      final path = '${temp.path}/network_voice_${DateTime.now().microsecondsSinceEpoch}.wav';
-      await _audioRecorder.start(
-        const RecordConfig(encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1),
-        path: path,
-      );
-      if (mounted) setState(() => _listening = true);
+      await _voiceApi.startListening(onFinalResult: (transcript) async {
+        if (!_continuousVoiceMode || !mounted) return;
+        setState(() => _listening = false);
+        _voiceDraft = transcript.trim();
+        if (_voiceDraft.isEmpty) {
+          if (_continuousVoiceMode && mounted) await _startVoiceCapture();
+          return;
+        }
+        _composer.text = _voiceDraft;
+        await _setFloatingBubbleState('working');
+        await _send(speakResponse: true, promptOverride: _voiceDraft);
+        if (_continuousVoiceMode && mounted && !_running) {
+          await _startVoiceCapture();
+        }
+      });
+      if (mounted) setState(() {
+        _listening = true;
+        _activity = 'ESCUTANDO VOCÊ';
+      });
       await _setFloatingBubbleState('listening');
     } catch (e) {
       _continuousVoiceMode = false;
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Não foi possível iniciar o microfone: $e')),
-      );
+      if (mounted) {
+        setState(() => _listening = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Não foi possível iniciar a escuta: $e')),
+        );
+      }
     }
   }
 
   Future<void> _toggleVoiceInput() async {
     if (_running) return;
     if (_listening) {
-      String? recordedPath;
-      try {
-        recordedPath = await _audioRecorder.stop();
-      } catch (e) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Falha ao encerrar gravação: $e')),
-        );
-      } finally {
-        if (mounted) setState(() => _listening = false);
-      }
-      if (recordedPath == null || recordedPath.isEmpty) {
-        if (_continuousVoiceMode && mounted) await _startVoiceCapture();
-        return;
-      }
-      final audio = File(recordedPath);
-      try {
-        if (!await audio.exists() || await audio.length() < 512) {
-          throw StateError('Áudio vazio. Tente falar novamente.');
-        }
-        if (mounted) setState(() => _activity = 'TRANSCRIBINDO SUA FALA');
-        final transcript = await _voiceApi.transcribe(audio);
-        if (!_continuousVoiceMode) return;
-        if (transcript.trim().isEmpty) {
-          throw StateError('Não identifiquei fala no áudio. Tente novamente.');
-        }
-        _voiceDraft = transcript.trim();
-        _composer.text = _voiceDraft;
-        await _setFloatingBubbleState('working');
-        await _send(speakResponse: true, promptOverride: _voiceDraft);
-      } catch (e) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Voz: $e')),
-        );
-      } finally {
-        try { await audio.delete(); } catch (_) {}
-        if (_continuousVoiceMode && mounted && !_running) {
-          await _startVoiceCapture();
-        }
-      }
+      await _voiceApi.stopListening();
+      if (mounted) setState(() => _listening = false);
       return;
     }
     _continuousVoiceMode = true;
@@ -513,11 +480,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _continuousVoiceMode = false;
     _speechQueueEnabled = false;
     _speechBuffer = '';
-    if (_listening) {
-      try { await _audioRecorder.cancel(); } catch (_) {}
-      if (mounted) setState(() => _listening = false);
-    }
-    await _voicePlayer.stop();
+    await _voiceApi.stop();
+    if (mounted) setState(() => _listening = false);
     await _setFloatingBubbleState('idle');
   }
 
@@ -551,20 +515,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (value.isEmpty || !_speechQueueEnabled) return;
     _speechQueue = _speechQueue.then((_) async {
       if (!_speechQueueEnabled || _speechQueueFailed) return;
-      final bytes = await _voiceApi.synthesize(value);
-      if (!_speechQueueEnabled || !mounted) return;
-      await _voicePlayer.stop();
-      final completed = _voicePlayer.onPlayerComplete.first;
-      final stopped = _voicePlayer.onPlayerStateChanged.firstWhere(
-        (state) => state == PlayerState.stopped || state == PlayerState.completed,
-      );
-      await _voicePlayer.play(BytesSource(bytes, mimeType: 'audio/mpeg'));
-      await Future.any([completed, stopped]);
+      await _voiceApi.speak(value);
     }).catchError((Object error) {
       _speechQueueFailed = true;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Voz da API: $error')),
+          SnackBar(content: Text('Voz do aparelho: $error')),
         );
       }
     });
@@ -624,8 +580,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _voiceCommandSubscription?.cancel();
-    _audioRecorder.dispose();
-    _voicePlayer.dispose();
     _composer.dispose();
     _chatScroll.dispose();
     // Keep the agent alive when the chat view is disposed; resume from checkpoint after process death.
