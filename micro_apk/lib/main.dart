@@ -6,10 +6,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:audioplayers/audioplayers.dart';
-import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -47,6 +46,7 @@ class NetworkWorkspace extends StatefulWidget {
 }
 
 class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBindingObserver {
+  final NetworkVoiceApi _voiceApi = NetworkVoiceApi();
   final BlackChatService _ai = BlackChatService();
   final SshManager _ssh = SshManager();
   final GithubService _github = GithubService();
@@ -59,10 +59,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   String _activity = 'SISTEMA PRONTO';
   final List<Map<String, dynamic>> _toolActivities = [];
   final TextEditingController _composer = TextEditingController();
-  final AudioRecorder _audioRecorder = AudioRecorder();
-  final NetworkVoiceApi _voiceApi = NetworkVoiceApi();
-  final AudioPlayer _voicePlayer = AudioPlayer();
   bool _listening = false;
+  bool _voiceStarting = false;
   bool _continuousVoiceMode = false;
   String _voiceDraft = '';
   String? _queuedVoicePrompt;
@@ -425,84 +423,93 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   Future<void> _startVoiceCapture() async {
-    final configured = await _voiceApi.isConfigured;
-    if (!configured) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Configure as APIs Deepgram e ElevenLabs em Configurações > Voz.')),
-      );
-      _continuousVoiceMode = false;
-      return;
-    }
-    final micStatus = await Permission.microphone.status;
-    if (!micStatus.isGranted) {
-      final requested = await Permission.microphone.request();
-      if (!requested.isGranted) {
-        _continuousVoiceMode = false;
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Permita o microfone para conversar com o NETWORK.')),
-        );
-        return;
-      }
-    }
+    if (!_continuousVoiceMode || _voiceStarting || _listening || _running) return;
+    _voiceStarting = true;
     try {
-      final temp = await getTemporaryDirectory();
-      final path = '${temp.path}/network_voice_${DateTime.now().microsecondsSinceEpoch}.wav';
-      await _audioRecorder.start(
-        const RecordConfig(encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1),
-        path: path,
+      var micStatus = await Permission.microphone.status;
+      if (!micStatus.isGranted) {
+        micStatus = await Permission.microphone.request();
+      }
+      if (!micStatus.isGranted) {
+        throw StateError('Permissão de microfone negada. Autorize o microfone do NETWORK nas configurações do Android.');
+      }
+
+      await _voiceApi.startListening(
+        onFinalResult: (transcript) async {
+          if (!_continuousVoiceMode || !mounted) return;
+          setState(() => _listening = false);
+          _voiceDraft = transcript.trim();
+          if (_voiceDraft.isEmpty) {
+            if (_continuousVoiceMode && mounted) await _startVoiceCapture();
+            return;
+          }
+          _composer.text = _voiceDraft;
+          await _setFloatingBubbleState('working');
+          await _send(speakResponse: true, promptOverride: _voiceDraft);
+          if (_continuousVoiceMode && mounted && !_running) {
+            await _startVoiceCapture();
+          }
+        },
+        onSessionEnded: () async {
+          if (!_continuousVoiceMode || !mounted || _running) return;
+          if (mounted) setState(() => _listening = false);
+          await _setFloatingBubbleState('idle');
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          if (_continuousVoiceMode && mounted && !_running && !_listening && !_voiceStarting) {
+            await _startVoiceCapture();
+          }
+        },
+        onRecognitionError: (message, permanent) {
+          if (permanent) {
+            _continuousVoiceMode = false;
+            if (mounted) {
+              setState(() {
+                _listening = false;
+                _activity = 'FALHA NO RECONHECIMENTO';
+              });
+              _setFloatingBubbleState('error');
+            }
+          }
+          if (!mounted || message.isEmpty) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Reconhecimento de voz: $message')),
+          );
+        },
       );
-      if (mounted) setState(() => _listening = true);
-      await _setFloatingBubbleState('listening');
+      if (mounted) {
+        setState(() {
+          _listening = true;
+          _activity = 'ESCUTANDO VOCÊ';
+        });
+        await _setFloatingBubbleState('listening');
+      }
     } catch (e) {
       _continuousVoiceMode = false;
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Não foi possível iniciar o microfone: $e')),
-      );
+      await _setFloatingBubbleState('error');
+      if (mounted) {
+        setState(() {
+          _listening = false;
+          _activity = 'FALHA NO MICROFONE';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Não foi possível iniciar a escuta: $e')),
+        );
+      }
+    } finally {
+      _voiceStarting = false;
     }
   }
 
   Future<void> _toggleVoiceInput() async {
-    if (_running) return;
+    if (_running || _voiceStarting) return;
     if (_listening) {
-      String? recordedPath;
-      try {
-        recordedPath = await _audioRecorder.stop();
-      } catch (e) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Falha ao encerrar gravação: $e')),
-        );
-      } finally {
-        if (mounted) setState(() => _listening = false);
-      }
-      if (recordedPath == null || recordedPath.isEmpty) {
-        if (_continuousVoiceMode && mounted) await _startVoiceCapture();
-        return;
-      }
-      final audio = File(recordedPath);
-      try {
-        if (!await audio.exists() || await audio.length() < 512) {
-          throw StateError('Áudio vazio. Tente falar novamente.');
-        }
-        if (mounted) setState(() => _activity = 'TRANSCRIBINDO SUA FALA');
-        final transcript = await _voiceApi.transcribe(audio);
-        if (!_continuousVoiceMode) return;
-        if (transcript.trim().isEmpty) {
-          throw StateError('Não identifiquei fala no áudio. Tente novamente.');
-        }
-        _voiceDraft = transcript.trim();
-        _composer.text = _voiceDraft;
-        await _setFloatingBubbleState('working');
-        await _send(speakResponse: true, promptOverride: _voiceDraft);
-      } catch (e) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Voz: $e')),
-        );
-      } finally {
-        try { await audio.delete(); } catch (_) {}
-        if (_continuousVoiceMode && mounted && !_running) {
-          await _startVoiceCapture();
-        }
-      }
+      _continuousVoiceMode = false;
+      await _voiceApi.stopListening();
+      if (mounted) setState(() {
+        _listening = false;
+        _activity = 'SISTEMA PRONTO';
+      });
+      await _setFloatingBubbleState('idle');
       return;
     }
     _continuousVoiceMode = true;
@@ -513,11 +520,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _continuousVoiceMode = false;
     _speechQueueEnabled = false;
     _speechBuffer = '';
-    if (_listening) {
-      try { await _audioRecorder.cancel(); } catch (_) {}
-      if (mounted) setState(() => _listening = false);
-    }
-    await _voicePlayer.stop();
+    await _voiceApi.stop();
+    if (mounted) setState(() => _listening = false);
     await _setFloatingBubbleState('idle');
   }
 
@@ -551,20 +555,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (value.isEmpty || !_speechQueueEnabled) return;
     _speechQueue = _speechQueue.then((_) async {
       if (!_speechQueueEnabled || _speechQueueFailed) return;
-      final bytes = await _voiceApi.synthesize(value);
-      if (!_speechQueueEnabled || !mounted) return;
-      await _voicePlayer.stop();
-      final completed = _voicePlayer.onPlayerComplete.first;
-      final stopped = _voicePlayer.onPlayerStateChanged.firstWhere(
-        (state) => state == PlayerState.stopped || state == PlayerState.completed,
-      );
-      await _voicePlayer.play(BytesSource(bytes, mimeType: 'audio/mpeg'));
-      await Future.any([completed, stopped]);
+      await _voiceApi.speak(value);
     }).catchError((Object error) {
       _speechQueueFailed = true;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Voz da API: $error')),
+          SnackBar(content: Text('Voz do aparelho: $error')),
         );
       }
     });
@@ -624,8 +620,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _voiceCommandSubscription?.cancel();
-    _audioRecorder.dispose();
-    _voicePlayer.dispose();
     _composer.dispose();
     _chatScroll.dispose();
     // Keep the agent alive when the chat view is disposed; resume from checkpoint after process death.
@@ -1675,8 +1669,14 @@ class SettingsWorkspace extends StatefulWidget {
 }
 class _SettingsWorkspaceState extends State<SettingsWorkspace> {
   late final TextEditingController _appName = TextEditingController(text: 'NET work');
-  bool _loading = true, _saving = false, _multiWindowEnabled = false, _floatingBubbleEnabled = true, _screenReadingEnabled = true, _autoSpeechEnabled = true;
-  final NetworkVoiceApi _voiceApi = NetworkVoiceApi();
+  bool _loading = true, _saving = false, _multiWindowEnabled = false, _floatingBubbleEnabled = true, _screenReadingEnabled = true, _autoSpeechEnabled = true, _voicesLoading = false;
+  final FlutterTts _voicePreview = FlutterTts();
+  List<Map<String, dynamic>> _availableVoices = [];
+  String? _selectedVoiceKey;
+  double _voiceRate = 0.48, _voicePitch = 1.04;
+  static const _voiceKey = 'network_tts_voice_v1';
+  static const _voiceRateKey = 'network_tts_rate_v1';
+  static const _voicePitchKey = 'network_tts_pitch_v1';
   static const _autoSpeechKey = 'network_auto_speech_v1';
   static const _appearanceKey = 'network_void_appearance_v1';
   static const _multiWindowKey = 'network_multi_window_mode_v1';
@@ -1690,6 +1690,10 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
     _floatingBubbleEnabled = prefs.getBool(_floatingBubbleKey) ?? true;
     _screenReadingEnabled = prefs.getBool(_screenReadingKey) ?? true;
     _autoSpeechEnabled = prefs.getBool(_autoSpeechKey) ?? true;
+    _voiceRate = prefs.getDouble(_voiceRateKey) ?? 0.48;
+    _voicePitch = prefs.getDouble(_voicePitchKey) ?? 1.04;
+    _selectedVoiceKey = prefs.getString(_voiceKey);
+    await _loadVoices();
     final raw = prefs.getString(_appearanceKey);
     if (raw != null) {
       try {
@@ -1705,6 +1709,50 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
     }
     if (mounted) setState(() => _loading = false);
   }
+  String _voiceId(Map<String, dynamic> voice) => jsonEncode({'name': voice['name']?.toString() ?? '', 'locale': voice['locale']?.toString() ?? ''});
+  Future<void> _loadVoices() async {
+    if (mounted) setState(() => _voicesLoading = true);
+    try {
+      await _voicePreview.setLanguage('pt-BR');
+      final raw = await _voicePreview.getVoices;
+      final voices = raw is List ? raw.whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) {
+        final locale = (v['locale'] ?? '').toString().toLowerCase().replaceAll('_', '-');
+        return locale.startsWith('pt-br') || locale == 'pt';
+      }).toList() : <Map<String, dynamic>>[];
+      voices.sort((x, y) => (x['name'] ?? '').toString().compareTo((y['name'] ?? '').toString()));
+      if (mounted) setState(() {
+        _availableVoices = voices;
+        if (_selectedVoiceKey != null && !voices.any((v) => _voiceId(v) == _selectedVoiceKey)) _selectedVoiceKey = null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _availableVoices = []);
+    } finally {
+      if (mounted) setState(() => _voicesLoading = false);
+    }
+  }
+  Future<void> _saveVoiceSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (_selectedVoiceKey == null) {
+      await prefs.remove(_voiceKey);
+    } else {
+      await prefs.setString(_voiceKey, _selectedVoiceKey!);
+    }
+    await prefs.setDouble(_voiceRateKey, _voiceRate);
+    await prefs.setDouble(_voicePitchKey, _voicePitch);
+    await _voicePreview.setSpeechRate(_voiceRate);
+    await _voicePreview.setPitch(_voicePitch);
+    final chosen = _availableVoices.where((v) => _voiceId(v) == _selectedVoiceKey).toList();
+    if (chosen.isNotEmpty) await _voicePreview.setVoice({'name': chosen.first['name'].toString(), 'locale': chosen.first['locale'].toString()});
+  }
+  Future<void> _previewVoice() async {
+    try {
+      await _saveVoiceSettings();
+      await _voicePreview.setLanguage('pt-BR');
+      await _voicePreview.speak('Olá! Esta é a voz selecionada para o NETWORK.');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível reproduzir a prévia: $e')));
+    }
+  }
   Future<void> _saveAppearance() async {
     VoidDesignSystem.appName.value = _appName.text.trim().isEmpty ? 'NET work' : _appName.text.trim();
     final prefs = await SharedPreferences.getInstance();
@@ -1715,43 +1763,6 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       'motion': VoidDesignSystem.motion.value,
     }));
   }
-  Future<void> _configureVoiceApis() async {
-    final current = await _voiceApi.readConfig();
-    final deepgram = TextEditingController(text: current['deepgram']);
-    final eleven = TextEditingController(text: current['elevenlabs']);
-    final voiceId = TextEditingController(text: current['voiceId']);
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('APIs de voz do NETWORK'),
-        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: deepgram, obscureText: true, decoration: const InputDecoration(labelText: 'Chave Deepgram', hintText: 'API key')),
-          const SizedBox(height: 10),
-          TextField(controller: eleven, obscureText: true, decoration: const InputDecoration(labelText: 'Chave ElevenLabs', hintText: 'API key')),
-          const SizedBox(height: 10),
-          TextField(controller: voiceId, decoration: const InputDecoration(labelText: 'ID da voz ElevenLabs')),
-          const SizedBox(height: 8),
-          const Text('Deepgram transcreve sua fala em português. ElevenLabs fala as respostas. O Kilo continua sendo o cérebro do NETWORK.', style: TextStyle(fontSize: 10)),
-        ])),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCELAR')),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('SALVAR')),
-        ],
-      ),
-    );
-    if (accepted == true) {
-      try {
-        await _voiceApi.saveConfig(deepgramKey: deepgram.text, elevenLabsKey: eleven.text, voiceId: voiceId.text);
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('APIs de voz salvas com segurança.')));
-      } catch (e) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Configuração de voz: $e')));
-      }
-    }
-    deepgram.dispose();
-    eleven.dispose();
-    voiceId.dispose();
-  }
-
   Future<void> _setMultiWindowEnabled(bool enabled) async {
     setState(() => _multiWindowEnabled = enabled);
     final prefs = await SharedPreferences.getInstance();
@@ -1782,7 +1793,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Falha ao salvar: $e')));
     } finally { if (mounted) setState(() => _saving = false); }
   }
-  @override void dispose() { _appName.dispose(); super.dispose(); }
+  @override void dispose() { _appName.dispose(); _voicePreview.stop(); super.dispose(); }
 
   Widget _sectionTitle(String title, String number) => Padding(
     padding: const EdgeInsets.only(bottom: 13),
@@ -1885,7 +1896,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text('Fala automática', style: TextStyle(fontSize: 11)),
-          subtitle: const Text('Lê em voz alta as respostas completas do NETWORK. Respostas longas são divididas em partes.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
+          subtitle: const Text('Fala as respostas em partes enquanto o NETWORK gera o texto. Usa os serviços de voz disponíveis no Android.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
           value: _autoSpeechEnabled,
           onChanged: (value) async {
             final prefs = await SharedPreferences.getInstance();
@@ -1893,12 +1904,39 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
             if (mounted) setState(() => _autoSpeechEnabled = value);
           },
         ),
+        const SizedBox(height: 14),
+        const Text('VOZ DE RESPOSTA', style: TextStyle(fontSize: 9, letterSpacing: .8, color: Color(0xFF888888))),
         const SizedBox(height: 8),
-        SizedBox(width: double.infinity, child: OutlinedButton.icon(
-          onPressed: _configureVoiceApis,
-          icon: const Icon(Icons.tune, size: 16),
-          label: const Text('CONFIGURAR APIs DE VOZ'),
-        )),
+        if (_voicesLoading) const LinearProgressIndicator(minHeight: 2)
+        else DropdownButtonFormField<String>(
+          value: _selectedVoiceKey != null && _availableVoices.any((v) => _voiceId(v) == _selectedVoiceKey) ? _selectedVoiceKey : '',
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Escolher voz', border: OutlineInputBorder(), isDense: true),
+          items: [
+            const DropdownMenuItem<String>(value: '', child: Text('Voz padrão do Android')),
+            ..._availableVoices.map((voice) {
+              final name = (voice['name'] ?? 'Voz').toString();
+              final locale = (voice['locale'] ?? '').toString();
+              return DropdownMenuItem<String>(value: _voiceId(voice), child: Text('$name ($locale)', overflow: TextOverflow.ellipsis));
+            }),
+          ],
+          onChanged: (value) async {
+            setState(() => _selectedVoiceKey = value == null || value.isEmpty ? null : value);
+            await _saveVoiceSettings();
+          },
+        ),
+        const SizedBox(height: 12),
+        Text('Velocidade  ${_voiceRate.toStringAsFixed(2)}', style: const TextStyle(fontSize: 10)),
+        Slider(value: _voiceRate, min: 0.25, max: 0.75, divisions: 20, onChanged: (v) => setState(() => _voiceRate = v), onChangeEnd: (_) => _saveVoiceSettings()),
+        Text('Tom  ${_voicePitch.toStringAsFixed(2)}', style: const TextStyle(fontSize: 10)),
+        Slider(value: _voicePitch, min: 0.5, max: 1.5, divisions: 20, onChanged: (v) => setState(() => _voicePitch = v), onChangeEnd: (_) => _saveVoiceSettings()),
+        Row(children: [
+          Expanded(child: OutlinedButton.icon(onPressed: _voicesLoading ? null : _loadVoices, icon: const Icon(Icons.refresh, size: 15), label: const Text('Atualizar vozes'))),
+          const SizedBox(width: 8),
+          Expanded(child: FilledButton.icon(onPressed: _previewVoice, icon: const Icon(Icons.volume_up, size: 15), label: const Text('Ouvir prévia'))),
+        ]),
+        const SizedBox(height: 8),
+        const Text('As opções dependem das vozes instaladas no Android. O Kilo continua sendo o cérebro da conversa.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
       ])),
       const Divider(height: 1),
       Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
