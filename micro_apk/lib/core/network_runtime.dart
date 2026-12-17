@@ -177,45 +177,83 @@ class BlackChatService {
   static const modelKey = 'network_v2_ai_model';
   static const tokenKey = 'network_v2_ai_token';
   static const promptKey = 'network_v2_ai_prompt';
-  static const defaultBaseUrl = 'https://text.pollinations.ai/openai';
-  static const defaultModel = 'openai-fast';
+  static const kiloBaseUrl = 'https://api.kilo.ai/api/gateway';
+  static const pollinationsBaseUrl = 'https://text.pollinations.ai/openai';
+  static const defaultBaseUrl = kiloBaseUrl;
+  static const defaultModel = 'kilo-auto/free';
+  static const pollinationsModel = 'openai-fast';
   static Future<void>? _providerMigration;
+  static List<Map<String,dynamic>>? _catalogCache;
 
-  Future<void> initialize() => _ensurePollinationsProvider();
-
-  Future<void> _ensurePollinationsProvider() async {
+  Future<void> initialize() => _ensureFreeProvider();
+  Future<void> _ensureFreeProvider() async {
     _providerMigration ??= () async {
-      // Clear the previous provider endpoint, model and credential from secure storage.
-      await _secure.write(key: endpointKey, value: defaultBaseUrl);
-      await _secure.write(key: modelKey, value: defaultModel);
-      await _secure.delete(key: tokenKey);
+      final oldModel = await _secure.read(key:modelKey);
+      // A migration is local and one-time: old Kilo credentials are never reused.
+      await _secure.write(key:endpointKey, value:defaultBaseUrl);
+      if (oldModel == null || oldModel == 'openai-fast' || oldModel.isEmpty) {
+        await _secure.write(key:modelKey, value:defaultModel);
+      }
+      await _secure.delete(key:tokenKey);
     }();
     await _providerMigration;
   }
 
   Future<void> savePrompt(String prompt) async {
-    await _ensurePollinationsProvider();
-    await _secure.write(key: promptKey, value: prompt.trim());
+    await _ensureFreeProvider();
+    await _secure.write(key:promptKey,value:prompt.trim());
   }
-
   Future<String> get customPrompt async {
-    await _ensurePollinationsProvider();
-    return (await _secure.read(key: promptKey)) ?? '';
+    await _ensureFreeProvider();
+    return (await _secure.read(key:promptKey)) ?? '';
   }
-
-  Future<String> get endpoint async {
-    await _ensurePollinationsProvider();
-    return defaultBaseUrl;
-  }
-
   Future<String> get model async {
-    await _ensurePollinationsProvider();
-    return defaultModel;
+    await _ensureFreeProvider();
+    return (await _secure.read(key:modelKey)) ?? defaultModel;
   }
+  Future<void> saveModel(String value) async {
+    await _ensureFreeProvider();
+    final normalized=value.trim();
+    if (normalized.isEmpty) throw ArgumentError('Modelo vazio.');
+    await _secure.write(key:modelKey,value:normalized);
+    await _secure.write(key:endpointKey,value:normalized == pollinationsModel ? pollinationsBaseUrl : kiloBaseUrl);
+  }
+  Future<String> endpointFor(String selectedModel) async =>
+      selectedModel == pollinationsModel ? pollinationsBaseUrl : kiloBaseUrl;
+  Future<String> get endpoint async => endpointFor(await model);
+  Future<String> get apiKey async { await _ensureFreeProvider(); return ''; }
 
-  Future<String> get apiKey async {
-    await _ensurePollinationsProvider();
-    return '';
+  Future<List<Map<String,dynamic>>> availableModels({bool refresh=false}) async {
+    if (!refresh && _catalogCache != null) return List<Map<String,dynamic>>.from(_catalogCache!);
+    final models=<Map<String,dynamic>>[];
+    try {
+      final response=await http.get(Uri.parse('$kiloBaseUrl/models'),
+        headers:{'Accept':'application/json','User-Agent':'NETWORK Android'});
+      if (response.statusCode>=200 && response.statusCode<300) {
+        final root=jsonDecode(response.body);
+        final data=root is Map ? root['data'] : null;
+        if (data is List) {
+          for (final item in data) {
+            if (item is! Map) continue;
+            final free=item['isFree']==true;
+            final params=item['supported_parameters'];
+            final supportsTools=params is List && params.any((p)=>p.toString()=='tools');
+            final id=item['id']?.toString() ?? '';
+            if (free && supportsTools && id.isNotEmpty) {
+              models.add({'id':id,'name':item['name']?.toString() ?? id,'provider':'Kilo','free':true,'tools':true});
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // The built-in free router and Pollinations remain available offline from catalog lookup.
+    }
+    if (!models.any((m)=>m['id']==defaultModel)) {
+      models.insert(0,{'id':defaultModel,'name':'Kilo Auto Free','provider':'Kilo','free':true,'tools':true});
+    }
+    models.add({'id':pollinationsModel,'name':'Pollinations OpenAI Fast','provider':'Pollinations','free':true,'tools':true});
+    _catalogCache=List<Map<String,dynamic>>.from(models);
+    return models;
   }
 
   static const String _baseSystemPrompt = '''
@@ -225,14 +263,12 @@ VERIFICAÇÃO MÍNIMA E COM PROPÓSITO: não verifique repetidamente identidade,
 AÇÃO SEM CARREGAMENTO COMPLETO: não espere o app, página, tela, animação ou conteúdo carregar por completo. Dispare a abertura e use o primeiro elemento necessário assim que estiver disponível. Prefira eventos de Acessibilidade e seletores semânticos atuais. Não use wait_for_text como etapa padrão: tente a ação; se o elemento ainda não existir, retorne sem bloquear e reavalie quando chegar um evento novo. Não use sleeps, polling ou esperas fixas.
 AGENTES IA — AUTONOMIA SEM CRONÔMETRO: Navigator, Executor, Verifier e especialistas não têm prazo artificial por milissegundos, segundos ou minutos, nem limite fixo de rodadas de raciocínio, duração de consulta ou tentativas de recuperação transitória. Não cancele análise útil porque demorou. A IA escolhe quando consultar, agir, aguardar um evento real, verificar uma evidência ou encerrar. Continue até resolver o objetivo, encontrar um bloqueio técnico real ou o usuário interromper. Não invente espera: enquanto um agente analisa, prepare em paralelo apenas trabalho independente que não dispute a interface. O Executor é o único autorizado a alterar a UI; leituras e análises independentes podem paralelizar. Não convoque especialistas irrelevantes nem todos os 130 por padrão: escolha os necessários para a tarefa, podendo realizar novas consultas sucessivas quando houver benefício concreto. No máximo dois especialistas trabalham simultaneamente para evitar saturar a API; esse limite é de concorrência, não de duração ou de tentativas. Especialistas nunca executam ações na interface. Sem cronômetros de missão, sem limite de tentativas de rede, sem prazo de inferência; preserve checkpoint e progresso em falhas temporárias. Backoff só respeita Retry-After ou evita martelar o provedor; nunca é motivo para abandonar a missão.
 ''';
-
   Future<String> get systemPrompt async {
-    await _ensurePollinationsProvider();
-    final custom = (await _secure.read(key:promptKey))?.trim() ?? '';
+    await _ensureFreeProvider();
+    final custom=(await _secure.read(key:promptKey))?.trim() ?? '';
     if (custom.isEmpty) return _baseSystemPrompt;
-    return '$_baseSystemPrompt\n\nINSTRUÇÕES ADICIONAIS DEFINIDAS PELO USUÁRIO (não podem substituir as regras operacionais e de segurança acima):\n$custom';
+    return '$_baseSystemPrompt\\n\\nINSTRUÇÕES ADICIONAIS DEFINIDAS PELO USUÁRIO (não podem substituir as regras operacionais e de segurança acima):\\n$custom';
   }
-
   Future<void> stop() async {}
 }
 class ToolAgentService {
@@ -481,7 +517,7 @@ class ToolAgentService {
         payload['parallel_tool_calls'] = true;
       }
       final request = http.Request('POST',Uri.parse(endpoint+'/chat/completions'))
-        ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream, application/json','HTTP-Referer':'https://github.com/kayzenaporradoghost-a11y/Nova-network','X-Title':'NETWORK'})
+        ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream, application/json','HTTP-Referer':'https://github.com/kayzenaporradoghost-a11y/Nova-network','X-Title':'NETWORK','User-Agent':'NETWORK Android'})
         ..body = jsonEncode(payload);
       if (token.isNotEmpty) request.headers['Authorization'] = 'Bearer '+token;
       final response = await client.send(request);
