@@ -14,6 +14,7 @@ import 'agent_orchestrator.dart';
 import 'agent_performance.dart';
 import 'app_knowledge.dart';
 import 'agent_intent_router.dart';
+import 'aether_ai_pool.dart';
 
 /// Classifica falhas estruturais sem confundir "error": null com erro.
 bool _toolResultHasFailure(String raw) {
@@ -451,7 +452,9 @@ class ToolAgentService {
     }
     if (requestClient == null) _activeClient = client;
     try {
-      final payload = <String,dynamic>{'model':model,'messages':messages,'stream':true};
+      final isZen = endpoint == AetherAiPool.zen;
+      final routedModel = model.startsWith('opencode/') ? model.substring('opencode/'.length) : model;
+      final payload = <String,dynamic>{'model':routedModel,'messages':messages,'stream':true};
       if (tools.isNotEmpty) {
         payload['tools'] = tools;
         payload['tool_choice'] = 'auto';
@@ -460,7 +463,11 @@ class ToolAgentService {
       final request = http.Request('POST',Uri.parse(endpoint+'/chat/completions'))
         ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream, application/json'})
         ..body = jsonEncode(payload);
-      if (token.isNotEmpty) request.headers['Authorization'] = 'Bearer '+token;
+      if (isZen) {
+        final sessionId = 'network-'+DateTime.now().microsecondsSinceEpoch.toString();
+        request.headers.addAll({'HTTP-Referer':'https://github.com/aether-aiagent/aether','X-Title':'Aether','x-opencode-session':sessionId,'x-opencode-request':'network-'+DateTime.now().microsecondsSinceEpoch.toString(),'x-opencode-client':'aether','x-opencode-project':'default','User-Agent':'Aether'});
+      }
+      if (token.isNotEmpty && !isZen) request.headers['Authorization'] = 'Bearer '+token;
       final response = await client.send(request);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final body = await response.stream.bytesToString();
@@ -580,70 +587,61 @@ class ToolAgentService {
     required void Function(String) onProgress,
     int retryCount = 0,
   }) async {
-    // Mantém endpoint, modelo, token e histórico escolhidos pelo usuário.
-    // Nunca envia a conversa para outro provedor sem autorização.
-    var failures = retryCount;
+    // Mantém o histórico idêntico ao trocar de provedor. Uma resposta parcial
+    // nunca é reenviada para outro modelo, evitando duplicar texto ou ações.
+    var routes = await AetherAiPool.routes(endpoint:endpoint, model:model, token:token);
+    var routeIndex = 0;
+    var transientFailures = retryCount;
     while (true) {
       if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+      if (routeIndex >= routes.length) {
+        onProgress('Todos os provedores disponíveis falharam; preservando a conversa e tentando novamente.');
+        await AetherAiPool.refreshCatalogs(force:true);
+        routes = await AetherAiPool.routes(endpoint:endpoint, model:model, token:token);
+        routeIndex = 0;
+        final delay = Duration(seconds: transientFailures < 5 ? 5 * (transientFailures + 1) : 30);
+        await Future<void>.delayed(delay);
+        transientFailures++;
+        continue;
+      }
+      final route = routes[routeIndex];
+      var emittedText = false;
       try {
+        onProgress(routeIndex == 0
+            ? 'Conectando à IA'
+            : 'Alternando automaticamente para ' + route.name + ' · ' + route.model);
         return await _streamTurn(
-          endpoint:endpoint,
-          model:model,
-          token:token,
+          endpoint:route.endpoint,
+          model:route.model,
+          token:route.token,
           messages:messages,
           tools:tools,
-          onTextChunk:onTextChunk,
+          onTextChunk:(chunk) {
+            emittedText = emittedText || chunk.isNotEmpty;
+            onTextChunk(chunk);
+          },
         );
       } catch (error) {
         if (_stopped) rethrow;
+        if (emittedText) rethrow;
         final errorText = error.toString();
-        final match = RegExp(r'HTTP\s+(\d{3})', caseSensitive:false).firstMatch(errorText);
+        final match = RegExp(r'HTTP\s+(\d{3})',caseSensitive:false).firstMatch(errorText);
         final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
-        final lowerError = errorText.toLowerCase();
-        if (_isTransientAiError(error)) {
-          final previousClient = _sessionClient;
-          _sessionClient = http.Client();
-          if (identical(_activeClient, previousClient)) _activeClient = null;
-          previousClient.close();
-          failures++;
-          final delay = _aiRetryDelay(error, failures - 1);
-          final reason = status == 429
-              ? 'limite temporário do provedor'
-              : status >= 500
-                  ? 'instabilidade temporária do provedor'
-                  : 'interrupção temporária da conexão';
-          onProgress('NETWORK mantendo a tarefa: $reason. Reconectando e tentando novamente em ${delay.inSeconds}s (tentativa $failures).');
+        final lower = errorText.toLowerCase();
+        final quota = status == 402 || status == 429 || status == 401 || status == 403 ||
+            lower.contains('quota') || lower.contains('insufficient balance') ||
+            lower.contains('rate limit') || lower.contains('out of credits');
+        final transient = _isTransientAiError(error) && !quota;
+        if (transient && transientFailures < 2) {
+          transientFailures++;
+          final delay = _aiRetryDelay(error, transientFailures - 1);
+          onProgress('Falha temporária em ' + route.name + '; reconectando.');
           await Future<void>.delayed(delay);
-          if (_stopped) throw StateError('Execução interrompida pelo usuário.');
           continue;
         }
-
-        String explanation;
-        switch (status) {
-          case 400:
-          case 404:
-            explanation = 'modelo ou formato de solicitação não aceito; confira o ID do modelo e os recursos de ferramentas';
-            break;
-          case 401:
-          case 403:
-            explanation = 'chave/API sem autorização para este provedor ou modelo';
-            break;
-          case 402:
-            explanation = 'saldo/créditos insuficientes no provedor';
-            break;
-          case 503:
-            explanation = 'o provedor informou que a cota, os créditos ou o plano estão indisponíveis; verifique a conta do provedor';
-            break;
-          case 413:
-            explanation = 'solicitação grande demais; reduza anexos ou histórico';
-            break;
-          default:
-            explanation = error is TimeoutException
-                ? 'a conexão ou o provedor encerrou a inferência'
-                : 'falha não transitória na solicitação ao provedor';
-        }
-        onProgress('Falha não recuperável automaticamente: $explanation');
-        throw StateError('IA indisponível: $explanation. A tarefa foi preservada para retomada. Detalhe técnico: $error');
+        onProgress('Provedor ' + route.name + ' indisponível; tentando a próxima IA.');
+        routeIndex++;
+        transientFailures = 0;
       }
     }
   }
