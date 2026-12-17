@@ -147,7 +147,7 @@ class _AiConfigurationWorkspaceState extends State<AiConfigurationWorkspace>{
   final _prompt=TextEditingController();
   bool _loading=true,_saving=false;
   @override void initState(){super.initState();_load();}
-  Future<void> _load()async{await widget.ai.initialize();_prompt.text=await widget.ai.systemPrompt;if(mounted)setState(()=>_loading=false);}
+  Future<void> _load()async{await widget.ai.initialize();_prompt.text=await widget.ai.customPrompt;if(mounted)setState(()=>_loading=false);}
   Future<void> _save()async{setState(()=>_saving=true);try{await widget.ai.savePrompt(_prompt.text);if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Instruções da IA salvas no armazenamento seguro.')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Falha ao salvar: '+e.toString())));}finally{if(mounted)setState(()=>_saving=false);}}
   @override void dispose(){_prompt.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>_WorkspacePage(title:'Configuração da IA',description:'O NETWORK usa Pollinations openai-fast, acesso comunitário gratuito sem chave. O histórico e as ferramentas do agente continuam no próprio NETWORK.',child:_loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(16),children:[
