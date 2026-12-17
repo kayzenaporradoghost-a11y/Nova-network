@@ -90,13 +90,41 @@ class AetherAiPool {
       final root = jsonDecode(response.body);
       final data = root is Map ? root['data'] : null;
       if (data is! List) return const [];
-      return data.whereType<Map>().map((item) => item['id']?.toString() ?? '').where((id) {
+      return data.whereType<Map>().where((item) {
+        final id = item['id']?.toString() ?? '';
         final lower = id.toLowerCase();
-        return RegExp(r'^[a-z0-9][a-z0-9.-]*$').hasMatch(id) &&
+        final parameters = item['supported_parameters'];
+        final toolsUnavailable = parameters is List && !parameters.contains('tools');
+        return !toolsUnavailable &&
+            RegExp(r'^[a-z0-9][a-z0-9.-]*
+    } catch (_) { return const []; }
+  }
+
+  /// Primary user's connection first, then all Aether keyless offerings.
+  static Future<List<AiRoute>> routes({required String endpoint, required String model, required String token}) async {
+    // Start catalog refresh in the background: never delay the first chat turn.
+    unawaited(refreshCatalogs());
+    final routes = <AiRoute>[];
+    void add(AiRoute route) {
+      if (!routes.any((r) => r.endpoint == route.endpoint && r.model == route.model)) routes.add(route);
+    }
+    add(AiRoute(name: 'Conexão selecionada', endpoint: endpoint, model: model, token: token, keyless: token.isEmpty));
+    add(const AiRoute(name: 'Kilo gratuito', endpoint: kilo, model: 'kilo-auto/free'));
+    for (final id in _kiloFree ?? const <String>[]) {
+      if (id != 'kilo-auto/free') add(AiRoute(name: 'Kilo', endpoint: kilo, model: id));
+    }
+    for (final id in _zenFree ?? const <String>[]) {
+      add(AiRoute(name: 'OpenCode Zen', endpoint: zen, model: id));
+    }
+    add(const AiRoute(name: 'Pollinations', endpoint: pollinations, model: 'openai-fast'));
+    return routes;
+  }
+}
+).hasMatch(id) &&
             (lower.endsWith('-free') || lower == 'big-pickle') &&
             !lower.startsWith('jev-') && !lower.contains('embed') &&
             !lower.contains('rerank') && !lower.contains('safety');
-      }).map((id) => 'opencode/$id').toSet().toList();
+      }).map((item) => 'opencode/${item['id']}').toSet().toList();
     } catch (_) { return const []; }
   }
 
