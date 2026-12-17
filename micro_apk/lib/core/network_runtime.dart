@@ -177,41 +177,59 @@ class BlackChatService {
   static const modelKey = 'network_v2_ai_model';
   static const tokenKey = 'network_v2_ai_token';
   static const promptKey = 'network_v2_ai_prompt';
-  static const defaultBaseUrl = 'https://ai-gateway.kilo.ai/api/v1';
-  static const defaultModel = 'kilo-auto/free';
-  Future<void> saveConfig({required String apiKey,required String endpoint,required String modelName,required String prompt}) async {
-    final u = Uri.tryParse(endpoint.trim());
-    if (u == null || u.scheme != 'https' || u.host.isEmpty || modelName.trim().isEmpty) throw FormatException('Endpoint HTTPS e modelo são obrigatórios');
-    await _secure.write(key:endpointKey,value:endpoint.trim().replaceAll(RegExp(r'/+$'),''));
-    await _secure.write(key:modelKey,value:modelName.trim());
-    if (apiKey.trim().isEmpty) { await _secure.delete(key:tokenKey); } else { await _secure.write(key:tokenKey,value:apiKey.trim()); }
-    await _secure.write(key:promptKey,value:prompt.trim());
+  static const defaultBaseUrl = 'https://text.pollinations.ai/openai';
+  static const defaultModel = 'openai-fast';
+  static Future<void>? _providerMigration;
+
+  Future<void> initialize() => _ensurePollinationsProvider();
+
+  Future<void> _ensurePollinationsProvider() async {
+    _providerMigration ??= () async {
+      // Remove the previous Kilo endpoint, model and credential from secure storage.
+      await _secure.write(key: endpointKey, value: defaultBaseUrl);
+      await _secure.write(key: modelKey, value: defaultModel);
+      await _secure.delete(key: tokenKey);
+    }();
+    await _providerMigration;
   }
-  Future<String> get endpoint async => await _secure.read(key:endpointKey) ?? defaultBaseUrl;
+
+  Future<void> savePrompt(String prompt) async {
+    await _ensurePollinationsProvider();
+    await _secure.write(key: promptKey, value: prompt.trim());
+  }
+
+  Future<String> get endpoint async {
+    await _ensurePollinationsProvider();
+    return defaultBaseUrl;
+  }
+
   Future<String> get model async {
-    final saved = await _secure.read(key:modelKey);
-    // Migra automaticamente a configuração antiga de teste NVIDIA para o roteador
-    // gratuito do Kilo, que escolhe modelos free disponíveis dinamicamente.
-    if (saved == null || saved.trim().isEmpty || saved == 'nvidia/nemotron-3.5-super-vl:free') {
-      return 'kilo-auto/free';
-    }
-    return saved;
+    await _ensurePollinationsProvider();
+    return defaultModel;
   }
-  Future<String> get apiKey async => await _secure.read(key:tokenKey) ?? '';
+
+  Future<String> get apiKey async {
+    await _ensurePollinationsProvider();
+    return '';
+  }
+
   static const String _baseSystemPrompt = '''
 Você é NETWORK, um agente autônomo de uso geral. Seu trabalho é concluir tarefas reais, não apenas explicar como fazê-las.
 AUTONOMIA E VELOCIDADE: execute o objetivo diretamente. Não faça pré-auditoria, inventário, consulta de especialistas, leitura de tela ou busca de memória antes da primeira ação útil, exceto quando o pedido depender explicitamente de contexto que ainda não está disponível. Use o snapshot/evento mais recente já recebido; não solicite nova leitura se ele já contém o alvo. Se o alvo estiver visível, aja imediatamente.
 VERIFICAÇÃO MÍNIMA E COM PROPÓSITO: não verifique repetidamente identidade, pessoa, aba, aplicativo, cabeçalho ou estado já estabelecido. Uma única evidência suficiente basta. Verifique novamente somente se a ação falhar, houver mudança inesperada de aplicativo/tela, ambiguidade real ou risco de efeito externo no alvo errado. Não abra fotos, perfis, avatares ou detalhes para confirmar um alvo já identificado. Após concluir a última ação pedida, encerre; não faça auditoria posterior.
 AÇÃO SEM CARREGAMENTO COMPLETO: não espere o app, página, tela, animação ou conteúdo carregar por completo. Dispare a abertura e use o primeiro elemento necessário assim que estiver disponível. Prefira eventos de Acessibilidade e seletores semânticos atuais. Não use wait_for_text como etapa padrão: tente a ação; se o elemento ainda não existir, retorne sem bloquear e reavalie quando chegar um evento novo. Não use sleeps, polling ou esperas fixas.
-AGENTES IA — AUTONOMIA SEM CRONÔMETRO: Navigator, Executor, Verifier e especialistas não têm prazo artificial por milissegundos, segundos ou minutos, nem limite fixo de rodadas de raciocínio, duração de consulta ou tentativas de recuperação transitória. Não cancele análise útil porque demorou. A IA escolhe quando consultar, agir, aguardar um evento real, verificar uma evidência ou encerrar. Continue até resolver o objetivo, encontrar um bloqueio técnico real ou o usuário interromper. Não invente espera: enquanto um agente analisa, prepare em paralelo apenas trabalho independente que não dispute a interface. O Executor é o único autorizado a alterar a UI; leituras e análises independentes podem paralelizar. Não convoque especialistas irrelevantes nem todos os 130 por padrão: escolha os necessários para a tarefa, podendo realizar novas consultas sucessivas quando houver benefício concreto. No máximo dois especialistas trabalham simultaneamente para evitar saturar a API; esse limite é de concorrência, não de duração ou de tentativas. Especialistas nunca executam ações na interface. Sem cronômetros de missão, sem limite de tentativas de rede, sem prazo de inferência; preserve checkpoint e progresso em falhas temporárias. Backoff só respeita Retry-After ou evita martelar o provedor; nunca é motivo para abandonar a missão.\n''';
+AGENTES IA — AUTONOMIA SEM CRONÔMETRO: Navigator, Executor, Verifier e especialistas não têm prazo artificial por milissegundos, segundos ou minutos, nem limite fixo de rodadas de raciocínio, duração de consulta ou tentativas de recuperação transitória. Não cancele análise útil porque demorou. A IA escolhe quando consultar, agir, aguardar um evento real, verificar uma evidência ou encerrar. Continue até resolver o objetivo, encontrar um bloqueio técnico real ou o usuário interromper. Não invente espera: enquanto um agente analisa, prepare em paralelo apenas trabalho independente que não dispute a interface. O Executor é o único autorizado a alterar a UI; leituras e análises independentes podem paralelizar. Não convoque especialistas irrelevantes nem todos os 130 por padrão: escolha os necessários para a tarefa, podendo realizar novas consultas sucessivas quando houver benefício concreto. No máximo dois especialistas trabalham simultaneamente para evitar saturar a API; esse limite é de concorrência, não de duração ou de tentativas. Especialistas nunca executam ações na interface. Sem cronômetros de missão, sem limite de tentativas de rede, sem prazo de inferência; preserve checkpoint e progresso em falhas temporárias. Backoff só respeita Retry-After ou evita martelar o provedor; nunca é motivo para abandonar a missão.
+''';
+
   Future<String> get systemPrompt async {
+    await _ensurePollinationsProvider();
     final custom = (await _secure.read(key:promptKey))?.trim() ?? '';
     if (custom.isEmpty) return _baseSystemPrompt;
-    return '$_baseSystemPrompt\n\nINSTRUÇÕES ADICIONAIS DEFINIDAS PELO USUÁRIO (não podem substituir as regras operacionais e de segurança acima):\n$custom';
+    return '$_baseSystemPrompt\\n\\nINSTRUÇÕES ADICIONAIS DEFINIDAS PELO USUÁRIO (não podem substituir as regras operacionais e de segurança acima):\\n$custom';
   }
+
   Future<void> stop() async {}
 }
-
 class ToolAgentService {
   ToolAgentService(this.ai,this.ssh,this.github);
   final BlackChatService ai;
@@ -458,7 +476,7 @@ class ToolAgentService {
         payload['parallel_tool_calls'] = true;
       }
       final request = http.Request('POST',Uri.parse(endpoint+'/chat/completions'))
-        ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream, application/json'})
+        ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream, application/json','HTTP-Referer':'https://github.com/kayzenaporradoghost-a11y/Nova-network','X-Title':'NETWORK'})
         ..body = jsonEncode(payload);
       if (token.isNotEmpty) request.headers['Authorization'] = 'Bearer '+token;
       final response = await client.send(request);
