@@ -185,7 +185,7 @@ class BlackChatService {
 
   Future<void> _ensurePollinationsProvider() async {
     _providerMigration ??= () async {
-      // Remove the previous Kilo endpoint, model and credential from secure storage.
+      // Clear the previous provider endpoint, model and credential from secure storage.
       await _secure.write(key: endpointKey, value: defaultBaseUrl);
       await _secure.write(key: modelKey, value: defaultModel);
       await _secure.delete(key: tokenKey);
@@ -196,6 +196,11 @@ class BlackChatService {
   Future<void> savePrompt(String prompt) async {
     await _ensurePollinationsProvider();
     await _secure.write(key: promptKey, value: prompt.trim());
+  }
+
+  Future<String> get customPrompt async {
+    await _ensurePollinationsProvider();
+    return (await _secure.read(key: promptKey)) ?? '';
   }
 
   Future<String> get endpoint async {
