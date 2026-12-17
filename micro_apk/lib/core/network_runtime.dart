@@ -467,7 +467,7 @@ class ToolAgentService {
         final sessionId = 'network-'+DateTime.now().microsecondsSinceEpoch.toString();
         request.headers.addAll({'HTTP-Referer':'https://github.com/aether-aiagent/aether','X-Title':'Aether','x-opencode-session':sessionId,'x-opencode-request':'network-'+DateTime.now().microsecondsSinceEpoch.toString(),'x-opencode-client':'aether','x-opencode-project':'default','User-Agent':'Aether'});
       }
-      if (token.isNotEmpty && !isZen) request.headers['Authorization'] = 'Bearer '+token;
+      if (token.isNotEmpty) request.headers['Authorization'] = 'Bearer '+token;
       final response = await client.send(request);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final body = await response.stream.bytesToString();
