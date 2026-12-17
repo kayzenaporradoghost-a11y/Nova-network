@@ -100,7 +100,8 @@ class AetherAiPool {
 
   /// Primary user's connection first, then all Aether keyless offerings.
   static Future<List<AiRoute>> routes({required String endpoint, required String model, required String token}) async {
-    await refreshCatalogs();
+    // Start catalog refresh in the background: never delay the first chat turn.
+    unawaited(refreshCatalogs());
     final routes = <AiRoute>[];
     void add(AiRoute route) {
       if (!routes.any((r) => r.endpoint == route.endpoint && r.model == route.model)) routes.add(route);
