@@ -639,67 +639,69 @@ class ToolAgentService {
     required void Function(String) onProgress,
     int retryCount = 0,
   }) async {
-    // Mantém endpoint, modelo, token e histórico escolhidos pelo usuário.
-    // Nunca envia a conversa para outro provedor sem autorização.
-    var failures = retryCount;
+    var activeEndpoint=endpoint;
+    var activeModel=model;
+    var activeToken=token;
+    var failures=retryCount;
+    var pollinationsFallbackUsed=false;
     while (true) {
       if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+      var emittedText=false;
       try {
         return await _streamTurn(
-          endpoint:endpoint,
-          model:model,
-          token:token,
+          endpoint:activeEndpoint,
+          model:activeModel,
+          token:activeToken,
           messages:messages,
           tools:tools,
-          onTextChunk:onTextChunk,
+          onTextChunk:(chunk) { emittedText=true; onTextChunk(chunk); },
         );
       } catch (error) {
         if (_stopped) rethrow;
-        final errorText = error.toString();
-        final match = RegExp(r'HTTP\s+(\d{3})', caseSensitive:false).firstMatch(errorText);
-        final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
-        final lowerError = errorText.toLowerCase();
+        final errorText=error.toString();
+        final match=RegExp(r'HTTP\\s+(\\d{3})',caseSensitive:false).firstMatch(errorText);
+        final status=match==null ? 0 : int.tryParse(match.group(1)!) ?? 0;
+        final lowerError=errorText.toLowerCase();
+        final quotaFailure=status==429 || status==402 ||
+          (status==503 && (lowerError.contains('quota') || lowerError.contains('free') ||
+            lowerError.contains('rate limit') || lowerError.contains('credit')));
+        // Aether-style free-pool fallback: switch only before any answer bytes were
+        // delivered, so the user never receives duplicated or mixed partial answers.
+        if (!pollinationsFallbackUsed && !emittedText &&
+            activeEndpoint==BlackChatService.kiloBaseUrl && quotaFailure) {
+          pollinationsFallbackUsed=true;
+          activeEndpoint=BlackChatService.pollinationsBaseUrl;
+          activeModel=BlackChatService.pollinationsModel;
+          activeToken='';
+          failures=0;
+          onProgress('Kilo atingiu o limite gratuito; alternando para Pollinations.');
+          continue;
+        }
         if (_isTransientAiError(error)) {
-          final previousClient = _sessionClient;
-          _sessionClient = http.Client();
-          if (identical(_activeClient, previousClient)) _activeClient = null;
+          final previousClient=_sessionClient;
+          _sessionClient=http.Client();
+          if (identical(_activeClient,previousClient)) _activeClient=null;
           previousClient.close();
           failures++;
-          final delay = _aiRetryDelay(error, failures - 1);
-          final reason = status == 429
-              ? 'limite temporário do provedor'
-              : status >= 500
-                  ? 'instabilidade temporária do provedor'
-                  : 'interrupção temporária da conexão';
+          final delay=_aiRetryDelay(error,failures-1);
+          final reason=status==429 ? 'limite temporário do provedor' :
+            status>=500 ? 'instabilidade temporária do provedor' :
+            'interrupção temporária da conexão';
           onProgress('NETWORK mantendo a tarefa: $reason. Reconectando e tentando novamente em ${delay.inSeconds}s (tentativa $failures).');
           await Future<void>.delayed(delay);
           if (_stopped) throw StateError('Execução interrompida pelo usuário.');
           continue;
         }
-
         String explanation;
-        switch (status) {
+        switch(status) {
           case 400:
-          case 404:
-            explanation = 'modelo ou formato de solicitação não aceito; confira o ID do modelo e os recursos de ferramentas';
-            break;
+          case 404: explanation='modelo ou formato de solicitação não aceito; confira o ID do modelo e os recursos de ferramentas'; break;
           case 401:
-          case 403:
-            explanation = 'chave/API sem autorização para este provedor ou modelo';
-            break;
-          case 402:
-            explanation = 'saldo/créditos insuficientes no provedor';
-            break;
-          case 503:
-            explanation = 'o provedor informou que a cota, os créditos ou o plano estão indisponíveis; verifique a conta do provedor';
-            break;
-          case 413:
-            explanation = 'solicitação grande demais; reduza anexos ou histórico';
-            break;
-          default:
-            explanation = error is TimeoutException
-                ? 'a conexão ou o provedor encerrou a inferência'
-                : 'falha não transitória na solicitação ao provedor';
+          case 403: explanation='provedor não autorizou este modelo ou solicitação'; break;
+          case 402: explanation='cota gratuita indisponível neste momento'; break;
+          case 503: explanation='provedor informou indisponibilidade de cota ou serviço'; break;
+          case 413: explanation='solicitação grande demais; reduza anexos ou histórico'; break;
+          default: explanation=error is TimeoutException ? 'a conexão ou o provedor encerrou a inferência' : 'falha não transitória na solicitação ao provedor';
         }
         onProgress('Falha não recuperável automaticamente: $explanation');
         throw StateError('IA indisponível: $explanation. A tarefa foi preservada para retomada. Detalhe técnico: $error');
