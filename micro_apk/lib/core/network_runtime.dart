@@ -177,41 +177,100 @@ class BlackChatService {
   static const modelKey = 'network_v2_ai_model';
   static const tokenKey = 'network_v2_ai_token';
   static const promptKey = 'network_v2_ai_prompt';
-  static const defaultBaseUrl = 'https://ai-gateway.kilo.ai/api/v1';
+  static const kiloBaseUrl = 'https://api.kilo.ai/api/gateway';
+  static const pollinationsBaseUrl = 'https://text.pollinations.ai/openai';
+  static const defaultBaseUrl = kiloBaseUrl;
   static const defaultModel = 'kilo-auto/free';
-  Future<void> saveConfig({required String apiKey,required String endpoint,required String modelName,required String prompt}) async {
-    final u = Uri.tryParse(endpoint.trim());
-    if (u == null || u.scheme != 'https' || u.host.isEmpty || modelName.trim().isEmpty) throw FormatException('Endpoint HTTPS e modelo são obrigatórios');
-    await _secure.write(key:endpointKey,value:endpoint.trim().replaceAll(RegExp(r'/+$'),''));
-    await _secure.write(key:modelKey,value:modelName.trim());
-    if (apiKey.trim().isEmpty) { await _secure.delete(key:tokenKey); } else { await _secure.write(key:tokenKey,value:apiKey.trim()); }
+  static const pollinationsModel = 'openai-fast';
+  static Future<void>? _providerMigration;
+  static List<Map<String,dynamic>>? _catalogCache;
+
+  Future<void> initialize() => _ensureFreeProvider();
+  Future<void> _ensureFreeProvider() async {
+    _providerMigration ??= () async {
+      final oldModel = await _secure.read(key:modelKey);
+      // A migration is local and one-time: old Kilo credentials are never reused.
+      await _secure.write(key:endpointKey, value:defaultBaseUrl);
+      if (oldModel == null || oldModel == 'openai-fast' || oldModel.isEmpty) {
+        await _secure.write(key:modelKey, value:defaultModel);
+      }
+      await _secure.delete(key:tokenKey);
+    }();
+    await _providerMigration;
+  }
+
+  Future<void> savePrompt(String prompt) async {
+    await _ensureFreeProvider();
     await _secure.write(key:promptKey,value:prompt.trim());
   }
-  Future<String> get endpoint async => await _secure.read(key:endpointKey) ?? defaultBaseUrl;
-  Future<String> get model async {
-    final saved = await _secure.read(key:modelKey);
-    // Migra automaticamente a configuração antiga de teste NVIDIA para o roteador
-    // gratuito do Kilo, que escolhe modelos free disponíveis dinamicamente.
-    if (saved == null || saved.trim().isEmpty || saved == 'nvidia/nemotron-3.5-super-vl:free') {
-      return 'kilo-auto/free';
-    }
-    return saved;
+  Future<String> get customPrompt async {
+    await _ensureFreeProvider();
+    return (await _secure.read(key:promptKey)) ?? '';
   }
-  Future<String> get apiKey async => await _secure.read(key:tokenKey) ?? '';
+  Future<String> get model async {
+    await _ensureFreeProvider();
+    return (await _secure.read(key:modelKey)) ?? defaultModel;
+  }
+  Future<void> saveModel(String value) async {
+    await _ensureFreeProvider();
+    final normalized=value.trim();
+    if (normalized.isEmpty) throw ArgumentError('Modelo vazio.');
+    await _secure.write(key:modelKey,value:normalized);
+    await _secure.write(key:endpointKey,value:normalized == pollinationsModel ? pollinationsBaseUrl : kiloBaseUrl);
+  }
+  Future<String> endpointFor(String selectedModel) async =>
+      selectedModel == pollinationsModel ? pollinationsBaseUrl : kiloBaseUrl;
+  Future<String> get endpoint async => endpointFor(await model);
+  Future<String> get apiKey async { await _ensureFreeProvider(); return ''; }
+
+  Future<List<Map<String,dynamic>>> availableModels({bool refresh=false}) async {
+    if (!refresh && _catalogCache != null) return List<Map<String,dynamic>>.from(_catalogCache!);
+    final models=<Map<String,dynamic>>[];
+    try {
+      final response=await http.get(Uri.parse('$kiloBaseUrl/models'),
+        headers:{'Accept':'application/json','User-Agent':'NETWORK Android'});
+      if (response.statusCode>=200 && response.statusCode<300) {
+        final root=jsonDecode(response.body);
+        final data=root is Map ? root['data'] : null;
+        if (data is List) {
+          for (final item in data) {
+            if (item is! Map) continue;
+            final free=item['isFree']==true;
+            final params=item['supported_parameters'];
+            final supportsTools=params is List && params.any((p)=>p.toString()=='tools');
+            final id=item['id']?.toString() ?? '';
+            if (free && supportsTools && id.isNotEmpty) {
+              models.add({'id':id,'name':item['name']?.toString() ?? id,'provider':'Kilo','free':true,'tools':true});
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // The built-in free router and Pollinations remain available offline from catalog lookup.
+    }
+    if (!models.any((m)=>m['id']==defaultModel)) {
+      models.insert(0,{'id':defaultModel,'name':'Kilo Auto Free','provider':'Kilo','free':true,'tools':true});
+    }
+    models.add({'id':pollinationsModel,'name':'Pollinations OpenAI Fast','provider':'Pollinations','free':true,'tools':true});
+    _catalogCache=List<Map<String,dynamic>>.from(models);
+    return models;
+  }
+
   static const String _baseSystemPrompt = '''
 Você é NETWORK, um agente autônomo de uso geral. Seu trabalho é concluir tarefas reais, não apenas explicar como fazê-las.
 AUTONOMIA E VELOCIDADE: execute o objetivo diretamente. Não faça pré-auditoria, inventário, consulta de especialistas, leitura de tela ou busca de memória antes da primeira ação útil, exceto quando o pedido depender explicitamente de contexto que ainda não está disponível. Use o snapshot/evento mais recente já recebido; não solicite nova leitura se ele já contém o alvo. Se o alvo estiver visível, aja imediatamente.
 VERIFICAÇÃO MÍNIMA E COM PROPÓSITO: não verifique repetidamente identidade, pessoa, aba, aplicativo, cabeçalho ou estado já estabelecido. Uma única evidência suficiente basta. Verifique novamente somente se a ação falhar, houver mudança inesperada de aplicativo/tela, ambiguidade real ou risco de efeito externo no alvo errado. Não abra fotos, perfis, avatares ou detalhes para confirmar um alvo já identificado. Após concluir a última ação pedida, encerre; não faça auditoria posterior.
 AÇÃO SEM CARREGAMENTO COMPLETO: não espere o app, página, tela, animação ou conteúdo carregar por completo. Dispare a abertura e use o primeiro elemento necessário assim que estiver disponível. Prefira eventos de Acessibilidade e seletores semânticos atuais. Não use wait_for_text como etapa padrão: tente a ação; se o elemento ainda não existir, retorne sem bloquear e reavalie quando chegar um evento novo. Não use sleeps, polling ou esperas fixas.
-AGENTES IA — AUTONOMIA SEM CRONÔMETRO: Navigator, Executor, Verifier e especialistas não têm prazo artificial por milissegundos, segundos ou minutos, nem limite fixo de rodadas de raciocínio, duração de consulta ou tentativas de recuperação transitória. Não cancele análise útil porque demorou. A IA escolhe quando consultar, agir, aguardar um evento real, verificar uma evidência ou encerrar. Continue até resolver o objetivo, encontrar um bloqueio técnico real ou o usuário interromper. Não invente espera: enquanto um agente analisa, prepare em paralelo apenas trabalho independente que não dispute a interface. O Executor é o único autorizado a alterar a UI; leituras e análises independentes podem paralelizar. Não convoque especialistas irrelevantes nem todos os 130 por padrão: escolha os necessários para a tarefa, podendo realizar novas consultas sucessivas quando houver benefício concreto. No máximo dois especialistas trabalham simultaneamente para evitar saturar a API; esse limite é de concorrência, não de duração ou de tentativas. Especialistas nunca executam ações na interface. Sem cronômetros de missão, sem limite de tentativas de rede, sem prazo de inferência; preserve checkpoint e progresso em falhas temporárias. Backoff só respeita Retry-After ou evita martelar o provedor; nunca é motivo para abandonar a missão.\n''';
+AGENTES IA — AUTONOMIA SEM CRONÔMETRO: Navigator, Executor, Verifier e especialistas não têm prazo artificial por milissegundos, segundos ou minutos, nem limite fixo de rodadas de raciocínio, duração de consulta ou tentativas de recuperação transitória. Não cancele análise útil porque demorou. A IA escolhe quando consultar, agir, aguardar um evento real, verificar uma evidência ou encerrar. Continue até resolver o objetivo, encontrar um bloqueio técnico real ou o usuário interromper. Não invente espera: enquanto um agente analisa, prepare em paralelo apenas trabalho independente que não dispute a interface. O Executor é o único autorizado a alterar a UI; leituras e análises independentes podem paralelizar. Não convoque especialistas irrelevantes nem todos os 130 por padrão: escolha os necessários para a tarefa, podendo realizar novas consultas sucessivas quando houver benefício concreto. No máximo dois especialistas trabalham simultaneamente para evitar saturar a API; esse limite é de concorrência, não de duração ou de tentativas. Especialistas nunca executam ações na interface. Sem cronômetros de missão, sem limite de tentativas de rede, sem prazo de inferência; preserve checkpoint e progresso em falhas temporárias. Backoff só respeita Retry-After ou evita martelar o provedor; nunca é motivo para abandonar a missão.
+''';
   Future<String> get systemPrompt async {
-    final custom = (await _secure.read(key:promptKey))?.trim() ?? '';
+    await _ensureFreeProvider();
+    final custom=(await _secure.read(key:promptKey))?.trim() ?? '';
     if (custom.isEmpty) return _baseSystemPrompt;
-    return '$_baseSystemPrompt\n\nINSTRUÇÕES ADICIONAIS DEFINIDAS PELO USUÁRIO (não podem substituir as regras operacionais e de segurança acima):\n$custom';
+    return '$_baseSystemPrompt\\n\\nINSTRUÇÕES ADICIONAIS DEFINIDAS PELO USUÁRIO (não podem substituir as regras operacionais e de segurança acima):\\n$custom';
   }
   Future<void> stop() async {}
 }
-
 class ToolAgentService {
   ToolAgentService(this.ai,this.ssh,this.github);
   final BlackChatService ai;
@@ -458,7 +517,7 @@ class ToolAgentService {
         payload['parallel_tool_calls'] = true;
       }
       final request = http.Request('POST',Uri.parse(endpoint+'/chat/completions'))
-        ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream, application/json'})
+        ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream, application/json','HTTP-Referer':'https://github.com/kayzenaporradoghost-a11y/Nova-network','X-Title':'NETWORK','User-Agent':'NETWORK Android'})
         ..body = jsonEncode(payload);
       if (token.isNotEmpty) request.headers['Authorization'] = 'Bearer '+token;
       final response = await client.send(request);
@@ -580,67 +639,69 @@ class ToolAgentService {
     required void Function(String) onProgress,
     int retryCount = 0,
   }) async {
-    // Mantém endpoint, modelo, token e histórico escolhidos pelo usuário.
-    // Nunca envia a conversa para outro provedor sem autorização.
-    var failures = retryCount;
+    var activeEndpoint=endpoint;
+    var activeModel=model;
+    var activeToken=token;
+    var failures=retryCount;
+    var pollinationsFallbackUsed=false;
     while (true) {
       if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+      var emittedText=false;
       try {
         return await _streamTurn(
-          endpoint:endpoint,
-          model:model,
-          token:token,
+          endpoint:activeEndpoint,
+          model:activeModel,
+          token:activeToken,
           messages:messages,
           tools:tools,
-          onTextChunk:onTextChunk,
+          onTextChunk:(chunk) { emittedText=true; onTextChunk(chunk); },
         );
       } catch (error) {
         if (_stopped) rethrow;
-        final errorText = error.toString();
-        final match = RegExp(r'HTTP\s+(\d{3})', caseSensitive:false).firstMatch(errorText);
-        final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
-        final lowerError = errorText.toLowerCase();
+        final errorText=error.toString();
+        final match=RegExp(r'HTTP\\s+(\\d{3})',caseSensitive:false).firstMatch(errorText);
+        final status=match==null ? 0 : int.tryParse(match.group(1)!) ?? 0;
+        final lowerError=errorText.toLowerCase();
+        final quotaFailure=status==429 || status==402 ||
+          (status==503 && (lowerError.contains('quota') || lowerError.contains('free') ||
+            lowerError.contains('rate limit') || lowerError.contains('credit')));
+        // Aether-style free-pool fallback: switch only before any answer bytes were
+        // delivered, so the user never receives duplicated or mixed partial answers.
+        if (!pollinationsFallbackUsed && !emittedText &&
+            activeEndpoint==BlackChatService.kiloBaseUrl && quotaFailure) {
+          pollinationsFallbackUsed=true;
+          activeEndpoint=BlackChatService.pollinationsBaseUrl;
+          activeModel=BlackChatService.pollinationsModel;
+          activeToken='';
+          failures=0;
+          onProgress('Kilo atingiu o limite gratuito; alternando para Pollinations.');
+          continue;
+        }
         if (_isTransientAiError(error)) {
-          final previousClient = _sessionClient;
-          _sessionClient = http.Client();
-          if (identical(_activeClient, previousClient)) _activeClient = null;
+          final previousClient=_sessionClient;
+          _sessionClient=http.Client();
+          if (identical(_activeClient,previousClient)) _activeClient=null;
           previousClient.close();
           failures++;
-          final delay = _aiRetryDelay(error, failures - 1);
-          final reason = status == 429
-              ? 'limite temporário do provedor'
-              : status >= 500
-                  ? 'instabilidade temporária do provedor'
-                  : 'interrupção temporária da conexão';
+          final delay=_aiRetryDelay(error,failures-1);
+          final reason=status==429 ? 'limite temporário do provedor' :
+            status>=500 ? 'instabilidade temporária do provedor' :
+            'interrupção temporária da conexão';
           onProgress('NETWORK mantendo a tarefa: $reason. Reconectando e tentando novamente em ${delay.inSeconds}s (tentativa $failures).');
           await Future<void>.delayed(delay);
           if (_stopped) throw StateError('Execução interrompida pelo usuário.');
           continue;
         }
-
         String explanation;
-        switch (status) {
+        switch(status) {
           case 400:
-          case 404:
-            explanation = 'modelo ou formato de solicitação não aceito; confira o ID do modelo e os recursos de ferramentas';
-            break;
+          case 404: explanation='modelo ou formato de solicitação não aceito; confira o ID do modelo e os recursos de ferramentas'; break;
           case 401:
-          case 403:
-            explanation = 'chave/API sem autorização para este provedor ou modelo';
-            break;
-          case 402:
-            explanation = 'saldo/créditos insuficientes no provedor';
-            break;
-          case 503:
-            explanation = 'o provedor informou que a cota, os créditos ou o plano estão indisponíveis; verifique a conta do provedor';
-            break;
-          case 413:
-            explanation = 'solicitação grande demais; reduza anexos ou histórico';
-            break;
-          default:
-            explanation = error is TimeoutException
-                ? 'a conexão ou o provedor encerrou a inferência'
-                : 'falha não transitória na solicitação ao provedor';
+          case 403: explanation='provedor não autorizou este modelo ou solicitação'; break;
+          case 402: explanation='cota gratuita indisponível neste momento'; break;
+          case 503: explanation='provedor informou indisponibilidade de cota ou serviço'; break;
+          case 413: explanation='solicitação grande demais; reduza anexos ou histórico'; break;
+          default: explanation=error is TimeoutException ? 'a conexão ou o provedor encerrou a inferência' : 'falha não transitória na solicitação ao provedor';
         }
         onProgress('Falha não recuperável automaticamente: $explanation');
         throw StateError('IA indisponível: $explanation. A tarefa foi preservada para retomada. Detalhe técnico: $error');

@@ -1731,7 +1731,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
           const SizedBox(height: 10),
           TextField(controller: voiceId, decoration: const InputDecoration(labelText: 'ID da voz ElevenLabs')),
           const SizedBox(height: 8),
-          const Text('Deepgram transcreve sua fala em português. ElevenLabs fala as respostas. O Kilo continua sendo o cérebro do NETWORK.', style: TextStyle(fontSize: 10)),
+          const Text('Deepgram transcreve sua fala em português. ElevenLabs fala as respostas. Pollinations fornece o modelo de linguagem do NETWORK.', style: TextStyle(fontSize: 10)),
         ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCELAR')),
