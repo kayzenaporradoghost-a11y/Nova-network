@@ -28,9 +28,11 @@ class AetherAiPool {
 
   static Future<void> refreshCatalogs({bool force = false}) async {
     if (!force && _loadedAt != null && DateTime.now().difference(_loadedAt!) < _ttl) return;
-    if (_loading != null) return _loading;
-    _loading = _load(force);
-    try { await _loading; } finally { _loading = null; }
+    final pending = _loading;
+    if (pending != null) { await pending; return; }
+    final task = _load(force);
+    _loading = task;
+    try { await task; } finally { if (identical(_loading, task)) _loading = null; }
   }
 
   static Future<void> _load(bool force) async {
