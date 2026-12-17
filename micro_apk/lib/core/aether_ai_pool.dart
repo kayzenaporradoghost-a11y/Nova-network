@@ -40,7 +40,7 @@ class AetherAiPool {
     if (!force) {
       final raw = prefs.getString(_catalogKey);
       final stamp = prefs.getInt(_catalogTimeKey) ?? 0;
-      if (raw != null && DateTime.now().millisecondsSinceEpoch - stamp < _ttl) {
+      if (raw != null && DateTime.now().millisecondsSinceEpoch - stamp < _ttl.inMilliseconds) {
         try {
           final data = jsonDecode(raw) as Map<String, dynamic>;
           _kiloFree = (data['kilo'] as List? ?? const []).map((e) => e.toString()).toList();
