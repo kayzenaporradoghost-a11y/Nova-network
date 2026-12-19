@@ -885,7 +885,7 @@ class ToolAgentService {
 
     String visibleText(dynamic value) {
       if (value is String) {
-        final lines = value.split('\\n');
+        final lines = value.split('\n');
         final elements = lines.where((line) => line.startsWith('ELEMENTO ')).map((line) {
           final match = RegExp(r'texto=(.*?) descrição=(.*?) classe=').firstMatch(line);
           return match == null ? '' : '${match.group(1)} ${match.group(2)}';
