@@ -848,12 +848,20 @@ class NetworkAccessibilityService : AccessibilityService() {
                 val tokenMatch = !exact && !partial && targets.any { rawTarget ->
                     val queryTokens = normalizedUiText(rawTarget).split(' ')
                         .filter { it.length >= 2 }.distinct()
-                    queryTokens.any { queryToken ->
-                        labelTokens.any { labelToken ->
-                            labelToken == queryToken ||
-                                labelToken.startsWith(queryToken) ||
-                                (queryToken.length >= 3 && queryToken.startsWith(labelToken))
+                    if (queryTokens.size < 2) {
+                        false
+                    } else {
+                        val matchedTokens = queryTokens.count { queryToken ->
+                            labelTokens.any { labelToken ->
+                                labelToken == queryToken ||
+                                    labelToken.startsWith(queryToken) ||
+                                    (queryToken.length >= 3 && queryToken.startsWith(labelToken))
+                            }
                         }
+                        // One shared word is not enough to identify a contact or row.
+                        // Require all words for two-token names, and all-but-one for longer labels.
+                        val requiredMatches = if (queryTokens.size == 2) 2 else queryTokens.size - 1
+                        matchedTokens >= requiredMatches
                     }
                 }
                 if (exact || partial || tokenMatch) {
