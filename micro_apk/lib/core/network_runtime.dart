@@ -232,7 +232,7 @@ class ToolAgentService {
     // A nearby negation overrides a generic send verb: "não envie", "não quero mandar",
     // "sem publicar". When intent is mixed or unclear, fail closed.
     final negated = RegExp(
-      r'\\b(?:nao|não|nunca|jamais|sem)\\b(?:\\W+\\w+){0,3}\\W+(?:envi\\w*|mand\\w*|dispar\\w*|public\\w*|post\\w*|send)\\b',
+      r'\b(?:nao|não|nunca|jamais|sem)\b(?:\W+\w+){0,3}\W+(?:envi\w*|mand\w*|dispar\w*|public\w*|post\w*|send)\b',
       caseSensitive:false,
     ).hasMatch(prompt);
     return !negated;
