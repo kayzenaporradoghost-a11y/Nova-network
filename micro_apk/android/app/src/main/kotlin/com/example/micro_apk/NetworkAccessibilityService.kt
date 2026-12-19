@@ -856,9 +856,11 @@ class NetworkAccessibilityService : AccessibilityService() {
             if (node.isVisibleToUser && node.isEnabled && (label.isNotEmpty() || iconSemanticMatch)) {
                 val normalizedLabel = normalizedUiText(label)
                 val exact = targets.any { normalizedLabel == normalizedUiText(it) } || iconSemanticMatch
+                // Substring matching on tiny labels ("a", "ok", etc.) can
+                // select unrelated controls. Short labels remain usable only as exact matches.
                 val partial = !exact && targets.any {
                     val normalizedTarget = normalizedUiText(it)
-                    normalizedTarget.isNotBlank() && normalizedLabel.contains(normalizedTarget)
+                    normalizedTarget.length >= 4 && normalizedLabel.contains(normalizedTarget)
                 }
                 // Fallback para nomes abreviados/ditados: "JL pu jl" deve localizar
                 // "JL DIVULGAS", mesmo quando a frase inteira não aparece na tela.
