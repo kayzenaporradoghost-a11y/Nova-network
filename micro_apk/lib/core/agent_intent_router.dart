@@ -14,6 +14,9 @@ class AgentIntentRouter {
       caseSensitive: false,
     ).hasMatch(value);
     if (explicitTarget) return true;
+    if (RegExp(r'\b(enviar|manda|mandar)\s+(uma\s+)?mensagem\s+(para|pra)\b', caseSensitive: false).hasMatch(value)) {
+      return true;
+    }
 
     // Natural mobile commands without naming an app are intentionally narrow.
     return RegExp(
