@@ -1170,6 +1170,9 @@ class NetworkAccessibilityService : AccessibilityService() {
             ?: throw IllegalStateException("Janela independente não encontrada para " + packageName + ".")
         val target = text.trim()
         if (target.isEmpty() || target.length > 300) throw IllegalArgumentException("Texto-alvo inválido.")
+        if (Regex("\\b(pagar|pay|transferir|excluir|apagar|delete|comprar|purchase|permitir|allow|autorizar|authorize|checkout)\\b", RegexOption.IGNORE_CASE).containsMatchIn(target)) {
+            throw SecurityException("Ação crítica bloqueada em janela independente; exige autorização específica.")
+        }
         return tapTextInRoot(root, target, allowScreenGesture = false)
     }
 
