@@ -23,6 +23,20 @@ void main() {
     expect(AgentIntentRouter.isAndroidExecutionTask('Pesquise a história da Roma antiga'), isFalse);
   });
 
+  test('does not misroute generic verification, coding, or research into Android', () {
+    expect(AgentIntentRouter.isAndroidExecutionTask('Verifica esse código e corrige o bug'), isFalse);
+    expect(AgentIntentRouter.isAndroidExecutionTask('Checa esse relatório para mim'), isFalse);
+    expect(AgentIntentRouter.isAndroidExecutionTask('Analisa e verifica a arquitetura do projeto'), isFalse);
+    expect(AgentIntentRouter.isAndroidExecutionTask('Pesquise a história da Roma antiga'), isFalse);
+  });
+
+  test('detects explicit device actions without generic-verb false positives', () {
+    expect(AgentIntentRouter.isAndroidExecutionTask('Abre o WhatsApp'), isTrue);
+    expect(AgentIntentRouter.isAndroidExecutionTask('Verifica as notificações do celular'), isTrue);
+    expect(AgentIntentRouter.isAndroidExecutionTask('Ative a acessibilidade do Android'), isTrue);
+    expect(AgentIntentRouter.isAndroidExecutionTask('Manda mensagem para Ana no WhatsApp'), isTrue);
+  });
+
   test('rejects ambiguous or long direct-open prompts', () {
     expect(AgentIntentRouter.simpleOpenApp(''), isNull);
     expect(AgentIntentRouter.simpleOpenApp('Abra o aplicativo'), isNull);
