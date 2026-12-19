@@ -882,7 +882,25 @@ class ToolAgentService {
 
   Future<dynamic> _waitForPhoneText(String target) async {
     final snapshot = await _readPhoneScreen();
-    final visible = _normalizeVisualLabel(jsonEncode(snapshot));
+
+    String visibleText(dynamic value) {
+      if (value is String) {
+        final lines = value.split('\\n');
+        final elements = lines.where((line) => line.startsWith('ELEMENTO ')).map((line) {
+          final match = RegExp(r'texto=(.*?) descrição=(.*?) classe=').firstMatch(line);
+          return match == null ? '' : '${match.group(1)} ${match.group(2)}';
+        }).where((line) => line.trim().isNotEmpty).join(' ');
+        return elements.isNotEmpty ? elements : value;
+      }
+      if (value is List) return value.map(visibleText).join(' ');
+      if (value is Map) {
+        return ['text','label','description','accessibility','ocr','elements','blocks']
+            .where(value.containsKey).map((key) => visibleText(value[key])).join(' ');
+      }
+      return '';
+    }
+
+    final visible = _normalizeVisualLabel(visibleText(snapshot));
     final matches = target.split('|').map(_normalizeVisualLabel)
         .where((value) => value.length >= 3);
     if (matches.any((candidate) => visible.contains(candidate))) return true;
