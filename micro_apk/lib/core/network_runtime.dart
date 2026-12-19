@@ -224,7 +224,19 @@ class ToolAgentService {
   final Set<http.Client> _specialistClients = <http.Client>{};
   bool _stopped = false;
   String _activeUserPrompt = '';
-  bool get _userExplicitlyRequestedSend => RegExp(r'\b(envi\w*|mand\w*|dispar\w*|public\w*|post\w*|send)\b',caseSensitive:false).hasMatch(_activeUserPrompt);
+  bool get _userExplicitlyRequestedSend {
+    const sendVerb = r'(?:envi\w*|mand\w*|dispar\w*|public\w*|post\w*|send)';
+    final prompt = _activeUserPrompt;
+    final explicitlyRequested = RegExp('\\b$sendVerb\\b',caseSensitive:false).hasMatch(prompt);
+    if (!explicitlyRequested) return false;
+    // A nearby negation overrides a generic send verb: "não envie", "não quero mandar",
+    // "sem publicar". When intent is mixed or unclear, fail closed.
+    final negated = RegExp(
+      r'\\b(?:nao|não|nunca|jamais|sem)\\b(?:\\W+\\w+){0,3}\\W+(?:envi\\w*|mand\\w*|dispar\\w*|public\\w*|post\\w*|send)\\b',
+      caseSensitive:false,
+    ).hasMatch(prompt);
+    return !negated;
+  }
   bool _isSendActionLabel(String value) => RegExp(r'\b(enviar|send|publicar|postar|submit)\b',caseSensitive:false).hasMatch(value);
   static const _pendingTaskKey = 'network_agent_pending_task_v1';
   static const _channel = MethodChannel('micro/runtime');
