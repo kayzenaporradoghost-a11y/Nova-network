@@ -719,7 +719,9 @@ class NetworkAccessibilityService : AccessibilityService() {
     }
 
     private fun findIndexedNode(root: AccessibilityNodeInfo, element: UiElement, depth: Int = 0): AccessibilityNodeInfo? {
-        if (depth > 6) return null
+        // UiIndex indexes nodes through depth 18; lookup must cover the same tree,
+        // otherwise valid deep controls appear in the index but can never be acted on.
+        if (depth > 18) return null
         val bounds = Rect().also { root.getBoundsInScreen(it) }
         val rid = root.viewIdResourceName?.substringAfterLast('/')
         val label = root.text?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: root.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
