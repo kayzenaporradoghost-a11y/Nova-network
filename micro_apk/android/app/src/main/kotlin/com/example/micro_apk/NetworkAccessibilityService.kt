@@ -653,22 +653,41 @@ class NetworkAccessibilityService : AccessibilityService() {
 
     private fun parseSelector(raw: Any?): UiSelector {
         val m = raw as? Map<*, *> ?: throw IllegalArgumentException("selector inválido.")
-        return UiSelector(
+        val selector = UiSelector(
             cls = m["cls"] as? String ?: "",
             rid = m["rid"] as? String,
             label = m["label"] as? String,
             bounds = Rect((m["left"] as? Number)?.toInt() ?: 0, (m["top"] as? Number)?.toInt() ?: 0, (m["right"] as? Number)?.toInt() ?: 0, (m["bottom"] as? Number)?.toInt() ?: 0)
         )
+        require(selector.cls.isNotBlank() || !selector.rid.isNullOrBlank() ||
+            !selector.label.isNullOrBlank() || !selector.bounds.isEmpty) {
+            "Seletor sem nenhum identificador verificável."
+        }
+        require(selector.cls.length <= 255 && (selector.rid?.length ?: 0) <= 255 &&
+            (selector.label?.length ?: 0) <= 300) { "Seletor excede o tamanho permitido." }
+        return selector
     }
 
     private fun parseAssertions(raw: Any?): List<UiAssertion> {
-        val list = raw as? List<*> ?: return emptyList()
+        if (raw == null) return emptyList()
+        val list = raw as? List<*> ?: throw IllegalArgumentException("As asserções precisam ser uma lista.")
+        require(list.size <= 12) { "No máximo 12 asserções por etapa." }
         return list.map { item ->
             val m = item as? Map<*, *> ?: throw IllegalArgumentException("assertion inválida.")
             when (m["kind"] as? String) {
-                "pkg" -> UiAssertion.PackageIs(m["value"]?.toString().orEmpty())
-                "text" -> UiAssertion.TextContains(m["value"]?.toString().orEmpty())
-                "editable" -> UiAssertion.EditableExists(m["value"] as? Boolean ?: false)
+                "pkg" -> {
+                    val value = m["value"]?.toString()?.trim().orEmpty()
+                    require(value.isNotEmpty() && value.length <= 255) { "Pacote da asserção vazio ou inválido." }
+                    UiAssertion.PackageIs(value)
+                }
+                "text" -> {
+                    val value = m["value"]?.toString()?.trim().orEmpty()
+                    require(value.isNotEmpty() && value.length <= 300) { "Texto da asserção vazio ou inválido." }
+                    UiAssertion.TextContains(value)
+                }
+                "editable" -> UiAssertion.EditableExists(
+                    m["value"] as? Boolean ?: throw IllegalArgumentException("A asserção editable precisa de um booleano.")
+                )
                 "exists" -> UiAssertion.ElementExists(parseSelector(m["selector"]))
                 "absent" -> UiAssertion.ElementAbsent(parseSelector(m["selector"]))
                 else -> throw IllegalArgumentException("Tipo de asserção desconhecido.")
