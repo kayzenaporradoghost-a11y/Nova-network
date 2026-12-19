@@ -1370,7 +1370,16 @@ class ToolAgentService {
     if (name == 'phone_window_capabilities') return _channel.invokeMethod<dynamic>('phone_window_capabilities');
     if (name == 'phone_window_list') return _channel.invokeMethod<dynamic>('phone_window_list');
     if (name == 'phone_window_read') return _channel.invokeMethod<dynamic>('phone_window_read',{'package':args['package'],'window_id':args['window_id']});
-    if (name == 'phone_window_tap_text') return _channel.invokeMethod<dynamic>('phone_window_tap_text',{'package':args['package'],'window_id':args['window_id'],'text':args['text']});
+    if (name == 'phone_window_tap_text') {
+      final target = args['text']?.toString() ?? '';
+      if (_isSendActionLabel(target) && !_userExplicitlyRequestedSend) {
+        throw StateError('Envio bloqueado: o pedido original não autorizou enviar/publicar.');
+      }
+      if (RegExp(r'\b(pagar|pay|transferir|excluir|apagar|delete|comprar|purchase|permitir|allow|autorizar|authorize|checkout)\b',caseSensitive:false).hasMatch(target)) {
+        throw StateError('Ação crítica bloqueada em janela independente; exige autorização específica.');
+      }
+      return _channel.invokeMethod<dynamic>('phone_window_tap_text',{'package':args['package'],'window_id':args['window_id'],'text':target});
+    }
     if (name == 'phone_window_type_text') return _channel.invokeMethod<dynamic>('phone_window_type_text',{'package':args['package'],'window_id':args['window_id'],'text':args['text']});
     if (name == 'phone_window_scroll') return _channel.invokeMethod<dynamic>('phone_window_scroll',{'package':args['package'],'window_id':args['window_id'],'direction':args['direction']});
     return 'Ferramenta desconhecida: '+name;
