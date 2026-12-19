@@ -577,7 +577,7 @@ class NetworkAccessibilityService : AccessibilityService() {
     }
 
     private fun featureFlag(name: String): Boolean =
-        getSharedPreferences("network_perf_flags", MODE_PRIVATE).getBoolean(name, false)
+        getSharedPreferences("network_perf_flags", MODE_PRIVATE).getBoolean(name, name == "FF_INDEX" || name == "FF_BATCH")
 
     private fun readScreen(): String {
         if (!featureFlag("FF_INDEX")) return readScreenLegacy()
@@ -629,7 +629,7 @@ class NetworkAccessibilityService : AccessibilityService() {
             (args[key] as? Boolean)?.let { editor.putBoolean(key, it) }
         }
         editor.apply()
-        return mapOf("FF_INDEX" to prefs.getBoolean("FF_INDEX", false), "FF_BATCH" to prefs.getBoolean("FF_BATCH", false))
+        return mapOf("FF_INDEX" to prefs.getBoolean("FF_INDEX", true), "FF_BATCH" to prefs.getBoolean("FF_BATCH", true))
     }
 
     // Lotes pequenos executados na thread do AccessibilityService.
