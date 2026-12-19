@@ -738,7 +738,7 @@ class ToolAgentService {
     return {'saved':true,'file':name,'path':file.path};
   }
 
-  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_device_snapshot','phone_battery_info','phone_network_info','phone_storage_info','phone_notification_access_status','phone_notifications_read','phone_usage_stats','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text','phone_agent_status'};
+  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_device_snapshot','phone_battery_info','phone_network_info','phone_storage_info','phone_notification_access_status','phone_notifications_read','phone_usage_stats','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text','phone_agent_status','phone_ui_index'};
 
   static Future<Map<String,dynamic>> readCurrentScreenOcr() async {
     final service = ToolAgentService._screenOcrFactory();
