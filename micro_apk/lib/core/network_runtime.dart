@@ -871,7 +871,8 @@ class ToolAgentService {
   Future<dynamic> _waitForPhoneText(String target) async {
     final snapshot = await _readPhoneScreen();
     final visible = _normalizeVisualLabel(jsonEncode(snapshot));
-    final matches = target.split('|').map(_normalizeVisualLabel).where((v) => v.isNotEmpty);
+    final matches = target.split('|').map(_normalizeVisualLabel)
+        .where((value) => value.length >= 3);
     if (matches.any((candidate) => visible.contains(candidate))) return true;
     return _channel.invokeMethod<dynamic>('phone_wait_for_text', {
       'text':target,'timeoutMs':0,
@@ -917,7 +918,8 @@ class ToolAgentService {
         for (final targetLabel in targets) {
           if (label == targetLabel) {
             score = score < 100 ? 100 : score;
-          } else if (label.contains(targetLabel) || targetLabel.contains(label)) {
+          } else if (label.length >= 4 && targetLabel.length >= 4 &&
+              (label.contains(targetLabel) || targetLabel.contains(label))) {
             score = score < 88 ? 88 : score;
           } else {
             final tokens = targetLabel.split(' ').where((t) => t.length > 1).toSet();
