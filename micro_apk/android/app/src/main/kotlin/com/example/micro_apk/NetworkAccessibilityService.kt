@@ -966,13 +966,17 @@ class NetworkAccessibilityService : AccessibilityService() {
         if (text.length > 5000) throw IllegalArgumentException("Texto excede 5000 caracteres.")
         val root = rootInActiveWindow ?: throw IllegalStateException("Nenhuma janela Android está ativa.")
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: throw IllegalStateException("Nenhum campo de entrada está focado. Não vou colar texto em um alvo presumido.")
+        if (!focused.isVisibleToUser || !focused.isEnabled) {
+            throw IllegalStateException("O campo focado não está visível ou habilitado. O texto não foi digitado.")
+        }
+        val focusedPackage = focused.packageName?.toString()
+        val rootPackage = root.packageName?.toString()
+        if (focusedPackage != null && rootPackage != null && focusedPackage != rootPackage) {
+            throw IllegalStateException("O campo focado pertence a outro aplicativo. O texto não foi digitado.")
+        }
 
-        if (focused != null && focused.isEditable && focused.isVisibleToUser && focused.isEnabled) {
-            val focusedPackage = focused.packageName?.toString()
-            val rootPackage = root.packageName?.toString()
-            if (focusedPackage != null && rootPackage != null && focusedPackage != rootPackage) {
-                throw IllegalStateException("O campo focado pertence a outro aplicativo. O texto não foi digitado.")
-            }
+        if (focused.isEditable) {
             val bundle = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
@@ -980,18 +984,12 @@ class NetworkAccessibilityService : AccessibilityService() {
             if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)) return true
         }
 
-        // Clipboard é fallback apenas para apps/terminais que não aceitam ACTION_SET_TEXT.
-        // Evita sobrescrever o clipboard pessoal quando a API direta já resolveu a tarefa.
+        // Clipboard é fallback somente quando existe um nó de entrada realmente focado.
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("NETWORK", text))
-
-        // Terminais como Termux nem sempre expõem um EditText. Tente colar no nó focado
-        // e depois na janela ativa; nenhuma tecla é simulada se o app não aceitar a ação.
-        if (focused != null && focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true
-        if (root.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true
+        if (focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true
         throw IllegalStateException(
-            "O aplicativo não expõe campo editável nem aceita colagem por Acessibilidade. " +
-            "Toque no campo/terminal para abrir o teclado Samsung e use a entrada própria do aplicativo."
+            "O campo focado recusou ACTION_SET_TEXT e ACTION_PASTE. O texto não foi enviado."
         )
     }
 
