@@ -496,7 +496,8 @@ class ToolAgentService {
       if (tools.isNotEmpty) {
         payload['tools'] = tools;
         payload['tool_choice'] = 'auto';
-        payload['parallel_tool_calls'] = true;
+        // A interface Android tem estado mutável: uma inferência não pode disparar ações concorrentes.
+        payload['parallel_tool_calls'] = false;
       }
       final request = http.Request('POST',Uri.parse(endpoint+'/chat/completions'))
         ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream, application/json'})
@@ -1719,6 +1720,7 @@ class ToolAgentService {
       }
 
       var callIndex = 0;
+      var androidMutationExecutedThisTurn = false;
       while (callIndex < calls.length) {
         if (_stopped) throw StateError('Execução interrompida pelo usuário.');
         if (canRunInParallel(calls[callIndex])) {
@@ -1770,6 +1772,22 @@ class ToolAgentService {
         final call = Map<String,dynamic>.from(raw as Map);
         final function = Map<String,dynamic>.from(call['function'] as Map);
         final toolName = function['name']?.toString() ?? 'ferramenta';
+        final isAndroidMutation = isAndroidExecutionTask &&
+            toolName.startsWith('phone_') &&
+            !_readOnlyTools.contains(toolName);
+        if (isAndroidMutation && androidMutationExecutedThisTurn) {
+          final callId = call['id']?.toString() ?? '';
+          messages.add({
+            'role':'tool',
+            'tool_call_id':callId,
+            'content':jsonEncode({
+              'success':false,
+              'error':'AÇÃO ADIADA PARA PROTEGER O ALVO: uma ação Android já foi executada nesta rodada. Releia o estado atualizado e decida o próximo passo em uma nova inferência ou agrupe passos mecânicos seguros em phone_batch.'
+            })
+          });
+          await _saveCheckpoint(prompt, messages);
+          continue;
+        }
         final rawArgs = function['arguments'];
         final signature = toolName + '|' + (rawArgs is String ? rawArgs.trim() : jsonEncode(rawArgs ?? const {}));
         var identicalRecentCalls = 0;
@@ -1813,6 +1831,7 @@ class ToolAgentService {
         onToolActivity(toolName, toolFailed ? 'failed' : 'done',
           jsonEncode({'arguments': parsedToolArgs, 'result': parsedToolResult, 'rawResult': toolResultText}));
         messages.add(toolResult);
+        if (isAndroidMutation) androidMutationExecutedThisTurn = true;
         if (_toolResultHasFailure(toolResult['content']?.toString() ?? '')) {
           messages.add({'role':'system','content':'RECUPERAÇÃO AUTOMÁTICA: a ferramenta $toolName falhou. Leia o erro exato, identifique e corrija a causa (argumentos, pré-condição, permissão ou ferramenta alternativa) e continue a tarefa. Não repita cegamente uma ação com efeito colateral se o resultado for incerto; primeiro inspecione o estado. Não declare sucesso sem verificar o resultado real.'});
           onProgress('Falha em $toolName · diagnosticando e tentando corrigir');
