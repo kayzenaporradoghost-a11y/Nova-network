@@ -890,6 +890,7 @@ class ToolAgentService {
           final match = RegExp(r'texto=(.*?) descrição=(.*?) classe=').firstMatch(line);
           return match == null ? '' : '${match.group(1)} ${match.group(2)}';
         }).where((line) => line.trim().isNotEmpty).join(' ');
+        if (value.startsWith('APP:')) return elements;
         return elements.isNotEmpty ? elements : value;
       }
       if (value is List) return value.map(visibleText).join(' ');
