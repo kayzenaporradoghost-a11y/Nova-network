@@ -217,14 +217,14 @@ jobs:
           from pathlib import Path
           path = Path("android/app/build.gradle.kts")
           source = path.read_text(encoding="utf-8")
-          match = re.search(r"(?m)^(\\s*)release\\s*\\{", source)
+          match = re.search(r"(?m)^(\s*)release\s*\{", source)
           if not match:
               raise SystemExit("Could not locate release buildType to attach NETWORK ProGuard rules.")
           indent = match.group(1) + "    "
           declaration = indent + 'proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")\\n'
           if "proguard-rules.pro" not in source:
               position = match.end()
-              source = source[:position] + "\\n" + declaration + source[position:]
+              source = source[:position] + "\n" + declaration + source[position:]
           path.write_text(source, encoding="utf-8")
           print("Attached WorkManager/ML Kit reflection keep rules to release R8.")
           PY
