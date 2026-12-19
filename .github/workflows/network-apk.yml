@@ -221,7 +221,7 @@ jobs:
           if not match:
               raise SystemExit("Could not locate release buildType to attach NETWORK ProGuard rules.")
           indent = match.group(1) + "    "
-          declaration = indent + 'proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")\\n'
+          declaration = indent + 'proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")\n'
           if "proguard-rules.pro" not in source:
               position = match.end()
               source = source[:position] + "\n" + declaration + source[position:]
