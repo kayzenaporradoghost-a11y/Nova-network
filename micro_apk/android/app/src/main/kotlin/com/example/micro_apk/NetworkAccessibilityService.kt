@@ -880,14 +880,22 @@ class NetworkAccessibilityService : AccessibilityService() {
         val matches = if (exactMatches.isNotEmpty()) exactMatches else candidatesByAction.values.toList()
         if (matches.isEmpty()) return false
 
-        // When labels repeat, rank the actionable row and use the strongest
-        // visible match immediately; the agent can inspect the returned screen
-        // if the selected item did not produce the expected navigation.
-        val ranked = matches.sortedByDescending { candidate ->
+        // Score the actionable row, but never guess when two distinct targets
+        // are effectively tied. A false result lets the caller re-read the UI.
+        fun rankScore(candidate: TapCandidate): Int =
             candidate.confidence +
                 (if (candidate.actionNode != null) 30 else 0) +
                 (if (candidate.actionNode?.viewIdResourceName?.contains("row", true) == true) 20 else 0) +
                 (if (candidate.matchNode.isEditable) -40 else 0)
+        val ranked = matches.sortedByDescending(::rankScore)
+        if (ranked.size > 1) {
+            val first = ranked[0]
+            val second = ranked[1]
+            val distinctActions = identity(first.actionNode ?: first.matchNode) !=
+                identity(second.actionNode ?: second.matchNode)
+            if (distinctActions && rankScore(first) - rankScore(second) < 10) {
+                return false
+            }
         }
         val selected = ranked.first()
         if (selected.confidence < 85) return false
