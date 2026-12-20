@@ -1214,7 +1214,7 @@ Future<void> _deleteConversation(String id) async {
   );
 
   Future<void> _configureNizyVoice() async {
-    final url = TextEditingController(text: await _nizyVoice.websocketUrl);
+    final url = TextEditingController(text: (await _nizyVoice.websocketUrl).isEmpty ? 'wss://vmi3858750.contaboserver.net/tts' : await _nizyVoice.websocketUrl);
     final secret = TextEditingController(text: await _nizyVoice.token);
     if (!mounted) { url.dispose(); secret.dispose(); return; }
     final accepted = await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
