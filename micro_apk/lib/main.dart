@@ -424,9 +424,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           _setFloatingBubbleState('listening');
         } else if (status == 'notListening' && _listening) {
           setState(() => _listening = false);
-          // Aguarda o resultado final do plugin antes de enviar o rascunho.
+          // O Android encerrou este turno de fala: despacha automaticamente.
           if (_autoSendVoice && _voiceDraft.trim().isNotEmpty) {
-            _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 900));
+            _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 350));
           }
         }
       },
@@ -507,21 +507,18 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       await _speech.listen(
         localeId: 'pt_BR',
         listenFor: const Duration(minutes: 2),
-        pauseFor: const Duration(seconds: 10),
+        pauseFor: const Duration(milliseconds: 1200),
         onResult: (result) {
           if (!mounted || sessionId != _voiceSessionId) return;
           if (_nizyVoiceResponseActive && result.recognizedWords.trim().isNotEmpty) {
             unawaited(_nizyVoice.interrupt());
           }
           _voiceDraft = result.recognizedWords.trim();
-          setState(() {
-            _composer.value = TextEditingValue(
-              text: _voiceDraft,
-              selection: TextSelection.collapsed(offset: _voiceDraft.length),
-            );
-          });
-          // Não envia automaticamente quando o Android entrega resultado final parcial.
-          // Espera a pausa configurada ou o usuário parar a gravação.
+          // A fala é uma entrada de voz, não texto digitado no campo de composição.
+          // Despacha ao receber o resultado final; o status notListening é fallback.
+          if (result.finalResult && _voiceDraft.isNotEmpty && _autoSendVoice) {
+            _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 250));
+          }
         },
       );
       if (mounted) setState(() => _listening = true);
@@ -548,12 +545,14 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       _composer.clear();
       await _setFloatingBubbleState('working');
       // Usa uma cópia imutável da fala atual; nunca relê o texto antigo do campo.
-      final response = _send(speakResponse: true, promptOverride: transcript);
+      await _send(speakResponse: true, promptOverride: transcript);
+      // Mantém a conversa em modo viva-voz: após a resposta falada, volta a escutar
+      // automaticamente, sem exigir outro toque nem pressionar Enviar.
       if (_voiceConversationMode && mounted) {
         try { await _toggleVoiceInput(autoSend: true, keepConversation: true); } catch (_) {}
+      } else {
+        await _setFloatingBubbleState('idle');
       }
-      await response;
-      if (!_voiceConversationMode) await _setFloatingBubbleState('idle');
     });
   }
 
