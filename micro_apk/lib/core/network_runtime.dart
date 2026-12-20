@@ -1444,6 +1444,42 @@ class ToolAgentService {
     }
   }
 
+  /// Caminho de conversa natural: sem ciclo de agentes, checkpoint ou schemas de ferramentas.
+  /// Mantém streaming SSE do modelo e entrega cada fragmento diretamente à interface.
+  Future<String> chat({
+    required String prompt,
+    required List<Map<String,String>> history,
+    required void Function(String) onProgress,
+    required void Function(String) onTextChunk,
+  }) async {
+    _stopped = false;
+    final endpoint = await ai.endpoint;
+    final model = await ai.model;
+    final token = await ai.apiKey;
+    final messages = <Map<String,dynamic>>[
+      {
+        'role': 'system',
+        'content': 'Você é a NIZY, uma assistente de IA conversacional. Converse em português brasileiro de forma natural, direta, acolhedora e inteligente. Responda como em um chat ao vivo: vá ao ponto, não anuncie etapas, não diga que está pensando e não transforme conversa comum em uma missão de agentes. Use o histórico para manter continuidade. Seja honesta quando não souber algo. Só explique limitações quando forem relevantes. Não invente fatos atuais nem ações realizadas.'
+      },
+      ...history.map((message) => <String,dynamic>{
+        'role': message['role'],
+        'content': message['content'],
+      }),
+      {'role':'user','content':prompt},
+    ];
+    onProgress('Conectando à NIZY');
+    final response = await _streamTurnWithRetry(
+      endpoint: endpoint,
+      model: model,
+      token: token,
+      messages: messages,
+      tools: const [],
+      onTextChunk: onTextChunk,
+      onProgress: onProgress,
+    );
+    return response['content']?.toString().trim() ?? '';
+  }
+
   Future<String> run({
     required String prompt, required String executionMode, required String accessMode,
     required List<Map<String,String>> history, required List<Map<String,String>> images,
