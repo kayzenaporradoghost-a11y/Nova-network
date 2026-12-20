@@ -261,7 +261,7 @@ class MainActivity : FlutterActivity() {
                             try { nizyAudioTrack?.release() } catch (_: Exception) {}
                             val track = AudioTrack.Builder()
                                 .setAudioAttributes(AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                                     .build())
                                 .setAudioFormat(AudioFormat.Builder()
@@ -269,8 +269,10 @@ class MainActivity : FlutterActivity() {
                                     .setSampleRate(24000)
                                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                                     .build())
-                                .setBufferSizeInBytes(maxOf(minimum * 2, 16384))
+                                // Buffer menor reduz a latência entre os segmentos PCM.
+                                .setBufferSizeInBytes(maxOf(minimum, 4096))
                                 .setTransferMode(AudioTrack.MODE_STREAM)
+                                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                                 .build()
                             nizyAudioTrack = track
                             track.play()
