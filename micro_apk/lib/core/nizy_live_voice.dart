@@ -96,16 +96,18 @@ class NizyLiveVoiceService {
   void addTextChunk(String chunk) {
     if (_disposed || _mutedGeneration || chunk.isEmpty) return;
     _textBuffer += chunk;
-    while (_textBuffer.length >= 12) {
+    while (_textBuffer.isNotEmpty) {
       var punctuation = -1;
-      final scanLimit = _textBuffer.length > 90 ? 90 : _textBuffer.length;
+      final scanLimit = _textBuffer.length > 72 ? 72 : _textBuffer.length;
       for (var i = 0; i < scanLimit; i++) {
         final char = _textBuffer[i];
         if (char == '.' || char == '?' || char == '!' || char == '\n') punctuation = i;
       }
-      final cut = punctuation >= 20
+      // Envia a primeira frase assim que a pontuação chega, mesmo quando ela
+      // é curta. Sem pontuação, limita o lote para não esperar o fim do modelo.
+      final cut = punctuation >= 2
           ? punctuation + 1
-          : (_textBuffer.length > 90 ? _textBuffer.lastIndexOf(' ', 90) : -1);
+          : (_textBuffer.length > 72 ? _textBuffer.lastIndexOf(' ', 72) : -1);
       if (cut < 0) break;
       final phrase = _textBuffer.substring(0, cut).trim();
       _textBuffer = _textBuffer.substring(cut).trimLeft();
