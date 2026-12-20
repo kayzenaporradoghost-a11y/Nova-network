@@ -684,7 +684,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         if (useLiveVoice) {
           await _nizyVoice.finishResponse();
         } else if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Configure o WebSocket seguro do Lua Nova V1 para ativar a voz ao vivo.')));
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Não foi possível conectar ao Lua Nova V1. Verifique a conexão do serviço.')));
         }
       }
     } catch (error) {
@@ -1338,35 +1338,20 @@ Future<void> _deleteConversation(String id) async {
   );
 
   Future<void> _configureNizyVoice() async {
-    final url = TextEditingController(text: (await _nizyVoice.websocketUrl).isEmpty ? 'wss://vmi3858750.contaboserver.net/tts' : await _nizyVoice.websocketUrl);
-    final secret = TextEditingController(text: await _nizyVoice.token);
-    if (!mounted) { url.dispose(); secret.dispose(); return; }
-    final accepted = await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
-      title: const Text('NIZY · voz ao vivo'),
-      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('Conexão segura com o Lua Nova V1. O áudio é recebido em blocos PCM e reproduzido sem criar arquivos.', style: TextStyle(fontSize: 11, height: 1.5)),
-        const SizedBox(height: 12),
-        TextField(controller: url, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'Endereço WSS', hintText: 'wss://seu-tunel.trycloudflare.com')),
-        TextField(controller: secret, obscureText: true, autocorrect: false, enableSuggestions: false, decoration: const InputDecoration(labelText: 'Token Lua Nova')),
-        const SizedBox(height: 8),
-        const Text('Configure o cérebro Nemotron em Configurações de IA, usando o endpoint HTTPS da VPS e o ID exato retornado por /v1/models.', style: TextStyle(fontSize: 10, color: Colors.grey)),
-      ])),
-      actions: [
-        TextButton(onPressed: () { Navigator.pop(dialogContext, false); _navigate(WorkspaceSection.aiSettings); }, child: const Text('CONFIGURAR NEMOTRON')),
-        TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCELAR')),
-        FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('SALVAR')),
-      ],
-    ));
-    if (accepted == true) {
-      try {
-        await _nizyVoice.saveConfig(url: url.text, secret: secret.text);
-        await _nizyVoice.connect();
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Lua Nova V1 conectada e autenticada com sucesso.')));
-      } catch (e) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Configuração de voz: $e')));
+    try {
+      await _nizyVoice.connect();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Lua Nova V1 conectado.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Conexão Lua Nova: $e')),
+        );
       }
     }
-    url.dispose(); secret.dispose();
   }
 
   Future<void> _chooseExecutionMode() async {
