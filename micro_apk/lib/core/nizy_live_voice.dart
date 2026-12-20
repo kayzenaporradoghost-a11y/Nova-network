@@ -96,16 +96,16 @@ class NizyLiveVoiceService {
   void addTextChunk(String chunk) {
     if (_disposed || _mutedGeneration || chunk.isEmpty) return;
     _textBuffer += chunk;
-    while (_textBuffer.length >= 24) {
+    while (_textBuffer.length >= 12) {
       var punctuation = -1;
-      final scanLimit = _textBuffer.length > 180 ? 180 : _textBuffer.length;
+      final scanLimit = _textBuffer.length > 90 ? 90 : _textBuffer.length;
       for (var i = 0; i < scanLimit; i++) {
         final char = _textBuffer[i];
         if (char == '.' || char == '?' || char == '!' || char == '\n') punctuation = i;
       }
       final cut = punctuation >= 20
           ? punctuation + 1
-          : (_textBuffer.length > 180 ? _textBuffer.lastIndexOf(' ', 180) : -1);
+          : (_textBuffer.length > 90 ? _textBuffer.lastIndexOf(' ', 90) : -1);
       if (cut < 0) break;
       final phrase = _textBuffer.substring(0, cut).trim();
       _textBuffer = _textBuffer.substring(cut).trimLeft();
