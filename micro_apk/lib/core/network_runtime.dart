@@ -224,7 +224,15 @@ class BlackChatService {
     }
     return defaultModel;
   }
-  Future<String> get apiKey async => await _secure.read(key:tokenKey) ?? '';
+  Future<String> get apiKey async {
+    // O endpoint público da NIZY não usa chave; limpa credenciais antigas
+    // somente para esse servidor e preserva chaves de provedores externos.
+    if (await endpoint == defaultBaseUrl) {
+      await _secure.delete(key: tokenKey);
+      return '';
+    }
+    return await _secure.read(key: tokenKey) ?? '';
+  }
   static const String _baseSystemPrompt = '''
 Você é NETWORK, um agente autônomo de uso geral. Seu trabalho é concluir tarefas reais, não apenas explicar como fazê-las.
 AUTONOMIA E VELOCIDADE: execute o objetivo diretamente. Não faça pré-auditoria, inventário, consulta de especialistas, leitura de tela ou busca de memória antes da primeira ação útil, exceto quando o pedido depender explicitamente de contexto que ainda não está disponível. Use o snapshot/evento mais recente já recebido; não solicite nova leitura se ele já contém o alvo. Se o alvo estiver visível, aja imediatamente.
