@@ -623,13 +623,13 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   Future<void> _send({bool speakResponse = true, String? promptOverride}) async {
-    final requestId = ++_requestSequence;
     final prompt = (promptOverride ?? _composer.text).trim();
     if (prompt.isEmpty && _attachments.isEmpty) return;
     if (_running) {
       if (promptOverride != null) _queuedVoicePrompt = prompt;
       return;
     }
+    final requestId = ++_requestSequence;
     final useLiveVoice = speakResponse && await _nizyVoice.isConfigured;
     if (!mounted || requestId != _requestSequence) return;
     if (useLiveVoice) {
@@ -747,8 +747,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       if (requestId == _requestSequence) {
         if (useLiveVoice) _nizyVoiceResponseActive = false;
         if (mounted) setState(() { _running = false; _activity = 'SISTEMA PRONTO'; });
-      await _persist();
-      _scrollToEnd();
+        await _persist();
+        _scrollToEnd();
         final queuedPrompt = _queuedVoicePrompt;
         _queuedVoicePrompt = null;
         if (queuedPrompt != null && queuedPrompt.trim().isNotEmpty && mounted) {
