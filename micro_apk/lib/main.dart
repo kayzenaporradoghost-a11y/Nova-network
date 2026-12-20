@@ -743,7 +743,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       }
     } catch (error) {
       if (useLiveVoice) await _nizyVoice.interrupt();
-      if (mounted) setState(() {
+      // Uma interrupção feita pelo usuário não é erro: a fala nova substitui
+      // a geração anterior e será processada como próximo turno.
+      if (mounted && !_voiceBargeInTriggered) setState(() {
         final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
         final failure = 'FALHA NA EXECUÇÃO\\n\\n$error';
         _messages.last['content'] = previous.trim().isEmpty
