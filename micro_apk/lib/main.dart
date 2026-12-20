@@ -353,6 +353,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   Future<void> _resumePendingTask(Map<String,dynamic> pending) async {
     if (!mounted || _running) return;
+    final requestId = ++_requestSequence;
     final prompt = pending['prompt']?.toString() ?? '';
     final rawMessages = pending['messages'];
     if (prompt.isEmpty || rawMessages is! List) return;
@@ -413,9 +414,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
                 : '$previous\n\n$failure';
       });
     } finally {
-      if (mounted) setState(() { _running = false; _activity = 'SISTEMA PRONTO'; });
-      await _persist();
-      _scrollToEnd();
+      if (requestId == _requestSequence) {
+        if (mounted) setState(() { _running = false; _activity = 'SISTEMA PRONTO'; });
+        await _persist();
+        _scrollToEnd();
+      }
     }
   }
 
