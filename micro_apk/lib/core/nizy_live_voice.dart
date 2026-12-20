@@ -17,6 +17,7 @@ class NizyLiveVoiceService {
   WebSocket? _socket;
   StreamController<dynamic>? _incoming;
   StreamSubscription<dynamic>? _socketSubscription;
+  Future<void>? _connecting;
   Future<void> _queueTail = Future<void>.value();
   String _textBuffer = '';
   int _generation = 0;
@@ -52,7 +53,21 @@ class NizyLiveVoiceService {
     await disconnect();
   }
 
-  Future<void> connect() async {
+  Future<void> connect() {
+    if (_disposed) return Future<void>.error(StateError('Serviço de voz encerrado.'));
+    if (_socket != null && _socket!.readyState == WebSocket.open) {
+      return Future<void>.value();
+    }
+    final pending = _connecting;
+    if (pending != null) return pending;
+    final future = _connectInternal();
+    _connecting = future;
+    return future.whenComplete(() {
+      if (identical(_connecting, future)) _connecting = null;
+    });
+  }
+
+  Future<void> _connectInternal() async {
     if (_disposed) throw StateError('Serviço de voz encerrado.');
     if (_socket != null && _socket!.readyState == WebSocket.open) return;
     final url = await websocketUrl;
@@ -88,6 +103,8 @@ class NizyLiveVoiceService {
 
   void beginResponse() {
     _generation++;
+    // Warm the persistent WebSocket while the Nemotron is generating its first tokens.
+    unawaited(connect().catchError((_) {}));
     _mutedGeneration = false;
     _textBuffer = '';
   }
