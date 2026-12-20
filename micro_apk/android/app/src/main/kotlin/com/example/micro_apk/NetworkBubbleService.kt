@@ -121,8 +121,9 @@ class NetworkBubbleService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(14)
-            y = dp(260)
+            // Keep the floating control at the right edge, away from the chat text.
+            x = (resources.displayMetrics.widthPixels - dp(68)).coerceAtLeast(dp(8))
+            y = dp(132)
         }
         var downX = 0f
         var downY = 0f
