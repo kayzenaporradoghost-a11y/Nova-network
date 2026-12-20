@@ -8,8 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:audioplayers/audioplayers.dart';
-import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -61,12 +59,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   final List<Map<String, dynamic>> _toolActivities = [];
   final TextEditingController _composer = TextEditingController();
   final SpeechToText _speech = SpeechToText();
-  final AudioPlayer _voicePlayer = AudioPlayer();
   final NizyLiveVoiceService _nizyVoice = NizyLiveVoiceService();
   bool _nizyVoiceResponseActive = false;
   bool _voiceConversationMode = false;
-  sherpa.OfflineTts? _voiceTts;
-  Future<void>? _voiceTtsLoading;
   bool _speechReady = false, _listening = false;
   bool _autoSendVoice = false;
   Future<bool>? _speechInitialization;
@@ -563,54 +558,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     });
   }
 
-  Future<void> _initializeVoiceModel() async {
-    try {
-      final support = await getApplicationSupportDirectory();
-      final voiceDir = Directory('${support.path}/network_voice');
-      final modelFile = File('${voiceDir.path}/dii_pt-BR.onnx');
-      final tokensFile = File('${voiceDir.path}/tokens.txt');
-      final espeakDir = Directory('${voiceDir.path}/espeak-ng-data');
-      if (!await modelFile.exists() || !await tokensFile.exists() || !await espeakDir.exists()) {
-        await voiceDir.create(recursive: true);
-        final manifest = jsonDecode(await rootBundle.loadString('AssetManifest.json')) as Map<String, dynamic>;
-        final paths = manifest.keys.where((path) => path.startsWith('assets/network_voice/')).toList();
-        for (final assetPath in paths) {
-          final relative = assetPath.substring('assets/network_voice/'.length);
-          final target = File('${voiceDir.path}/$relative');
-          await target.parent.create(recursive: true);
-          final data = await rootBundle.load(assetPath);
-          await target.writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), flush: false);
-        }
-      }
-      final config = sherpa.OfflineTtsConfig(
-        model: sherpa.OfflineTtsModelConfig(
-          vits: sherpa.OfflineTtsVitsModelConfig(model: modelFile.path, tokens: tokensFile.path, dataDir: espeakDir.path),
-          numThreads: 2, debug: false, provider: 'cpu',
-        ),
-        maxNumSenetences: 1,
-      );
-      _voiceTts = sherpa.OfflineTts(config);
-    } catch (_) { _voiceTts = null; }
-  }
-
-  Future<void> _speakNetworkText(String text) async {
-    final clean = text.replaceAll(RegExp(r'```[\s\S]*?```'), ' ').replaceAll(RegExp(r'[#*_>`]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (clean.isEmpty) return;
-    try {
-      _voiceTtsLoading ??= _initializeVoiceModel();
-      await _voiceTtsLoading;
-      final tts = _voiceTts;
-      if (tts == null) return;
-      final spoken = clean.length > 1200 ? clean.substring(0, 1200) : clean;
-      final audio = tts.generate(text: spoken, sid: 0, speed: 1.08);
-      final temp = await getTemporaryDirectory();
-      final wav = '${temp.path}/network_voice_reply.wav';
-      sherpa.writeWave(filename: wav, samples: audio.samples, sampleRate: audio.sampleRate);
-      await _voicePlayer.stop();
-      await _voicePlayer.play(DeviceFileSource(wav));
-    } catch (_) {}
-  }
-
   Future<void> _persist() async {
     final prefs = await SharedPreferences.getInstance();
     if (_activeConversationId.isEmpty) _createConversationData();
@@ -634,8 +581,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _voiceCommandSubscription?.cancel();
     _voiceAutoSendTimer?.cancel();
     _speech.stop();
-    _voiceTts?.free();
-    _voicePlayer.dispose();
     unawaited(_nizyVoice.dispose());
     _composer.dispose();
     _chatScroll.dispose();
@@ -738,10 +683,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       if (speakResponse) {
         if (useLiveVoice) {
           await _nizyVoice.finishResponse();
-        } else if (_voiceConversationMode) {
-          if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Configure o WebSocket seguro do Lua Nova V1 para ativar a voz ao vivo.')));
-        } else {
-          await _speakNetworkText(result);
+        } else if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Configure o WebSocket seguro do Lua Nova V1 para ativar a voz ao vivo.')));
         }
       }
     } catch (error) {
