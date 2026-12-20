@@ -391,7 +391,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         openAppFeature: _openFeature,
       );
       if (mounted) setState(() => _messages.last['content'] = result);
-      await _speakIfEnabled(result);
     } catch (error) {
       if (mounted) setState(() {
         final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
