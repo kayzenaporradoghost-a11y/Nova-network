@@ -257,7 +257,7 @@ class MainActivity : FlutterActivity() {
                         try {
                             val minimum = AudioTrack.getMinBufferSize(
                                 24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
-                            ).coerceAtLeast(8192)
+                            ).coerceAtLeast(2048)
                             try { nizyAudioTrack?.release() } catch (_: Exception) {}
                             val track = AudioTrack.Builder()
                                 .setAudioAttributes(AudioAttributes.Builder()
