@@ -378,7 +378,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         resumeMessages: resumeMessages,
         confirmDangerous: _confirmDangerous,
         onProgress: (value) {
-          if (mounted) setState(() => _activity = value.toUpperCase());
+          if (mounted && requestId == _requestSequence) setState(() => _activity = value.toUpperCase());
         },
         onToolActivity: _onToolActivity,
         onTextChunk: (chunk) {
@@ -614,10 +614,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     return value
         .replaceAll(r'\\n', '\n')
         .replaceAll(r'\\r', '\r')
-        .replaceAll(RegExp(r'[\\u{1F000}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u{FE0F}\\u{200D}\\u{1F1E6}-\\u{1F1FF}]', unicode: true), '')
-        .replaceAll(RegExp(r'[\\*_~`]+'), '')
-        .replaceAll(RegExp(r'^\\s{0,3}#{1,6}\\s+', multiLine: true), '')
-        .replaceAll(RegExp(r'\\[([^\\]]+)\\]\\([^)]+\\)'), r'$1')
+        .replaceAll(RegExp(r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}\u{1F1E6}-\u{1F1FF}]', unicode: true), '')
+        .replaceAll(RegExp(r'[*_~`]+'), '')
+        .replaceAll(RegExp(r'^\s{0,3}#{1,6}\s+', multiLine: true), '')
+        .replaceAll(RegExp(r'\[([^\]]+)\]\([^)]+\)'), r'$1')
         .replaceAll(RegExp(r'<[^>]+>'), '')
         .trim();
   }
@@ -741,7 +741,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
             ? failure
             : previous.contains(error.toString())
                 ? previous
-                : '$previous\\n\\n$failure';
+                : '$previous\n\n$failure';
       });
     } finally {
       if (requestId == _requestSequence) {
