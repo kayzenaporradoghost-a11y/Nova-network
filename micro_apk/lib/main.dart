@@ -1236,7 +1236,8 @@ Future<void> _deleteConversation(String id) async {
     if (accepted == true) {
       try {
         await _nizyVoice.saveConfig(url: url.text, secret: secret.text);
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Voz Lua Nova salva no armazenamento seguro.')));
+        await _nizyVoice.connect();
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Lua Nova V1 conectada e autenticada com sucesso.')));
       } catch (e) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Configuração de voz: $e')));
       }
