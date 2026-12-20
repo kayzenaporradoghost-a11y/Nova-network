@@ -1083,13 +1083,59 @@ Future<void> _deleteConversation(String id) async {
   }
 
   Widget _chatView() => Column(children: [
+    _liveChatHeader(),
     Expanded(child: _messages.isEmpty ? _emptyState() : ListView.builder(
-      controller: _chatScroll, padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+      controller: _chatScroll, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
       itemCount: _messages.length, itemBuilder: (context, index) => _messageTile(_messages[index]),
     )),
     if (_running) _activityStrip(),
     _composerPanel(),
   ]);
+
+  Widget _liveChatHeader() {
+    final active = _running || _listening || _nizyVoiceResponseActive;
+    final label = _listening ? 'OUVINDO' : _nizyVoiceResponseActive ? 'FALANDO' : _running ? 'RESPONDENDO' : 'PRONTA PARA CONVERSAR';
+    final color = active ? VoidDesignSystem.neon : const Color(0xFF70BB91);
+    return Container(
+      width: double.infinity, padding: const EdgeInsets.fromLTRB(16, 9, 12, 9),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border: Border(bottom: BorderSide(color: Theme.of(context).colorScheme.outline.withOpacity(.65))),
+      ),
+      child: Row(children: [
+        Container(
+          width: 34, height: 34,
+          decoration: BoxDecoration(
+            color: VoidDesignSystem.neon.withOpacity(.12),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: VoidDesignSystem.neon.withOpacity(.35)),
+          ),
+          child: const Icon(Icons.auto_awesome_rounded, size: 18, color: VoidDesignSystem.neon),
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          const Text('NIZY', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: .7)),
+          const SizedBox(height: 2),
+          Text('CHAT AO VIVO · TEXTO E VOZ', style: TextStyle(fontSize: 8, letterSpacing: .75, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        ])),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            color: color.withOpacity(.09), borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: color.withOpacity(.28)),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+            const SizedBox(width: 6),
+            Text(label, style: TextStyle(fontSize: 8, fontWeight: FontWeight.w800, letterSpacing: .45, color: color)),
+          ]),
+        ),
+        const SizedBox(width: 3),
+        _squareControl(Icons.tune_rounded, 'Configurar voz', _configureNizyVoice),
+      ]),
+    );
+  }
 
   Widget _emptyState() => Center(child: SingleChildScrollView(padding: const EdgeInsets.all(24), child: ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 560), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1117,26 +1163,64 @@ Future<void> _deleteConversation(String id) async {
   Widget _messageTile(Map<String, dynamic> message) {
     final user = message['role'] == 'user';
     final content = message['content']?.toString() ?? '';
-    if (user) return Padding(padding: const EdgeInsets.only(bottom: 12, top: 7), child: Align(
-      alignment: Alignment.centerRight, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520),
-        child: DecoratedBox(decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(11)),
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: SelectableText(content, style: TextStyle(fontSize: 12, height: 1.6, color: Theme.of(context).colorScheme.onSurface)))))));
+    if (user) return Padding(
+      padding: const EdgeInsets.only(bottom: 16, top: 7),
+      child: Align(alignment: Alignment.centerRight, child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(.82),
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(18), topRight: Radius.circular(18),
+              bottomLeft: Radius.circular(18), bottomRight: Radius.circular(5),
+            ),
+            border: Border.all(color: Theme.of(context).colorScheme.outline.withOpacity(.45)),
+          ),
+          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
+            child: SelectableText(content, style: TextStyle(fontSize: 13, height: 1.55, color: Theme.of(context).colorScheme.onSurface))),
+        ),
+      )),
+    );
     final isLatestAssistant = _messages.isNotEmpty && identical(_messages.last, message);
-    return Padding(padding: const EdgeInsets.only(bottom: 18, top: 7), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Padding(padding: const EdgeInsets.only(top: 1), child: Icon(Icons.auto_awesome_outlined, size: 15, color: Theme.of(context).colorScheme.primary)),
-      const SizedBox(width: 10),
-      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SelectionArea(child: GptMarkdown(content.isEmpty ? ' ' : content,
-          styleSheet: const GptMarkdownStyleSheet(
-            inlineCode: InlineCodeStyle(fontFamily: 'monospace'),
-            codeBlock: CodeBlockStyle(borderRadius: Radius.circular(6), showCopyButton: true),
-            table: TableStyle(cellPadding: EdgeInsets.all(7)),
-          ))),
-        if (isLatestAssistant && _toolActivities.isNotEmpty) _activityTimeline(),
-        if (isLatestAssistant && _running) _streamingCursor(),
-      ])),
-    ]));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20, top: 7),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(
+          width: 27, height: 27,
+          decoration: BoxDecoration(
+            color: VoidDesignSystem.neon.withOpacity(.11), borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: VoidDesignSystem.neon.withOpacity(.28)),
+          ),
+          child: const Icon(Icons.auto_awesome_rounded, size: 14, color: VoidDesignSystem.neon),
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Padding(
+            padding: EdgeInsets.only(bottom: 6, top: 5),
+            child: Text('NIZY', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 1.1, color: VoidDesignSystem.neon)),
+          ),
+          SelectionArea(child: GptMarkdown(content.isEmpty ? ' ' : content,
+            styleSheet: const GptMarkdownStyleSheet(
+              inlineCode: InlineCodeStyle(fontFamily: 'monospace'),
+              codeBlock: CodeBlockStyle(borderRadius: Radius.circular(8), showCopyButton: true),
+              table: TableStyle(cellPadding: EdgeInsets.all(7)),
+            ))),
+          if (isLatestAssistant && _toolActivities.isNotEmpty) _activityTimeline(),
+          if (isLatestAssistant && _running) _streamingCursor(),
+          if (content.trim().isNotEmpty && !isLatestAssistant == false)
+            Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+              onPressed: () => Clipboard.setData(ClipboardData(text: content)),
+              icon: const Icon(Icons.copy_rounded, size: 12),
+              label: const Text('COPIAR', style: TextStyle(fontSize: 9, letterSpacing: .5)),
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            )),
+        ])),
+      ]),
+    );
   }
 
   Widget _activityStrip() => Container(
@@ -1151,39 +1235,77 @@ Future<void> _deleteConversation(String id) async {
   );
 
   Widget _composerPanel() => Container(
-    width: double.infinity, padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-    color: Theme.of(context).colorScheme.surface,
+    width: double.infinity, padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surface,
+      border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outline.withOpacity(.55))),
+    ),
     child: Column(children: [
       if (_attachments.isNotEmpty) SizedBox(height: 34, child: ListView(scrollDirection: Axis.horizontal, children: _attachments.map((f) =>
         Padding(padding: const EdgeInsets.only(right: 6), child: InputChip(
           label: Text(f.name, style: const TextStyle(fontSize: 10)), onDeleted: () => setState(() => _attachments.remove(f)),
           backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest, side: BorderSide(color: Theme.of(context).colorScheme.outline),
         ))).toList())),
-      Container(decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(15), border: Border.all(color: Theme.of(context).colorScheme.outline)),
+      Container(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: Theme.of(context).colorScheme.outline.withOpacity(.8)),
+          boxShadow: [BoxShadow(color: Colors.black.withOpacity(.12), blurRadius: 14, offset: const Offset(0, 3))],
+        ),
         child: Column(children: [
-          TextField(controller: _composer, enabled: !_running, minLines: 1, maxLines: 5,
-            style: TextStyle(fontSize: 12, height: 1.5, color: Theme.of(context).colorScheme.onSurface),
+          TextField(controller: _composer, enabled: !_running, minLines: 1, maxLines: 6,
+            textInputAction: TextInputAction.newline,
+            style: TextStyle(fontSize: 13, height: 1.5, color: Theme.of(context).colorScheme.onSurface),
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(hintText: 'Faça qualquer coisa', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, fillColor: Colors.transparent, contentPadding: EdgeInsets.fromLTRB(13, 12, 13, 6))),
-          Padding(padding: const EdgeInsets.fromLTRB(7, 0, 7, 6), child: Row(children: [
-            _composerAction(Icons.add, 'Adicionar anexo', _running ? null : _pickFiles),
-            _composerAction(_listening ? Icons.mic : Icons.mic_none, _listening ? 'Parar conversa por voz' : 'Conversar por voz', _running ? null : () => _toggleVoiceInput(autoSend: true)),
-            _composerAction(Icons.settings_voice_outlined, 'Configurar voz NIZY ao vivo', _configureNizyVoice),
+            decoration: const InputDecoration(
+              hintText: 'Converse com a NIZY…', border: InputBorder.none, enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none, fillColor: Colors.transparent,
+              contentPadding: EdgeInsets.fromLTRB(16, 14, 16, 7),
+            )),
+          Padding(padding: const EdgeInsets.fromLTRB(7, 0, 7, 7), child: Row(children: [
+            _composerAction(Icons.add_circle_outline_rounded, 'Adicionar anexo', _running ? null : _pickFiles),
+            _composerAction(_listening ? Icons.mic_rounded : Icons.mic_none_rounded,
+              _listening ? 'Parar microfone' : 'Conversar por voz', _running ? null : () => _toggleVoiceInput(autoSend: true)),
             const Spacer(),
-            SizedBox(width: 30, height: 30, child: FilledButton(
-              onPressed: _running ? _stopAgent : _send,
-              style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.primary, foregroundColor: Theme.of(context).colorScheme.onPrimary, padding: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
-              child: Icon(_running ? Icons.stop_rounded : Icons.arrow_upward, size: 16))),
+            if (_running) IconButton(
+              tooltip: 'Interromper resposta',
+              onPressed: _stopAgent,
+              icon: const Icon(Icons.stop_circle_outlined, size: 24),
+              color: Theme.of(context).colorScheme.primary,
+              visualDensity: VisualDensity.compact,
+            ) else if (_composer.text.trim().isNotEmpty)
+              SizedBox(width: 36, height: 36, child: FilledButton(
+                onPressed: _send,
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.primary,
+                  foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                  padding: EdgeInsets.zero, shape: const CircleBorder(),
+                ),
+                child: const Icon(Icons.arrow_upward_rounded, size: 18),
+              ))
+            else
+              SizedBox(width: 36, height: 36, child: FilledButton(
+                onPressed: () => _toggleVoiceInput(autoSend: true),
+                style: FilledButton.styleFrom(
+                  backgroundColor: VoidDesignSystem.neon.withOpacity(.16),
+                  foregroundColor: VoidDesignSystem.neon,
+                  padding: EdgeInsets.zero, shape: const CircleBorder(),
+                  side: BorderSide(color: VoidDesignSystem.neon.withOpacity(.38)),
+                ),
+                child: const Icon(Icons.graphic_eq_rounded, size: 19),
+              )),
           ])),
-      ])),
+        ]),
+      ),
       const SizedBox(height: 5),
       Row(children: [
         _smallSelect(Icons.computer_outlined, _executionMode == 'automatic' ? 'Local' : _executionMode.toUpperCase(), _chooseExecutionMode),
         const Spacer(),
         _smallSelect(Icons.shield_outlined, _accessMode == 'full' ? 'Acesso total' : _accessMode == 'confirm' ? 'Perguntar sempre' : 'Somente leitura', _chooseAccessMode),
       ]),
-      const SizedBox(height: 4),
-      const Text('A IA pode cometer erros. Confira informações importantes.', style: TextStyle(fontSize: 9, color: Color(0xFF555555))),
+      const SizedBox(height: 3),
+      const Text('A NIZY pode cometer erros. Confira informações importantes.', style: TextStyle(fontSize: 9, color: Color(0xFF666666))),
     ]),
   );
 
