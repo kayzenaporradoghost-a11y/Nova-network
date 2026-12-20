@@ -55,7 +55,9 @@ class NizyLiveVoiceService {
     if (_disposed) throw StateError('Serviço de voz encerrado.');
     if (_socket != null && _socket!.readyState == WebSocket.open) return;
     final url = await websocketUrl;
-    final secret = await token;
+    // O endpoint público do Lua Nova não usa mais autenticação. Remove também
+    // qualquer token legado salvo por versões anteriores do aplicativo.
+    await _secure.delete(key: _tokenKey);
     if (url.isEmpty) throw StateError('Endereço do Lua Nova indisponível.');
 
     final socket = await WebSocket.connect(url);
@@ -72,7 +74,6 @@ class NizyLiveVoiceService {
 
     try {
       final greetingFuture = incoming.stream.first.timeout(const Duration(seconds: 20));
-      if (secret.isNotEmpty) socket.add(jsonEncode({'token': secret}));
       final greeting = await greetingFuture;
       if (greeting is! String ||
           (jsonDecode(greeting) as Map<String, dynamic>)['type'] != 'ready') {
