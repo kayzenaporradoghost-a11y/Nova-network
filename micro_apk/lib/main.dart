@@ -427,7 +427,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           setState(() => _listening = false);
           // Aguarda o resultado final do plugin antes de enviar o rascunho.
           if (_autoSendVoice && _voiceDraft.trim().isNotEmpty) {
-            _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 300));
+            _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 120));
           }
         }
       },
@@ -508,7 +508,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       await _speech.listen(
         localeId: 'pt_BR',
         listenFor: const Duration(minutes: 2),
-        pauseFor: const Duration(seconds: 2),
+        pauseFor: const Duration(seconds: 1),
         onResult: (result) {
           if (!mounted || sessionId != _voiceSessionId) return;
           if (_nizyVoiceResponseActive && result.recognizedWords.trim().isNotEmpty) {
@@ -536,7 +536,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
   }
 
-  void _scheduleVoiceAutoSend({Duration delay = const Duration(milliseconds: 300)}) {
+  void _scheduleVoiceAutoSend({Duration delay = const Duration(milliseconds: 120)}) {
     if (!_autoSendVoice || _voiceDraft.trim().isEmpty) return;
     _voiceAutoSendTimer?.cancel();
     final sessionId = _voiceSessionId;
