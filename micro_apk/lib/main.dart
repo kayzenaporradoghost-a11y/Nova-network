@@ -697,7 +697,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
               onProgress: (value) {
                 if (mounted) setState(() => _activity = value.toUpperCase());
               },
-              onTextChunk: onTextChunk,
+              onTextChunk: handleTextChunk,
             );
       if (mounted) setState(() => _messages.last['content'] = result);
       if (speakResponse) {
