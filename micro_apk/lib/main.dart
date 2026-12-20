@@ -1344,7 +1344,7 @@ Future<void> _deleteConversation(String id) async {
         _smallSelect(Icons.shield_outlined, _accessMode == 'full' ? 'Acesso total' : _accessMode == 'confirm' ? 'Perguntar sempre' : 'Somente leitura', _chooseAccessMode),
       ]),
       if (MediaQuery.of(context).viewInsets.bottom == 0) const SizedBox(height: 3),
-      if (MediaQuery.of(context).viewInsets.bottom == 0) const Text('A NIZY pode cometer erros. Confira informações importantes.', style: TextStyle(fontSize: 9, color: Color(0xFF666666)),
+      if (MediaQuery.of(context).viewInsets.bottom == 0) const Text('A NIZY pode cometer erros. Confira informações importantes.', style: TextStyle(fontSize: 9, color: Color(0xFF666666))),
     ]),
   );
 
