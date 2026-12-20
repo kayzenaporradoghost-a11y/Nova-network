@@ -23,7 +23,8 @@ void main() {
     expect(find.byType(Scaffold), findsOneWidget);
     expect(find.text('NET work'), findsOneWidget);
     expect(find.text('Como posso ajudar?'), findsOneWidget);
-    expect(find.text('Faça qualquer coisa'), findsOneWidget);
+    expect(find.text('Converse com a NIZY…'), findsOneWidget);
+    expect(find.text('CHAT AO VIVO · TEXTO E VOZ'), findsOneWidget);
   });
 
   test('light theme uses dark foreground on light surfaces', () {
