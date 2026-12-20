@@ -601,7 +601,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   bool _requiresAgentExecution(String prompt) {
     if (AgentIntentRouter.isAndroidExecutionTask(prompt)) return true;
     return RegExp(
-      r'\\b(abra|abre|abrir|envie|enviar|manda|mandar|digite|digitar|clique|clicar|toque|instale|instalar|desinstale|desinstalar|execute|executar|rode|rodar|pesquise|pesquisar|procure na internet|busque na web|acesse|visite|baixe|download|gere uma imagem|crie uma imagem|gere um vídeo|gere um video|crie um vídeo|crie um video|compile|compilar|build|faça commit|fazer commit|pull request|edite o arquivo|altere o arquivo|modifique o arquivo|corrija o arquivo|no repositório|no repositorio|na vps|no servidor|no terminal|via ssh)\\b',
+      r'\b(abra|abre|abrir|envie|enviar|manda|mandar|digite|digitar|clique|clicar|toque|instale|instalar|desinstale|desinstalar|execute|executar|rode|rodar|pesquise|pesquisar|procure na internet|busque na web|acesse|visite|baixe|download|gere uma imagem|crie uma imagem|gere um vídeo|gere um video|crie um vídeo|crie um video|compile|compilar|build|faça commit|fazer commit|pull request|edite o arquivo|altere o arquivo|modifique o arquivo|corrija o arquivo|no repositório|no repositorio|na vps|no servidor|no terminal|via ssh)\b',
       caseSensitive: false,
     ).hasMatch(prompt);
   }
@@ -659,6 +659,22 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     var lastUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
     final liveResponse = StringBuffer();
     try {
+      void handleTextChunk(String chunk) {
+        if (!mounted || _messages.isEmpty) return;
+        liveResponse.write(chunk);
+        if (useLiveVoice && _nizyVoiceResponseActive) _nizyVoice.addTextChunk(chunk);
+        if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
+        final now = DateTime.now();
+        if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
+          lastUiUpdate = now;
+          setState(() => _messages.last['content'] = liveResponse.toString());
+          _scrollToEnd();
+        }
+        if (now.difference(lastStreamPersist) >= const Duration(seconds:1)) {
+          lastStreamPersist = now;
+          _persist();
+        }
+      }
       final useAgent = files.isNotEmpty || _requiresAgentExecution(request);
       final result = useAgent
           ? await _agent.run(
@@ -672,7 +688,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
                 if (mounted) setState(() => _activity = value.toUpperCase());
               },
               onToolActivity: _onToolActivity,
-              onTextChunk: onTextChunk,
+              onTextChunk: handleTextChunk,
               openAppFeature: _openFeature,
             )
           : await _agent.chat(
