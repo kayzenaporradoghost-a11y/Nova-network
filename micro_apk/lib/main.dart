@@ -410,7 +410,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
             ? failure
             : previous.contains(error.toString())
                 ? previous
-                : '$previous\\n\\n$failure';
+                : '$previous\n\n$failure';
       });
     } finally {
       if (mounted) setState(() { _running = false; _activity = 'SISTEMA PRONTO'; });
@@ -614,8 +614,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     return value
         .replaceAll(r'\\n', '\n')
         .replaceAll(r'\\r', '\r')
-        .replaceAll(RegExp(r'\\[\\u{1F000}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u{FE0F}\\u{200D}\\u{1F1E6}-\\u{1F1FF}]', unicode: true), '')
-        .replaceAll(RegExp(r'\\[\\*_~`]+'), '')
+        .replaceAll(RegExp(r'[\\u{1F000}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u{FE0F}\\u{200D}\\u{1F1E6}-\\u{1F1FF}]', unicode: true), '')
+        .replaceAll(RegExp(r'[\\*_~`]+'), '')
         .replaceAll(RegExp(r'^\\s{0,3}#{1,6}\\s+', multiLine: true), '')
         .replaceAll(RegExp(r'\\[([^\\]]+)\\]\\([^)]+\\)'), r'$1')
         .replaceAll(RegExp(r'<[^>]+>'), '')
@@ -719,7 +719,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
               },
               onTextChunk: handleTextChunk,
             );
-      if (mounted) setState(() => _messages.last['content'] = result);
+      if (requestId != _requestSequence || !mounted) return;
+      final canonicalText = liveResponse.isNotEmpty ? liveResponse.toString() : _normalizeAssistantText(result);
+      if (liveResponse.isEmpty && useLiveVoice && canonicalText.isNotEmpty) _nizyVoice.addTextChunk(canonicalText);
+      setState(() => _messages.last['content'] = canonicalText);
       if (speakResponse) {
         if (useLiveVoice) {
           await _nizyVoice.finishResponse();
@@ -728,10 +731,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         }
       }
     } catch (error) {
+      if (requestId != _requestSequence) return;
       if (useLiveVoice) await _nizyVoice.interrupt();
       if (mounted) setState(() {
         final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
-        final failure = 'FALHA NA EXECUÇÃO\\n\\n$error';
+        final errorText = error.toString().replaceAll(r'\\n', '\n').replaceAll(r'\\r', '\r');
+        final failure = 'FALHA NA EXECUÇÃO\n\n$errorText';
         _messages.last['content'] = previous.trim().isEmpty
             ? failure
             : previous.contains(error.toString())
@@ -1247,7 +1252,7 @@ Future<void> _deleteConversation(String id) async {
           SelectionArea(child: GptMarkdown(content.isEmpty ? ' ' : content,
             styleSheet: const GptMarkdownStyleSheet(
               inlineCode: InlineCodeStyle(fontFamily: 'monospace'),
-              codeBlock: CodeBlockStyle(borderRadius: Radius.circular(8), showCopyButton: true),
+              codeBlock: CodeBlockStyle(borderRadius: Radius.circular(8), showCopyButton: false),
               table: TableStyle(cellPadding: EdgeInsets.all(7)),
             ))),
           if (isLatestAssistant && _toolActivities.isNotEmpty) _activityTimeline(),
