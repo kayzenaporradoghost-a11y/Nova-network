@@ -383,7 +383,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         },
         onToolActivity: (name, status, detail) { if (requestId == _requestSequence) _onToolActivity(name, status, detail); },
         onTextChunk: (chunk) {
-          if (!mounted || _messages.isEmpty) return;
+          if (!mounted || requestId != _requestSequence || _messages.isEmpty) return;
           liveResponse.write(chunk);
           if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
@@ -401,9 +401,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       );
       if (requestId != _requestSequence || !mounted) return;
       final canonicalText = liveResponse.isNotEmpty ? liveResponse.toString() : _normalizeAssistantText(result);
-      if (liveResponse.isEmpty && useLiveVoice && canonicalText.isNotEmpty) _nizyVoice.addTextChunk(canonicalText);
       setState(() => _messages.last['content'] = canonicalText);
     } catch (error) {
+      if (requestId != _requestSequence) return;
       if (mounted) setState(() {
         final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
         final failure = 'TAREFA PAUSADA — será retomada quando você iniciar novamente.\\n\\n$error';
