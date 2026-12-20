@@ -177,8 +177,8 @@ class BlackChatService {
   static const modelKey = 'network_v2_ai_model';
   static const tokenKey = 'network_v2_ai_token';
   static const promptKey = 'network_v2_ai_prompt';
-  static const defaultBaseUrl = 'https://ai-gateway.kilo.ai/api/v1';
-  static const defaultModel = 'kilo-auto/free';
+  static const defaultBaseUrl = 'https://vmi3858750.contaboserver.net/v1';
+  static const defaultModel = 'nemotron-3.5-bolt-e4b';
   Future<void> saveConfig({required String apiKey,required String endpoint,required String modelName,required String prompt}) async {
     final u = Uri.tryParse(endpoint.trim());
     if (u == null || u.scheme != 'https' || u.host.isEmpty || modelName.trim().isEmpty) throw FormatException('Endpoint HTTPS e modelo são obrigatórios');
@@ -187,15 +187,41 @@ class BlackChatService {
     if (apiKey.trim().isEmpty) { await _secure.delete(key:tokenKey); } else { await _secure.write(key:tokenKey,value:apiKey.trim()); }
     await _secure.write(key:promptKey,value:prompt.trim());
   }
-  Future<String> get endpoint async => await _secure.read(key:endpointKey) ?? defaultBaseUrl;
-  Future<String> get model async {
-    final saved = await _secure.read(key:modelKey);
-    // Migra automaticamente a configuração antiga de teste NVIDIA para o roteador
-    // gratuito do Kilo, que escolhe modelos free disponíveis dinamicamente.
-    if (saved == null || saved.trim().isEmpty || saved == 'nvidia/nemotron-3.5-super-vl:free') {
-      return 'kilo-auto/free';
+  Future<String> get endpoint async {
+    final saved = await _secure.read(key:endpointKey);
+    // Migra automaticamente instalações que ainda apontavam para o gateway Kilo.
+    if (saved == null || saved.trim().isEmpty || saved.contains('ai-gateway.kilo.ai')) {
+      return defaultBaseUrl;
     }
     return saved;
+  }
+  Future<String> get model async {
+    final saved = await _secure.read(key:modelKey);
+    if (saved != null && saved.trim().isNotEmpty &&
+        saved != 'nvidia/nemotron-3.5-super-vl:free' &&
+        saved != 'kilo-auto/free') {
+      return saved;
+    }
+    // O alias publicado pelo llama-server pode variar; descobre o ID real
+    // diretamente no endpoint /models, sem exigir chave no aplicativo.
+    try {
+      final response = await http.get(Uri.parse('${await endpoint}/models'))
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final body = jsonDecode(response.body) as Map<String, dynamic>;
+        final data = body['data'] as List? ?? const [];
+        if (data.isNotEmpty) {
+          final id = (data.first as Map)['id']?.toString().trim() ?? '';
+          if (id.isNotEmpty) {
+            await _secure.write(key: modelKey, value: id);
+            return id;
+          }
+        }
+      }
+    } catch (_) {
+      // A inferência exibirá o erro de conexão real se a descoberta falhar.
+    }
+    return defaultModel;
   }
   Future<String> get apiKey async => await _secure.read(key:tokenKey) ?? '';
   static const String _baseSystemPrompt = '''
