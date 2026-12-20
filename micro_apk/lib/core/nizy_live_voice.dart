@@ -83,11 +83,12 @@ class NizyLiveVoiceService {
     if (_disposed || chunk.isEmpty) return;
     _textBuffer += chunk;
     while (_textBuffer.length >= 24) {
-      final punctuation = _textBuffer.lastIndexWhere(
-        (c) => c == '.' || c == '?' || c == '!' || c == '\n',
-        0,
-        _textBuffer.length > 180 ? 180 : _textBuffer.length,
-      );
+      var punctuation = -1;
+      final scanLimit = _textBuffer.length > 180 ? 180 : _textBuffer.length;
+      for (var i = 0; i < scanLimit; i++) {
+        final char = _textBuffer[i];
+        if (char == '.' || char == '?' || char == '!' || char == '\n') punctuation = i;
+      }
       final cut = punctuation >= 20
           ? punctuation + 1
           : (_textBuffer.length > 180 ? _textBuffer.lastIndexOf(' ', 180) : -1);
