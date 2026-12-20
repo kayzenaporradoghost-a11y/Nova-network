@@ -69,8 +69,9 @@ class NizyLiveVoiceService {
       cancelOnError: false,
     );
 
+    final greetingFuture = incoming.stream.first.timeout(const Duration(seconds: 20));
     socket.add(jsonEncode({'token': secret}));
-    final greeting = await incoming.stream.first.timeout(const Duration(seconds: 20));
+    final greeting = await greetingFuture;
     if (greeting is! String ||
         (jsonDecode(greeting) as Map<String, dynamic>)['type'] != 'ready') {
       await disconnect();
