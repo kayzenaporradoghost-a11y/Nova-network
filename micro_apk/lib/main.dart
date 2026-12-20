@@ -612,8 +612,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   String _normalizeAssistantText(String value) {
     return value
-        .replaceAll(r'\\n', '\n')
-        .replaceAll(r'\\r', '\r')
+        .replaceAll(r'\n', '\n')
+        .replaceAll(r'\r', '\r')
         .replaceAll(RegExp(r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}\u{1F1E6}-\u{1F1FF}]', unicode: true), '')
         .replaceAll(RegExp(r'[*_~`]+'), '')
         .replaceAll(RegExp(r'^\s{0,3}#{1,6}\s+', multiLine: true), '')
