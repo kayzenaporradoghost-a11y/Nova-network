@@ -26,13 +26,15 @@ class NizyLiveVoiceService {
 
   bool get isSpeaking => _speaking;
 
-  Future<String> get websocketUrl async => await _secure.read(key: _urlKey) ?? '';
+  static const defaultWebsocketUrl = 'wss://vmi3858750.contaboserver.net/tts';
+
+  Future<String> get websocketUrl async =>
+      await _secure.read(key: _urlKey) ?? defaultWebsocketUrl;
   Future<String> get token async => await _secure.read(key: _tokenKey) ?? '';
 
   Future<bool> get isConfigured async {
     final url = await websocketUrl;
-    final secret = await token;
-    return url.startsWith('wss://') && secret.isNotEmpty;
+    return url.startsWith('wss://');
   }
 
   Future<void> saveConfig({required String url, required String secret}) async {
@@ -40,11 +42,12 @@ class NizyLiveVoiceService {
     if (uri == null || uri.scheme != 'wss' || uri.host.isEmpty) {
       throw FormatException('Use um endereço WebSocket seguro começando com wss://');
     }
-    if (secret.trim().length < 24) {
-      throw FormatException('Token de voz inválido ou muito curto.');
-    }
     await _secure.write(key: _urlKey, value: uri.toString());
-    await _secure.write(key: _tokenKey, value: secret.trim());
+    if (secret.trim().isEmpty) {
+      await _secure.delete(key: _tokenKey);
+    } else {
+      await _secure.write(key: _tokenKey, value: secret.trim());
+    }
     await disconnect();
   }
 
@@ -53,9 +56,7 @@ class NizyLiveVoiceService {
     if (_socket != null && _socket!.readyState == WebSocket.open) return;
     final url = await websocketUrl;
     final secret = await token;
-    if (url.isEmpty || secret.isEmpty) {
-      throw StateError('Configure o endereço WSS e o token da voz NIZY nas opções do microfone.');
-    }
+    if (url.isEmpty) throw StateError('Endereço do Lua Nova indisponível.');
 
     final socket = await WebSocket.connect(url);
     socket.pingInterval = const Duration(seconds: 25);
@@ -71,11 +72,11 @@ class NizyLiveVoiceService {
 
     try {
       final greetingFuture = incoming.stream.first.timeout(const Duration(seconds: 20));
-      socket.add(jsonEncode({'token': secret}));
+      if (secret.isNotEmpty) socket.add(jsonEncode({'token': secret}));
       final greeting = await greetingFuture;
       if (greeting is! String ||
           (jsonDecode(greeting) as Map<String, dynamic>)['type'] != 'ready') {
-        throw StateError('O servidor Lua Nova não confirmou a autenticação.');
+        throw StateError('O serviço Lua Nova não confirmou a conexão.');
       }
     } catch (_) {
       await disconnect();
