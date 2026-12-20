@@ -54,23 +54,6 @@ class VpsTarget {
   factory VpsTarget.fromJson(Map<String,dynamic> j) => VpsTarget(name:j['name'],host:j['host'],username:j['username'],port:(j['port'] as num?)?.toInt() ?? 22);
 }
 
-Future<void> purgeLegacyAiSettings() async {
-  const secure = FlutterSecureStorage();
-  for (final key in const [
-    'network_v2_ai_endpoint',
-    'network_v2_ai_model',
-    'network_v2_ai_token',
-    'network_v2_ai_prompt',
-    'network_voice_deepgram_key_v1',
-    'network_voice_elevenlabs_key_v1',
-    'network_voice_elevenlabs_voice_id_v1',
-  ]) {
-    await secure.delete(key: key);
-  }
-  final prefs = await SharedPreferences.getInstance();
-  await prefs.remove('network_pending_video_prompt');
-  await prefs.remove('network_auto_speech_v1');
-}
 
 class SshManager {
   static const _secure = FlutterSecureStorage();
