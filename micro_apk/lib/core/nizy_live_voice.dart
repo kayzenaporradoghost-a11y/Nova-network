@@ -190,7 +190,7 @@ class NizyLiveVoiceService {
       await iterator.cancel();
       if (identical(_activeSpeakAbort, abort)) _activeSpeakAbort = null;
       _speaking = false;
-    }}
+    }
   }
 
   Future<void> interrupt() async {
