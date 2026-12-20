@@ -70,6 +70,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   String _voiceDraft = '';
   String? _queuedVoicePrompt;
   int _voiceSessionId = 0;
+  int _requestSequence = 0;
   StreamSubscription<dynamic>? _voiceCommandSubscription;
   final ScrollController _chatScroll = ScrollController();
   final List<Map<String, dynamic>> _messages = [];
@@ -397,7 +398,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         },
         openAppFeature: _openFeature,
       );
-      if (mounted) setState(() => _messages.last['content'] = result);
+      if (requestId != _requestSequence || !mounted) return;
+      final canonicalText = liveResponse.isNotEmpty ? liveResponse.toString() : _normalizeAssistantText(result);
+      if (liveResponse.isEmpty && useLiveVoice && canonicalText.isNotEmpty) _nizyVoice.addTextChunk(canonicalText);
+      setState(() => _messages.last['content'] = canonicalText);
     } catch (error) {
       if (mounted) setState(() {
         final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
@@ -606,7 +610,20 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     ).hasMatch(prompt);
   }
 
+  String _normalizeAssistantText(String value) {
+    return value
+        .replaceAll(r'\\n', '\n')
+        .replaceAll(r'\\r', '\r')
+        .replaceAll(RegExp(r'\\[\\u{1F000}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u{FE0F}\\u{200D}\\u{1F1E6}-\\u{1F1FF}]', unicode: true), '')
+        .replaceAll(RegExp(r'\\[\\*_~`]+'), '')
+        .replaceAll(RegExp(r'^\\s{0,3}#{1,6}\\s+', multiLine: true), '')
+        .replaceAll(RegExp(r'\\[([^\\]]+)\\]\\([^)]+\\)'), r'$1')
+        .replaceAll(RegExp(r'<[^>]+>'), '')
+        .trim();
+  }
+
   Future<void> _send({bool speakResponse = true, String? promptOverride}) async {
+    final requestId = ++_requestSequence;
     final prompt = (promptOverride ?? _composer.text).trim();
     if (prompt.isEmpty && _attachments.isEmpty) return;
     if (_running) {
@@ -614,6 +631,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       return;
     }
     final useLiveVoice = speakResponse && await _nizyVoice.isConfigured;
+    if (!mounted || requestId != _requestSequence) return;
     if (useLiveVoice) {
       _nizyVoice.beginResponse();
       _nizyVoiceResponseActive = true;
@@ -660,9 +678,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     final liveResponse = StringBuffer();
     try {
       void handleTextChunk(String chunk) {
-        if (!mounted || _messages.isEmpty) return;
-        liveResponse.write(chunk);
-        if (useLiveVoice && _nizyVoiceResponseActive) _nizyVoice.addTextChunk(chunk);
+        if (!mounted || requestId != _requestSequence || _messages.isEmpty) return;
+        final cleanChunk = _normalizeAssistantText(chunk);
+        if (cleanChunk.isEmpty) return;
+        liveResponse.write(cleanChunk);
+        if (useLiveVoice && _nizyVoiceResponseActive) _nizyVoice.addTextChunk(cleanChunk);
         if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
         final now = DateTime.now();
         if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
@@ -685,7 +705,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
               images: imageParts,
               confirmDangerous: _confirmDangerous,
               onProgress: (value) {
-                if (mounted) setState(() => _activity = value.toUpperCase());
+                if (mounted && requestId == _requestSequence) setState(() => _activity = value.toUpperCase());
               },
               onToolActivity: _onToolActivity,
               onTextChunk: handleTextChunk,
@@ -719,14 +739,16 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
                 : '$previous\\n\\n$failure';
       });
     } finally {
-      if (useLiveVoice) _nizyVoiceResponseActive = false;
-      if (mounted) setState(() { _running = false; _activity = 'SISTEMA PRONTO'; });
+      if (requestId == _requestSequence) {
+        if (useLiveVoice) _nizyVoiceResponseActive = false;
+        if (mounted) setState(() { _running = false; _activity = 'SISTEMA PRONTO'; });
       await _persist();
       _scrollToEnd();
-      final queuedPrompt = _queuedVoicePrompt;
-      _queuedVoicePrompt = null;
-      if (queuedPrompt != null && queuedPrompt.trim().isNotEmpty && mounted) {
-        Future<void>.microtask(() => _send(speakResponse: true, promptOverride: queuedPrompt));
+        final queuedPrompt = _queuedVoicePrompt;
+        _queuedVoicePrompt = null;
+        if (queuedPrompt != null && queuedPrompt.trim().isNotEmpty && mounted) {
+          Future<void>.microtask(() => _send(speakResponse: true, promptOverride: queuedPrompt));
+        }
       }
     }
   }
@@ -935,6 +957,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   Future<void> _stopAgent() async {
+    ++_requestSequence;
+    _queuedVoicePrompt = null;
     if (_nizyVoiceResponseActive) await _nizyVoice.interrupt();
     await _agent.stop();
     if (mounted) setState(() { _nizyVoiceResponseActive = false; _running = false; _activity = 'EXECUÇÃO INTERROMPIDA'; });
@@ -1228,17 +1252,6 @@ Future<void> _deleteConversation(String id) async {
             ))),
           if (isLatestAssistant && _toolActivities.isNotEmpty) _activityTimeline(),
           if (isLatestAssistant && _running) _streamingCursor(),
-          if (content.trim().isNotEmpty)
-            Align(alignment: Alignment.centerLeft, child: TextButton.icon(
-              onPressed: () => Clipboard.setData(ClipboardData(text: content)),
-              icon: const Icon(Icons.copy_rounded, size: 12),
-              label: const Text('COPIAR', style: TextStyle(fontSize: 9, letterSpacing: .5)),
-              style: TextButton.styleFrom(
-                foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-            )),
         ])),
       ]),
     );
