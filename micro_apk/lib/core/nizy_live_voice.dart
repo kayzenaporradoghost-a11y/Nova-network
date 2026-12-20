@@ -21,6 +21,7 @@ class NizyLiveVoiceService {
   String _textBuffer = '';
   int _generation = 0;
   bool _speaking = false;
+  bool _mutedGeneration = false;
   bool _disposed = false;
 
   bool get isSpeaking => _speaking;
@@ -77,10 +78,16 @@ class NizyLiveVoiceService {
     }
   }
 
+  void beginResponse() {
+    _generation++;
+    _mutedGeneration = false;
+    _textBuffer = '';
+  }
+
   /// Recebe texto incremental do Nemotron e envia frases completas ao TTS.
   /// A fila mantém a ordem e não espera a resposta inteira do modelo.
   void addTextChunk(String chunk) {
-    if (_disposed || chunk.isEmpty) return;
+    if (_disposed || _mutedGeneration || chunk.isEmpty) return;
     _textBuffer += chunk;
     while (_textBuffer.length >= 24) {
       var punctuation = -1;
@@ -166,6 +173,7 @@ class NizyLiveVoiceService {
 
   Future<void> interrupt() async {
     _generation++;
+    _mutedGeneration = true;
     _textBuffer = '';
     if (_speaking && _socket?.readyState == WebSocket.open) {
       _socket!.add(jsonEncode({'type': 'interrupt'}));
