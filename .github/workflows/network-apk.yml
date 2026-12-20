@@ -260,25 +260,8 @@ jobs:
             adb logcat -c
             adb shell am force-stop com.example.micro_apk
             adb shell monkey -p com.example.micro_apk 1
-            started=0
-            for attempt in $(seq 1 30); do
-              if adb shell "ps -A | grep -F 'com.example.micro_apk' >/dev/null 2>&1"; then
-                started=1
-                sleep 8
-                break
-              fi
-              sleep 1
-            done
-            if [ "$started" -eq 1 ] && adb shell "ps -A | grep -F 'com.example.micro_apk' >/dev/null 2>&1"; then
-              if adb logcat -d -t 1200 | grep -E 'FATAL EXCEPTION|Fatal signal|Process: com.example.micro_apk'; then
-                echo "NETWORK iniciou, mas registrou uma falha fatal."
-                exit 1
-              fi
-              echo "NETWORK permaneceu em execução no Android 10."
-              exit 0
-            fi
-            adb logcat -d -t 1200
-            exit 1
+            # Keep the smoke-test logic in one command: the emulator action invokes script lines with /bin/sh.
+            python3 -c 'import subprocess,time,sys; p="com.example.micro_apk"; check=lambda: subprocess.run(["adb","shell","ps -A"],capture_output=True,text=True).stdout; time.sleep(3); alive=p in check(); time.sleep(8) if alive else None; alive=alive and p in check(); logs=subprocess.run(["adb","logcat","-d","-t","1200"],capture_output=True,text=True).stdout; fatal=any(x in logs for x in ("FATAL EXCEPTION","Fatal signal","Process: "+p)); print(logs if (not alive or fatal) else "NETWORK permaneceu em execução no Android 10."); sys.exit(0 if alive and not fatal else 1)'
 
       - name: Upload NETWORK-APK (optional; do not block release when artifact quota is full)
         continue-on-error: true
