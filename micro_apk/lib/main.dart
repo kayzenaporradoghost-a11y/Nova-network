@@ -915,8 +915,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   Future<void> _stopAgent() async {
+    if (_nizyVoiceResponseActive) await _nizyVoice.interrupt();
     await _agent.stop();
-    if (mounted) setState(() { _running = false; _activity = 'EXECUÇÃO INTERROMPIDA'; });
+    if (mounted) setState(() { _nizyVoiceResponseActive = false; _running = false; _activity = 'EXECUÇÃO INTERROMPIDA'; });
     await _persist();
   }
 
@@ -1207,7 +1208,7 @@ Future<void> _deleteConversation(String id) async {
             ))),
           if (isLatestAssistant && _toolActivities.isNotEmpty) _activityTimeline(),
           if (isLatestAssistant && _running) _streamingCursor(),
-          if (content.trim().isNotEmpty && !isLatestAssistant == false)
+          if (content.trim().isNotEmpty)
             Align(alignment: Alignment.centerLeft, child: TextButton.icon(
               onPressed: () => Clipboard.setData(ClipboardData(text: content)),
               icon: const Icon(Icons.copy_rounded, size: 12),
@@ -1255,6 +1256,7 @@ Future<void> _deleteConversation(String id) async {
         ),
         child: Column(children: [
           TextField(controller: _composer, enabled: !_running, minLines: 1, maxLines: 6,
+            onChanged: (_) { if (mounted) setState(() {}); },
             textInputAction: TextInputAction.newline,
             style: TextStyle(fontSize: 13, height: 1.5, color: Theme.of(context).colorScheme.onSurface),
             textCapitalization: TextCapitalization.sentences,
