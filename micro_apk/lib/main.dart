@@ -62,6 +62,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   final NizyLiveVoiceService _nizyVoice = NizyLiveVoiceService();
   bool _nizyVoiceResponseActive = false;
   bool _voiceConversationMode = false;
+  bool _voiceBargeInTriggered = false;
   bool _speechReady = false, _listening = false;
   bool _autoSendVoice = false;
   Future<bool>? _speechInitialization;
@@ -424,9 +425,16 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           _setFloatingBubbleState('listening');
         } else if (status == 'notListening' && _listening) {
           setState(() => _listening = false);
-          // O Android encerrou este turno de fala: despacha automaticamente.
           if (_autoSendVoice && _voiceDraft.trim().isNotEmpty) {
             _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 350));
+          } else if (_voiceConversationMode) {
+            // speech_to_text é baseado em sessões: reabre após o silêncio para
+            // manter a escuta ativa durante a fala da NIZY e entre os turnos.
+            Future<void>.delayed(const Duration(milliseconds: 220), () {
+              if (mounted && _voiceConversationMode && !_listening) {
+                unawaited(_startVoiceConversationListening());
+              }
+            });
           }
         }
       },
@@ -451,6 +459,43 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       _speechReady = false;
       _speechInitialization = null;
       rethrow;
+    }
+  }
+
+  Future<void> _startVoiceConversationListening() async {
+    if (!mounted || !_voiceConversationMode || _listening) return;
+    if (!await _ensureSpeechInitialized()) return;
+    final micStatus = await Permission.microphone.status;
+    if (!micStatus.isGranted) return;
+    _voiceSessionId++;
+    final sessionId = _voiceSessionId;
+    _voiceDraft = '';
+    _autoSendVoice = true;
+    try {
+      await _speech.listen(
+        localeId: 'pt_BR',
+        listenFor: const Duration(minutes: 2),
+        pauseFor: const Duration(milliseconds: 1200),
+        onResult: (result) {
+          if (!mounted || sessionId != _voiceSessionId) return;
+          _voiceDraft = result.recognizedWords.trim();
+          if (_voiceConversationMode && _nizyVoiceResponseActive &&
+              _voiceDraft.isNotEmpty && !_voiceBargeInTriggered) {
+            _voiceBargeInTriggered = true;
+            unawaited(_nizyVoice.interrupt());
+            unawaited(_agent.stop());
+          }
+          if (result.finalResult && _voiceDraft.isNotEmpty && _autoSendVoice) {
+            _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 250));
+          }
+        },
+      );
+      if (mounted) setState(() => _listening = true);
+      await _setFloatingBubbleState('listening');
+    } catch (_) {
+      _speechReady = false;
+      _speechInitialization = null;
+      if (mounted) setState(() => _listening = false);
     }
   }
 
@@ -514,8 +559,14 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
             unawaited(_nizyVoice.interrupt());
           }
           _voiceDraft = result.recognizedWords.trim();
-          // A fala é uma entrada de voz, não texto digitado no campo de composição.
-          // Despacha ao receber o resultado final; o status notListening é fallback.
+          // Full-duplex: a captura continua ativa durante inferência e reprodução.
+          // A primeira fala reconhecida do usuário interrompe TTS e geração antiga.
+          if (_voiceConversationMode && _nizyVoiceResponseActive && _voiceDraft.isNotEmpty && !_voiceBargeInTriggered) {
+            _voiceBargeInTriggered = true;
+            unawaited(_nizyVoice.interrupt());
+            unawaited(_agent.stop());
+          }
+          // A fala é enviada como turno de voz; nunca aparece no composer.
           if (result.finalResult && _voiceDraft.isNotEmpty && _autoSendVoice) {
             _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 250));
           }
@@ -545,14 +596,14 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       _composer.clear();
       await _setFloatingBubbleState('working');
       // Usa uma cópia imutável da fala atual; nunca relê o texto antigo do campo.
-      await _send(speakResponse: true, promptOverride: transcript);
-      // Mantém a conversa em modo viva-voz: após a resposta falada, volta a escutar
-      // automaticamente, sem exigir outro toque nem pressionar Enviar.
-      if (_voiceConversationMode && mounted) {
-        try { await _toggleVoiceInput(autoSend: true, keepConversation: true); } catch (_) {}
-      } else {
-        await _setFloatingBubbleState('idle');
+      if (_running) {
+        // A fala interrompeu uma resposta em andamento: a geração antiga será
+        // cancelada e o novo turno será processado logo após o encerramento dela.
+        _queuedVoicePrompt = transcript;
+        return;
       }
+      await _send(speakResponse: true, promptOverride: transcript);
+      if (!_voiceConversationMode) await _setFloatingBubbleState('idle');
     });
   }
 
@@ -645,6 +696,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     });
     await _persist();
     _scrollToEnd();
+    // Full-duplex por turnos: deixa o reconhecimento ativo durante a inferência
+    // e a reprodução para detectar a voz do usuário e permitir barge-in.
+    _voiceBargeInTriggered = false;
+    if (_voiceConversationMode) await _startVoiceConversationListening();
     var lastStreamPersist = DateTime.fromMillisecondsSinceEpoch(0);
     var lastUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
     final liveResponse = StringBuffer();
@@ -705,7 +760,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       final queuedPrompt = _queuedVoicePrompt;
       _queuedVoicePrompt = null;
       if (queuedPrompt != null && queuedPrompt.trim().isNotEmpty && mounted) {
+        // A fala que interrompeu a resposta substitui o turno anterior.
+        // O novo _send reabre a captura antes de iniciar a próxima inferência.
         Future<void>.microtask(() => _send(speakResponse: true, promptOverride: queuedPrompt));
+      } else if (_voiceConversationMode && mounted && !_listening) {
+        Future<void>.microtask(_startVoiceConversationListening);
       }
     }
   }
