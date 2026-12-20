@@ -89,7 +89,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     WidgetsBinding.instance.addObserver(this);
     _voiceCommandSubscription = const EventChannel('micro/voice_events').receiveBroadcastStream().listen(_handleVoiceCommand, onError: (_) {});
     _restoreConversation();
-    _voiceTtsLoading = _initializeVoiceModel();
+    // A voz de produção é o Lua Nova V1 remoto; não carregar TTS local em paralelo.
     WidgetsBinding.instance.addPostFrameCallback((_) => _requestFirstLaunchPermissions());
   }
 
@@ -462,14 +462,13 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   Future<void> _toggleVoiceInput({bool autoSend = false, bool keepConversation = false}) async {
     if (_listening) {
-      final shouldAutoSend = _autoSendVoice && autoSend;
-      if (!keepConversation && !autoSend) _voiceConversationMode = false;
-      _autoSendVoice = shouldAutoSend;
-      if (!shouldAutoSend) _voiceDraft = '';
+      _voiceConversationMode = false;
+      _autoSendVoice = false;
+      _voiceDraft = '';
+      _voiceAutoSendTimer?.cancel();
       if (_nizyVoiceResponseActive) await _nizyVoice.interrupt();
       await _speech.stop();
       if (mounted) setState(() => _listening = false);
-      if (shouldAutoSend) _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 500));
       return;
     }
 
@@ -1225,7 +1224,7 @@ Future<void> _deleteConversation(String id) async {
             decoration: const InputDecoration(hintText: 'Faça qualquer coisa', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, fillColor: Colors.transparent, contentPadding: EdgeInsets.fromLTRB(13, 12, 13, 6))),
           Padding(padding: const EdgeInsets.fromLTRB(7, 0, 7, 6), child: Row(children: [
             _composerAction(Icons.add, 'Adicionar anexo', _running ? null : _pickFiles),
-            _composerAction(_listening ? Icons.mic : Icons.mic_none, _listening ? 'Parar conversa por voz' : 'Conversar por voz', _running ? null : _toggleVoiceInput),
+            _composerAction(_listening ? Icons.mic : Icons.mic_none, _listening ? 'Parar conversa por voz' : 'Conversar por voz', _running ? null : () => _toggleVoiceInput(autoSend: true)),
             _composerAction(Icons.settings_voice_outlined, 'Configurar voz NIZY ao vivo', _configureNizyVoice),
             const Spacer(),
             SizedBox(width: 30, height: 30, child: FilledButton(
