@@ -8,17 +8,13 @@ import 'package:flutter/services.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:audioplayers/audioplayers.dart';
-import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'design/void_design_system.dart';
 import 'core/network_runtime.dart';
-import 'core/agent_orchestrator.dart';
 import 'core/agent_performance.dart';
 import 'workspaces/advanced_workspaces.dart';
-import 'core/network_voice_api.dart';
 
 void main() => runApp(const NetworkApplication());
 
@@ -39,7 +35,7 @@ class NetworkApplication extends StatelessWidget {
   );
 }
 
-enum WorkspaceSection { chat, projects, servers, terminal, browser, memory, settings, connectors, agents, android, performance, aiSettings, localTerminal, tasks, video, focus }
+enum WorkspaceSection { chat, projects, servers, terminal, browser, memory, settings, connectors, agents, android, performance, localTerminal, tasks, focus }
 
 class NetworkWorkspace extends StatefulWidget {
   const NetworkWorkspace({super.key});
@@ -47,10 +43,9 @@ class NetworkWorkspace extends StatefulWidget {
 }
 
 class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBindingObserver {
-  final BlackChatService _ai = BlackChatService();
   final SshManager _ssh = SshManager();
   final GithubService _github = GithubService();
-  late final ToolAgentService _agent = ToolAgentService(_ai, _ssh, _github);
+  late final ToolAgentService _agent = ToolAgentService(_ssh, _github);
   WorkspaceSection _section = WorkspaceSection.chat;
   String _executionMode = 'automatic';
   String _accessMode = 'full';
@@ -59,18 +54,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   String _activity = 'SISTEMA PRONTO';
   final List<Map<String, dynamic>> _toolActivities = [];
   final TextEditingController _composer = TextEditingController();
-  final AudioRecorder _audioRecorder = AudioRecorder();
-  final NetworkVoiceApi _voiceApi = NetworkVoiceApi();
-  final AudioPlayer _voicePlayer = AudioPlayer();
   bool _listening = false;
   bool _continuousVoiceMode = false;
-  String _voiceDraft = '';
-  String? _queuedVoicePrompt;
-  String _speechBuffer = '';
-  Future<void> _speechQueue = Future<void>.value();
-  bool _speechQueueEnabled = false;
-  bool _speechQueueFailed = false;
-  StreamSubscription<dynamic>? _voiceCommandSubscription;
   final ScrollController _chatScroll = ScrollController();
   final List<Map<String, dynamic>> _messages = [];
   final List<Map<String, dynamic>> _conversations = [];
@@ -83,7 +68,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _voiceCommandSubscription = const EventChannel('micro/voice_events').receiveBroadcastStream().listen(_handleVoiceCommand, onError: (_) {});
+    purgeLegacyAiSettings();
     _restoreConversation();
     WidgetsBinding.instance.addPostFrameCallback((_) => _requestFirstLaunchPermissions());
   }
@@ -425,184 +410,18 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   Future<void> _startVoiceCapture() async {
-    final configured = await _voiceApi.isConfigured;
-    if (!configured) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Configure as APIs Deepgram e ElevenLabs em Configurações > Voz.')),
-      );
-      _continuousVoiceMode = false;
-      return;
-    }
-    final micStatus = await Permission.microphone.status;
-    if (!micStatus.isGranted) {
-      final requested = await Permission.microphone.request();
-      if (!requested.isGranted) {
-        _continuousVoiceMode = false;
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Permita o microfone para conversar com o NETWORK.')),
-        );
-        return;
-      }
-    }
-    try {
-      final temp = await getTemporaryDirectory();
-      final path = '${temp.path}/network_voice_${DateTime.now().microsecondsSinceEpoch}.wav';
-      await _audioRecorder.start(
-        const RecordConfig(encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1),
-        path: path,
-      );
-      if (mounted) setState(() => _listening = true);
-      await _setFloatingBubbleState('listening');
-    } catch (e) {
-      _continuousVoiceMode = false;
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Não foi possível iniciar o microfone: $e')),
-      );
-    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('As APIs de voz foram removidas desta versão.')),
+    );
   }
-
-  Future<void> _toggleVoiceInput() async {
-    if (_running) return;
-    if (_listening) {
-      String? recordedPath;
-      try {
-        recordedPath = await _audioRecorder.stop();
-      } catch (e) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Falha ao encerrar gravação: $e')),
-        );
-      } finally {
-        if (mounted) setState(() => _listening = false);
-      }
-      if (recordedPath == null || recordedPath.isEmpty) {
-        if (_continuousVoiceMode && mounted) await _startVoiceCapture();
-        return;
-      }
-      final audio = File(recordedPath);
-      try {
-        if (!await audio.exists() || await audio.length() < 512) {
-          throw StateError('Áudio vazio. Tente falar novamente.');
-        }
-        if (mounted) setState(() => _activity = 'TRANSCRIBINDO SUA FALA');
-        final transcript = await _voiceApi.transcribe(audio);
-        if (!_continuousVoiceMode) return;
-        if (transcript.trim().isEmpty) {
-          throw StateError('Não identifiquei fala no áudio. Tente novamente.');
-        }
-        _voiceDraft = transcript.trim();
-        _composer.text = _voiceDraft;
-        await _setFloatingBubbleState('working');
-        await _send(speakResponse: true, promptOverride: _voiceDraft);
-      } catch (e) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Voz: $e')),
-        );
-      } finally {
-        try { await audio.delete(); } catch (_) {}
-        if (_continuousVoiceMode && mounted && !_running) {
-          await _startVoiceCapture();
-        }
-      }
-      return;
-    }
-    _continuousVoiceMode = true;
-    await _startVoiceCapture();
-  }
-
+  Future<void> _toggleVoiceInput() async => _startVoiceCapture();
   Future<void> _endVoiceConversation() async {
     _continuousVoiceMode = false;
-    _speechQueueEnabled = false;
-    _speechBuffer = '';
-    if (_listening) {
-      try { await _audioRecorder.cancel(); } catch (_) {}
-      if (mounted) setState(() => _listening = false);
-    }
-    await _voicePlayer.stop();
-    await _setFloatingBubbleState('idle');
+    if (mounted) await _setFloatingBubbleState('idle');
   }
-
-  List<String> _speechChunks(String text, {int maxLength = 320}) {
-    final clean = text
-        .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
-        .replaceAll(RegExp(r'[#*_>`\[\]]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    final chunks = <String>[];
-    var current = '';
-    for (final sentence in clean.split(RegExp(r'(?<=[.!?])\s+|(?<=,)\s+'))) {
-      if (sentence.isEmpty) continue;
-      if (current.isNotEmpty && current.length + sentence.length + 1 > maxLength) {
-        chunks.add(current);
-        current = sentence;
-      } else {
-        current = current.isEmpty ? sentence : '$current $sentence';
-      }
-      if (current.length >= maxLength) {
-        chunks.add(current);
-        current = '';
-      }
-    }
-    if (current.isNotEmpty) chunks.add(current);
-    return chunks;
-  }
-
-  void _enqueueSpeech(String text) {
-    final value = text.trim();
-    if (value.isEmpty || !_speechQueueEnabled) return;
-    _speechQueue = _speechQueue.then((_) async {
-      if (!_speechQueueEnabled || _speechQueueFailed) return;
-      final bytes = await _voiceApi.synthesize(value);
-      if (!_speechQueueEnabled || !mounted) return;
-      await _voicePlayer.stop();
-      final completed = _voicePlayer.onPlayerComplete.first;
-      final stopped = _voicePlayer.onPlayerStateChanged.firstWhere(
-        (state) => state == PlayerState.stopped || state == PlayerState.completed,
-      );
-      await _voicePlayer.play(BytesSource(bytes, mimeType: 'audio/mpeg'));
-      await Future.any([completed, stopped]);
-    }).catchError((Object error) {
-      _speechQueueFailed = true;
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Voz da API: $error')),
-        );
-      }
-    });
-  }
-
-  void _appendStreamingSpeech(String chunk) {
-    if (!_speechQueueEnabled || chunk.isEmpty) return;
-    _speechBuffer += chunk;
-    final parts = _speechBuffer.split(RegExp(r'(?<=[.!?])\s+|\n+'));
-    if (parts.length <= 1) return;
-    _speechBuffer = parts.removeLast();
-    for (final part in parts) {
-      final clean = part.trim();
-      if (clean.length >= 2) _enqueueSpeech(clean);
-    }
-  }
-
-  Future<void> _finishStreamingSpeech() async {
-    if (!_speechQueueEnabled) return;
-    final rest = _speechBuffer.trim();
-    _speechBuffer = '';
-    if (rest.isNotEmpty) _enqueueSpeech(rest);
-    await _speechQueue;
-    _speechQueueEnabled = false;
-  }
-
-  Future<void> _speakNetworkText(String text) async {
-    final chunks = _speechChunks(text);
-    if (chunks.isEmpty || !await _voiceApi.isConfigured) return;
-    _speechQueueEnabled = true;
-    _speechQueueFailed = false;
-    _speechQueue = Future<void>.value();
-    for (final chunk in chunks) {
-      _enqueueSpeech(chunk);
-    }
-    await _finishStreamingSpeech();
-  }
-
+  void _appendStreamingSpeech(String chunk) {}
+  Future<void> _finishStreamingSpeech() async {}
+  
   Future<void> _persist() async {
     final prefs = await SharedPreferences.getInstance();
     if (_activeConversationId.isEmpty) _createConversationData();
@@ -623,9 +442,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _voiceCommandSubscription?.cancel();
-    _audioRecorder.dispose();
-    _voicePlayer.dispose();
     _composer.dispose();
     _chatScroll.dispose();
     // Keep the agent alive when the chat view is disposed; resume from checkpoint after process death.
@@ -642,26 +458,14 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     await _persist();
   }
 
-  Future<void> _speakIfEnabled(String response) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (prefs.getBool('network_auto_speech_v1') ?? true) {
-      await _speakNetworkText(response);
-    }
-  }
-
   Future<void> _send({bool speakResponse = false, String? promptOverride}) async {
     final prompt = (promptOverride ?? _composer.text).trim();
     if (prompt.isEmpty && _attachments.isEmpty) return;
     if (_running) {
-      if (promptOverride != null) _queuedVoicePrompt = prompt;
       return;
     }
     final prefs = await SharedPreferences.getInstance();
     final shouldSpeak = speakResponse || (prefs.getBool('network_auto_speech_v1') ?? true);
-    _speechQueueEnabled = shouldSpeak && await _voiceApi.isConfigured;
-    _speechQueueFailed = false;
-    _speechBuffer = '';
-    _speechQueue = Future<void>.value();
     final files = List<PlatformFile>.from(_attachments);
     // Keep the prompt context bounded: resending the entire chat on every tool turn
     // makes inference progressively slower as the conversation grows.
@@ -749,11 +553,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       if (mounted) setState(() { _running = false; _activity = 'SISTEMA PRONTO'; });
       await _persist();
       _scrollToEnd();
-      final queuedPrompt = _queuedVoicePrompt;
-      _queuedVoicePrompt = null;
-      if (queuedPrompt != null && queuedPrompt.trim().isNotEmpty && mounted) {
-        Future<void>.microtask(() => _send(speakResponse: true, promptOverride: queuedPrompt));
-      }
     }
   }
 
@@ -842,9 +641,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (name == 'local_shell_exec') return 'Executando comando local';
     if (name.startsWith('phone_')) return 'Android · ' + name.replaceFirst('phone_', '').replaceAll('_', ' ');
     if (name.startsWith('memory_')) return 'Memória · ' + name.replaceFirst('memory_', '');
-    if (name == 'agent_consult') return 'Consultando especialistas';
     if (name == 'agent_performance_report') return 'Analisando desempenho';
-    if (name.startsWith('media_generate_')) return name == 'media_generate_image' ? 'Gerando imagem' : 'Gerando vídeo';
     if (name.contains('file') || name.contains('read') || name.contains('write')) return 'Trabalhando com arquivos';
     return name.replaceAll('_', ' ');
   }
@@ -855,8 +652,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (name.startsWith('ssh_') || name == 'local_shell_exec') return Icons.terminal_rounded;
     if (name.startsWith('phone_')) return Icons.smartphone_rounded;
     if (name.startsWith('memory_')) return Icons.storage_rounded;
-    if (name == 'agent_consult') return Icons.groups_2_outlined;
-    if (name.startsWith('media_generate_')) return Icons.auto_awesome_outlined;
     if (name.contains('file') || name.contains('read') || name.contains('write')) return Icons.description_outlined;
     return Icons.extension_outlined;
   }
@@ -1292,10 +1087,8 @@ Future<void> _deleteConversation(String id) async {
       case WorkspaceSection.agents: return const AgentsWorkspace();
       case WorkspaceSection.android: return const AndroidControlWorkspace();
       case WorkspaceSection.performance: return const AgentPerformanceWorkspace();
-      case WorkspaceSection.aiSettings: return AiConfigurationWorkspace(ai: _ai);
       case WorkspaceSection.localTerminal: return const LocalTerminalWorkspace();
       case WorkspaceSection.tasks: return TaskStatusWorkspace(agent: _agent, running: _running, activity: _activity, onStop: _stopAgent);
-      case WorkspaceSection.video: return const VideoGenerationWorkspace();
       case WorkspaceSection.focus: return const FocusWorkspace();
       case WorkspaceSection.chat: return _chatView();
     }
@@ -1675,9 +1468,7 @@ class SettingsWorkspace extends StatefulWidget {
 }
 class _SettingsWorkspaceState extends State<SettingsWorkspace> {
   late final TextEditingController _appName = TextEditingController(text: 'NET work');
-  bool _loading = true, _saving = false, _multiWindowEnabled = false, _floatingBubbleEnabled = true, _screenReadingEnabled = true, _autoSpeechEnabled = true;
-  final NetworkVoiceApi _voiceApi = NetworkVoiceApi();
-  static const _autoSpeechKey = 'network_auto_speech_v1';
+  bool _loading = true, _saving = false, _multiWindowEnabled = false, _floatingBubbleEnabled = true, _screenReadingEnabled = true;
   static const _appearanceKey = 'network_void_appearance_v1';
   static const _multiWindowKey = 'network_multi_window_mode_v1';
   static const _floatingBubbleKey = 'network_floating_bubble_enabled_v1';
@@ -1689,7 +1480,6 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
     _multiWindowEnabled = prefs.getBool(_multiWindowKey) ?? false;
     _floatingBubbleEnabled = prefs.getBool(_floatingBubbleKey) ?? true;
     _screenReadingEnabled = prefs.getBool(_screenReadingKey) ?? true;
-    _autoSpeechEnabled = prefs.getBool(_autoSpeechKey) ?? true;
     final raw = prefs.getString(_appearanceKey);
     if (raw != null) {
       try {
@@ -1715,43 +1505,6 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       'motion': VoidDesignSystem.motion.value,
     }));
   }
-  Future<void> _configureVoiceApis() async {
-    final current = await _voiceApi.readConfig();
-    final deepgram = TextEditingController(text: current['deepgram']);
-    final eleven = TextEditingController(text: current['elevenlabs']);
-    final voiceId = TextEditingController(text: current['voiceId']);
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('APIs de voz do NETWORK'),
-        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: deepgram, obscureText: true, decoration: const InputDecoration(labelText: 'Chave Deepgram', hintText: 'API key')),
-          const SizedBox(height: 10),
-          TextField(controller: eleven, obscureText: true, decoration: const InputDecoration(labelText: 'Chave ElevenLabs', hintText: 'API key')),
-          const SizedBox(height: 10),
-          TextField(controller: voiceId, decoration: const InputDecoration(labelText: 'ID da voz ElevenLabs')),
-          const SizedBox(height: 8),
-          const Text('Deepgram transcreve sua fala em português. ElevenLabs fala as respostas. O Kilo continua sendo o cérebro do NETWORK.', style: TextStyle(fontSize: 10)),
-        ])),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCELAR')),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('SALVAR')),
-        ],
-      ),
-    );
-    if (accepted == true) {
-      try {
-        await _voiceApi.saveConfig(deepgramKey: deepgram.text, elevenLabsKey: eleven.text, voiceId: voiceId.text);
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('APIs de voz salvas com segurança.')));
-      } catch (e) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Configuração de voz: $e')));
-      }
-    }
-    deepgram.dispose();
-    eleven.dispose();
-    voiceId.dispose();
-  }
-
   Future<void> _setMultiWindowEnabled(bool enabled) async {
     setState(() => _multiWindowEnabled = enabled);
     final prefs = await SharedPreferences.getInstance();
@@ -1880,26 +1633,6 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
         ),
       ])),
       const Divider(height: 1),
-      Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _sectionTitle('Voz', '07'),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Fala automática', style: TextStyle(fontSize: 11)),
-          subtitle: const Text('Lê em voz alta as respostas completas do NETWORK. Respostas longas são divididas em partes.', style: TextStyle(fontSize: 9, color: Color(0xFF777777))),
-          value: _autoSpeechEnabled,
-          onChanged: (value) async {
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.setBool(_autoSpeechKey, value);
-            if (mounted) setState(() => _autoSpeechEnabled = value);
-          },
-        ),
-        const SizedBox(height: 8),
-        SizedBox(width: double.infinity, child: OutlinedButton.icon(
-          onPressed: _configureVoiceApis,
-          icon: const Icon(Icons.tune, size: 16),
-          label: const Text('CONFIGURAR APIs DE VOZ'),
-        )),
-      ])),
       const Divider(height: 1),
       Padding(padding: const EdgeInsets.symmetric(vertical: 18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _sectionTitle('Janelas de aplicativos', '08'),

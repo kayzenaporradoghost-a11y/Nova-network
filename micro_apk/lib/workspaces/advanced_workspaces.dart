@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:in_app_webview_flutter/flutter_inappwebview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/agent_orchestrator.dart';
 import '../core/agent_performance.dart';
@@ -142,31 +141,6 @@ class _AndroidControlWorkspaceState extends State<AndroidControlWorkspace>{
   ]));
 }
 
-class AiConfigurationWorkspace extends StatefulWidget { const AiConfigurationWorkspace({super.key,required this.ai}); final BlackChatService ai; @override State<AiConfigurationWorkspace> createState()=>_AiConfigurationWorkspaceState(); }
-class _AiConfigurationWorkspaceState extends State<AiConfigurationWorkspace>{
-  final _endpoint=TextEditingController(),_model=TextEditingController(),_token=TextEditingController(),_prompt=TextEditingController();
-  bool _loading=true,_saving=false,_showToken=false;
-  @override void initState(){super.initState();_load();}
-  Future<void> _load()async{_endpoint.text=await widget.ai.endpoint;_model.text=await widget.ai.model;_token.text=await widget.ai.apiKey;_prompt.text=await widget.ai.systemPrompt;if(mounted)setState(()=>_loading=false);}
-  Future<void> _save()async{setState(()=>_saving=true);try{await widget.ai.saveConfig(apiKey:_token.text,endpoint:_endpoint.text,modelName:_model.text,prompt:_prompt.text);if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Configuração da IA salva no armazenamento seguro.')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Falha ao salvar: '+e.toString())));}finally{if(mounted)setState(()=>_saving=false);}}
-  @override void dispose(){_endpoint.dispose();_model.dispose();_token.dispose();_prompt.dispose();super.dispose();}
-  @override Widget build(BuildContext context)=>_WorkspacePage(title:'Configuração da IA',description:'Configure o provedor e o modelo usados pelo agente. O NETWORK mantém a inferência no endpoint escolhido e não encaminha suas conversas automaticamente para serviços terceiros.',child:_loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(16),children:[
-    TextField(controller:_endpoint,onChanged:(_)=>setState((){}),keyboardType:TextInputType.url,decoration:const InputDecoration(labelText:'Endpoint HTTPS',hintText:'https://api.exemplo.com/v1')),
-    const SizedBox(height:12),TextField(controller:_model,onChanged:(_)=>setState((){}),decoration:const InputDecoration(labelText:'Identificador do modelo')),
-    const SizedBox(height:12),TextField(controller:_token,obscureText:!_showToken,decoration:InputDecoration(labelText:'API key / token',suffixIcon:IconButton(onPressed:()=>setState(()=>_showToken=!_showToken),icon:Icon(_showToken?Icons.visibility_off:Icons.visibility)))),
-
-    const SizedBox(height:18),const Text('ROTEAMENTO DO MODELO',style:TextStyle(fontSize:12,fontWeight:FontWeight.bold,letterSpacing:1.1)),
-    const SizedBox(height:6),const Text('Somente o endpoint e o modelo configurados recebem solicitações. Em caso de falha, o NETWORK informa o erro em vez de transferir seu histórico para outro provedor.',style:TextStyle(fontSize:10,color:_muted,height:1.5)),
-    if(_endpoint.text.contains('ai-gateway.kilo.ai') && _model.text.startsWith('nvidia/')) ...[
-      const SizedBox(height:10),
-      Container(padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:Colors.orange.withValues(alpha:.08),border:Border.all(color:Colors.orange.withValues(alpha:.35)),borderRadius:BorderRadius.circular(8)),child:const Text('AVISO DE PRIVACIDADE: o modelo NVIDIA gratuito do Kilo é classificado como endpoint de teste. Não envie dados pessoais, senhas, tokens, documentos privados ou informações confidenciais por essa configuração.',style:TextStyle(fontSize:10,color:Colors.orangeAccent,height:1.5))),
-    ],
-    const SizedBox(height:12),TextField(controller:_prompt,minLines:7,maxLines:14,decoration:const InputDecoration(labelText:'Instruções principais da IA',alignLabelWithHint:true)),
-    const SizedBox(height:16),FilledButton.icon(onPressed:_saving?null:_save,icon:const Icon(Icons.save_outlined),label:Text(_saving?'SALVANDO…':'SALVAR CONFIGURAÇÃO')),
-    const SizedBox(height:10),const Text('O endpoint precisa usar HTTPS. Deixe a chave vazia somente se o provedor não exigir autenticação.',style:TextStyle(fontSize:10,color:_muted,height:1.5)),
-  ]));
-}
-
 class LocalTerminalWorkspace extends StatefulWidget { const LocalTerminalWorkspace({super.key}); @override State<LocalTerminalWorkspace> createState()=>_LocalTerminalWorkspaceState(); }
 class _LocalTerminalWorkspaceState extends State<LocalTerminalWorkspace>{
   static const _channel=MethodChannel('micro/runtime'); final _command=TextEditingController(); final _output=StringBuffer('NETWORK LOCAL TERMINAL\nComandos executados pelo canal local disponível no Android/Termux.\n\n'); bool _busy=false;
@@ -200,71 +174,3 @@ class _TaskStatusWorkspaceState extends State<TaskStatusWorkspace>{
 }
 
 
-class VideoGenerationWorkspace extends StatefulWidget {
-  const VideoGenerationWorkspace({super.key});
-  @override State<VideoGenerationWorkspace> createState()=>_VideoGenerationWorkspaceState();
-}
-class _VideoGenerationWorkspaceState extends State<VideoGenerationWorkspace> {
-  final _prompt=TextEditingController();
-  String _model='auto';
-  InAppWebViewController? _web;
-  bool _ready=false,_busy=false,_auto=false;
-  String _status='Preparando gerador de vídeo Puter.';
-  @override void initState(){super.initState();_loadPrompt();}
-  Future<void> _loadPrompt()async{
-    final prefs=await SharedPreferences.getInstance();
-    final pending=prefs.getString('network_pending_video_prompt');
-    if(pending!=null&&pending.trim().isNotEmpty){
-      _prompt.text=pending;
-      await prefs.remove('network_pending_video_prompt');
-      _auto=true;
-      if(_ready) _generate();
-    }
-  }
-  Future<void> _generate()async{
-    final prompt=_prompt.text.trim();
-    if(prompt.isEmpty||_web==null||!_ready||_busy)return;
-    setState(()=>_busy=true);
-    setState(()=>_status='Enviando pedido ao Puter. A geração pode levar alguns minutos.');
-    final encoded=jsonEncode(prompt);
-    final encodedModel=jsonEncode(_model);
-    await _web!.evaluateJavascript(source:"window.generateNetworkVideo($encoded,$encodedModel);");
-  }
-  @override void dispose(){_prompt.dispose();super.dispose();}
-  @override Widget build(BuildContext context)=>_WorkspacePage(
-    title:'Geração de vídeo IA',
-    description:'Puter.js · escolha entre roteamento automático, OpenAI Sora 2 e Google Veo 3 Fast. Não exige chave de desenvolvedor; a geração usa a cota/créditos da conta Puter e pode ter cobrança.',
-    child:Column(children:[
-      Padding(padding:const EdgeInsets.all(14),child:Column(children:[
-        TextField(controller:_prompt,minLines:2,maxLines:4,decoration:const InputDecoration(labelText:'Descreva o vídeo',hintText:'Cena, movimento da câmera, estilo, iluminação e duração.')),
-        const SizedBox(height:8),
-        DropdownButtonFormField<String>(
-          value:_model,
-          decoration:const InputDecoration(labelText:'Modelo de vídeo'),
-          items:const [
-            DropdownMenuItem(value:'auto',child:Text('Automático · Puter')),
-            DropdownMenuItem(value:'sora-2',child:Text('OpenAI Sora 2')),
-            DropdownMenuItem(value:'veo-3.0-fast',child:Text('Google Veo 3 Fast')),
-            DropdownMenuItem(value:'vidu/vidu-q3',child:Text('Vidu Q3 · 1080p + áudio')),
-            DropdownMenuItem(value:'vidu/vidu-q3-turbo',child:Text('Vidu Q3 Turbo · rápido')),
-            DropdownMenuItem(value:'vidu/vidu-q1',child:Text('Vidu Q1')),
-          ],
-          onChanged:_busy?null:(value){if(value!=null)setState(()=>_model=value);},
-        ),
-        const SizedBox(height:8),
-        Row(children:[
-          Expanded(child:Text(_status,style:const TextStyle(fontSize:10,color:_muted))),
-          FilledButton.icon(onPressed:(!_ready||_busy)?null:_generate,icon:Icon(_busy?Icons.hourglass_top:Icons.movie_creation_outlined,size:16),label:Text(_busy?'GERANDO…':'GERAR VÍDEO')),
-        ]),
-      ])),
-      const Divider(height:1,color:_line),
-      Expanded(child:InAppWebView(
-        initialData:InAppWebViewInitialData(data:'''<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0;background:#080808;color:#eee;font:14px sans-serif}#status{padding:16px;color:#aaa}video{width:100%;max-height:65vh;background:#000}a{color:#b6f36b}</style><script src="https://js.puter.com/v2/"></script></head><body><div id="status">Conectando ao serviço de vídeo…</div><div id="result"></div><script>window.generateNetworkVideo=async function(prompt,model){const s=document.getElementById('status');const r=document.getElementById('result');s.textContent='Gerando vídeo com IA. Aguarde…';r.innerHTML='';try{const video=await (model&&model!=='auto'?puter.ai.txt2vid(prompt,{model:model}):puter.ai.txt2vid(prompt));video.controls=true;video.playsInline=true;video.style.width='100%';video.style.maxHeight='65vh';r.appendChild(video);s.textContent='Vídeo concluído. Use os controles para assistir.';window.flutter_inappwebview?.callHandler('networkVideoStatus','Vídeo concluído.');}catch(e){s.textContent='Falha: '+(e?.message||String(e));window.flutter_inappwebview?.callHandler('networkVideoStatus','Falha: '+(e?.message||String(e)));}};</script></body></html>'''),
-        initialSettings:InAppWebViewSettings(javaScriptEnabled:true,domStorageEnabled:true,mediaPlaybackRequiresUserGesture:true,thirdPartyCookiesEnabled:true),
-        onWebViewCreated:(controller){_web=controller;controller.addJavaScriptHandler(handlerName:'networkVideoStatus',callback:(args){if(mounted)setState(() { _status=args.isEmpty?'':args.first.toString(); _busy=false; });return null;});},
-        onLoadStop:(controller,url)async{if(!mounted)return;setState(()=>_ready=true);if(_auto){_auto=false;await _generate();}else{setState(()=>_status='Gerador pronto. O Puter pode solicitar login para usar a cota da conta.');}},
-        onReceivedError:(controller,request,error){if(mounted)setState(() { _status='Falha ao carregar o gerador: ${error.description}'; _busy=false; });},
-      )),
-    ]),
-  );
-}

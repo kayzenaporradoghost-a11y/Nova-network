@@ -1,7 +1,7 @@
 name: micro_apk
-description: NETWORK - assistente de IA com automação e conexão SSH multi-VPS
+description: NETWORK - automação Android, SSH e ferramentas locais
 publish_to: "none"
-version: 3.2.1+6
+version: 3.2.2+7
 environment:
   sdk: ">=3.3.0 <4.0.0"
 dependencies:
@@ -12,7 +12,6 @@ dependencies:
   shared_preferences: ^2.3.2
   http: ^1.5.0
   html: ^0.15.4
-  in_app_webview_flutter: ^1.1.0
   dartssh2: ^2.11.0
   flutter_secure_storage: ^9.2.2
   archive: ^4.7.1
@@ -21,8 +20,6 @@ dependencies:
   crypto: ^3.0.6
   url_launcher: ^6.3.1
   permission_handler: ^13.0.0
-  audioplayers: ^6.5.1
-  record: ^6.1.2
   google_mlkit_text_recognition: ^0.15.0
 dev_dependencies:
   flutter_test:
