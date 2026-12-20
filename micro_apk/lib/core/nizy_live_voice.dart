@@ -69,13 +69,17 @@ class NizyLiveVoiceService {
       cancelOnError: false,
     );
 
-    final greetingFuture = incoming.stream.first.timeout(const Duration(seconds: 20));
-    socket.add(jsonEncode({'token': secret}));
-    final greeting = await greetingFuture;
-    if (greeting is! String ||
-        (jsonDecode(greeting) as Map<String, dynamic>)['type'] != 'ready') {
+    try {
+      final greetingFuture = incoming.stream.first.timeout(const Duration(seconds: 20));
+      socket.add(jsonEncode({'token': secret}));
+      final greeting = await greetingFuture;
+      if (greeting is! String ||
+          (jsonDecode(greeting) as Map<String, dynamic>)['type'] != 'ready') {
+        throw StateError('O servidor Lua Nova não confirmou a autenticação.');
+      }
+    } catch (_) {
       await disconnect();
-      throw StateError('O servidor Lua Nova não confirmou a autenticação.');
+      rethrow;
     }
   }
 
@@ -167,6 +171,9 @@ class NizyLiveVoiceService {
         }
       }
       throw StateError('Conexão de voz encerrada durante a transmissão.');
+    } catch (_) {
+      await disconnect();
+      rethrow;
     } finally {
       _speaking = false;
     }
