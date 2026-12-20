@@ -147,7 +147,7 @@ class _AiConfigurationWorkspaceState extends State<AiConfigurationWorkspace>{
   final _endpoint=TextEditingController(),_model=TextEditingController(),_token=TextEditingController(),_prompt=TextEditingController();
   bool _loading=true,_saving=false,_showToken=false;
   @override void initState(){super.initState();_load();}
-  Future<void> _load()async{_endpoint.text=await widget.ai.endpoint;_model.text=await widget.ai.model;_token.text=await widget.ai.apiKey;_prompt.text=await widget.ai.systemPrompt;if(mounted)setState(()=>_loading=false);}
+  Future<void> _load()async{_endpoint.text=await widget.ai.endpoint;_model.text=await widget.ai.model;_token.text=await widget.ai.apiKey;_prompt.text=await widget.ai.customPrompt;if(mounted)setState(()=>_loading=false);}
   Future<void> _save()async{setState(()=>_saving=true);try{await widget.ai.saveConfig(apiKey:_token.text,endpoint:_endpoint.text,modelName:_model.text,prompt:_prompt.text);if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Configuração da IA salva no armazenamento seguro.')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Falha ao salvar: '+e.toString())));}finally{if(mounted)setState(()=>_saving=false);}}
   @override void dispose(){_endpoint.dispose();_model.dispose();_token.dispose();_prompt.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>_WorkspacePage(title:'Configuração da IA',description:'Configure o provedor e o modelo usados pelo agente. O NETWORK mantém a inferência no endpoint escolhido e não encaminha suas conversas automaticamente para serviços terceiros.',child:_loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(16),children:[
