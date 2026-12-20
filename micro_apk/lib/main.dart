@@ -464,6 +464,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (_listening) {
       final shouldAutoSend = _autoSendVoice && autoSend;
       if (!keepConversation && !autoSend) _voiceConversationMode = false;
+      _autoSendVoice = shouldAutoSend;
+      if (!shouldAutoSend) _voiceDraft = '';
+      if (_nizyVoiceResponseActive) await _nizyVoice.interrupt();
       await _speech.stop();
       if (mounted) setState(() => _listening = false);
       if (shouldAutoSend) _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 500));
@@ -734,8 +737,13 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       );
       if (mounted) setState(() => _messages.last['content'] = result);
       if (speakResponse) {
-        if (useLiveVoice) await _nizyVoice.finishResponse();
-        else await _speakNetworkText(result);
+        if (useLiveVoice) {
+          await _nizyVoice.finishResponse();
+        } else if (_voiceConversationMode) {
+          if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Configure o WebSocket seguro do Lua Nova V1 para ativar a voz ao vivo.')));
+        } else {
+          await _speakNetworkText(result);
+        }
       }
     } catch (error) {
       if (useLiveVoice) await _nizyVoice.interrupt();
@@ -1278,6 +1286,7 @@ Future<void> _deleteConversation(String id) async {
         const Text('Configure o cérebro Nemotron em Configurações de IA, usando o endpoint HTTPS da VPS e o ID exato retornado por /v1/models.', style: TextStyle(fontSize: 10, color: Colors.grey)),
       ])),
       actions: [
+        TextButton(onPressed: () { Navigator.pop(dialogContext, false); _navigate(WorkspaceSection.aiSettings); }, child: const Text('CONFIGURAR NEMOTRON')),
         TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCELAR')),
         FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('SALVAR')),
       ],
