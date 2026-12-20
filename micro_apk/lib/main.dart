@@ -380,7 +380,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         onProgress: (value) {
           if (mounted && requestId == _requestSequence) setState(() => _activity = value.toUpperCase());
         },
-        onToolActivity: _onToolActivity,
+        onToolActivity: (name, status, detail) { if (requestId == _requestSequence) _onToolActivity(name, status, detail); },
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
@@ -707,16 +707,14 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
               onProgress: (value) {
                 if (mounted && requestId == _requestSequence) setState(() => _activity = value.toUpperCase());
               },
-              onToolActivity: _onToolActivity,
+              onToolActivity: (name, status, detail) { if (requestId == _requestSequence) _onToolActivity(name, status, detail); },
               onTextChunk: handleTextChunk,
               openAppFeature: _openFeature,
             )
           : await _agent.chat(
               prompt: request,
               history: history,
-              onProgress: (value) {
-                if (mounted) setState(() => _activity = value.toUpperCase());
-              },
+              onProgress: (value) { if (mounted && requestId == _requestSequence) setState(() => _activity = value.toUpperCase()); },
               onTextChunk: handleTextChunk,
             );
       if (requestId != _requestSequence || !mounted) return;
@@ -735,7 +733,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       if (useLiveVoice) await _nizyVoice.interrupt();
       if (mounted) setState(() {
         final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
-        final errorText = error.toString().replaceAll(r'\\n', '\n').replaceAll(r'\\r', '\r');
+        final errorText = error.toString().replaceAll(r'\n', '\n').replaceAll(r'\r', '\r');
         final failure = 'FALHA NA EXECUÇÃO\n\n$errorText';
         _messages.last['content'] = previous.trim().isEmpty
             ? failure
