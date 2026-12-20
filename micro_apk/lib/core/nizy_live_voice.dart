@@ -23,6 +23,7 @@ class NizyLiveVoiceService {
   bool _speaking = false;
   bool _mutedGeneration = false;
   bool _disposed = false;
+  Completer<void>? _activeSpeakAbort;
 
   bool get isSpeaking => _speaking;
 
@@ -142,9 +143,13 @@ class NizyLiveVoiceService {
     final incoming = _incoming!;
     _speaking = true;
     var interrupted = false;
+    final abort = Completer<void>();
+    _activeSpeakAbort = abort;
+    final iterator = StreamIterator<dynamic>(incoming.stream);
     socket.add(jsonEncode({'type': 'speak', 'text': text.trim()}));
-    try {
-      await for (final frame in incoming.stream) {
+    Future<void> receiveAudio() async {
+      while (await iterator.moveNext()) {
+        final frame = iterator.current;
         if (frame is List<int>) {
           await _audio.invokeMethod<void>(
             'nizy_audio_chunk',
@@ -175,16 +180,23 @@ class NizyLiveVoiceService {
         }
       }
       throw StateError('Conexão de voz encerrada durante a transmissão.');
+    }
+    try {
+      await Future.any<void>([receiveAudio(), abort.future]);
     } catch (_) {
       await disconnect();
       rethrow;
     } finally {
+      await iterator.cancel();
+      if (identical(_activeSpeakAbort, abort)) _activeSpeakAbort = null;
       _speaking = false;
-    }
+    }}
   }
 
   Future<void> interrupt() async {
     _generation++;
+    final abort = _activeSpeakAbort;
+    if (abort != null && !abort.isCompleted) abort.complete();
     _mutedGeneration = true;
     _textBuffer = '';
     if (_speaking && _socket?.readyState == WebSocket.open) {
