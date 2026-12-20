@@ -68,7 +68,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    purgeLegacyAiSettings();
     _restoreConversation();
     WidgetsBinding.instance.addPostFrameCallback((_) => _requestFirstLaunchPermissions());
   }
