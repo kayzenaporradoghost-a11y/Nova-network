@@ -1272,7 +1272,8 @@ Future<void> _deleteConversation(String id) async {
   );
 
   Widget _composerPanel() => Container(
-    width: double.infinity, padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+    width: double.infinity,
+    padding: EdgeInsets.fromLTRB(12, MediaQuery.of(context).viewInsets.bottom > 0 ? 5 : 9, 12, MediaQuery.of(context).viewInsets.bottom > 0 ? 4 : 10),
     decoration: BoxDecoration(
       color: Theme.of(context).colorScheme.surface,
       border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outline.withOpacity(.55))),
@@ -1291,7 +1292,7 @@ Future<void> _deleteConversation(String id) async {
           boxShadow: [BoxShadow(color: Colors.black.withOpacity(.12), blurRadius: 14, offset: const Offset(0, 3))],
         ),
         child: Column(children: [
-          TextField(controller: _composer, enabled: !_running, minLines: 1, maxLines: 6,
+          TextField(controller: _composer, enabled: !_running, minLines: 1, maxLines: MediaQuery.of(context).viewInsets.bottom > 0 ? 3 : 6,
             onChanged: (_) { if (mounted) setState(() {}); },
             textInputAction: TextInputAction.newline,
             style: TextStyle(fontSize: 13, height: 1.5, color: Theme.of(context).colorScheme.onSurface),
@@ -1336,14 +1337,14 @@ Future<void> _deleteConversation(String id) async {
           ])),
         ]),
       ),
-      const SizedBox(height: 5),
-      Row(children: [
+      if (MediaQuery.of(context).viewInsets.bottom == 0) const SizedBox(height: 5),
+      if (MediaQuery.of(context).viewInsets.bottom == 0) Row(children: [
         _smallSelect(Icons.computer_outlined, _executionMode == 'automatic' ? 'Local' : _executionMode.toUpperCase(), _chooseExecutionMode),
         const Spacer(),
         _smallSelect(Icons.shield_outlined, _accessMode == 'full' ? 'Acesso total' : _accessMode == 'confirm' ? 'Perguntar sempre' : 'Somente leitura', _chooseAccessMode),
       ]),
-      const SizedBox(height: 3),
-      const Text('A NIZY pode cometer erros. Confira informações importantes.', style: TextStyle(fontSize: 9, color: Color(0xFF666666))),
+      if (MediaQuery.of(context).viewInsets.bottom == 0) const SizedBox(height: 3),
+      if (MediaQuery.of(context).viewInsets.bottom == 0) const Text('A NIZY pode cometer erros. Confira informações importantes.', style: TextStyle(fontSize: 9, color: Color(0xFF666666)),
     ]),
   );
 
