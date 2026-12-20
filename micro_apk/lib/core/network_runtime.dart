@@ -199,7 +199,8 @@ class BlackChatService {
     final saved = await _secure.read(key:modelKey);
     if (saved != null && saved.trim().isNotEmpty &&
         saved != 'nvidia/nemotron-3.5-super-vl:free' &&
-        saved != 'kilo-auto/free') {
+        saved != 'kilo-auto/free' &&
+        saved != defaultModel) {
       return saved;
     }
     // O alias publicado pelo llama-server pode variar; descobre o ID real
