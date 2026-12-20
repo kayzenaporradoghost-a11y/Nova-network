@@ -27,6 +27,10 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.EventChannel
 import java.io.File
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val channel = "micro/runtime"
@@ -36,6 +40,8 @@ class MainActivity : FlutterActivity() {
     private var screenCaptureResult: MethodChannel.Result? = null
     private var voiceReceiverRegistered = false
     private var termuxReceiverRegistered = false
+    private val nizyAudioExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var nizyAudioTrack: AudioTrack? = null
     private val termuxCallbacks = ConcurrentHashMap<String, MethodChannel.Result>()
     private val termuxResultReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -206,6 +212,11 @@ class MainActivity : FlutterActivity() {
         termuxCallbacks.clear()
         screenCaptureResult?.error("ACTIVITY_CLOSED", "NETWORK foi encerrado durante a captura de tela.", null)
         screenCaptureResult = null
+        nizyAudioExecutor.execute {
+            try { nizyAudioTrack?.pause(); nizyAudioTrack?.flush(); nizyAudioTrack?.release() } catch (_: Exception) {}
+            nizyAudioTrack = null
+        }
+        nizyAudioExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -241,6 +252,93 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
             when (call.method) {
+                "nizy_audio_start" -> {
+                    nizyAudioExecutor.execute {
+                        try {
+                            val minimum = AudioTrack.getMinBufferSize(
+                                24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
+                            ).coerceAtLeast(8192)
+                            try { nizyAudioTrack?.release() } catch (_: Exception) {}
+                            val track = AudioTrack.Builder()
+                                .setAudioAttributes(AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build())
+                                .setAudioFormat(AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(24000)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .build())
+                                .setBufferSizeInBytes(maxOf(minimum * 2, 16384))
+                                .setTransferMode(AudioTrack.MODE_STREAM)
+                                .build()
+                            nizyAudioTrack = track
+                            track.play()
+                            Handler(Looper.getMainLooper()).post { result.success(true) }
+                        } catch (e: Exception) {
+                            Handler(Looper.getMainLooper()).post {
+                                result.error("NIZY_AUDIO_START", e.message, null)
+                            }
+                        }
+                    }
+                }
+                "nizy_audio_chunk" -> {
+                    val pcm = call.arguments as? ByteArray
+                    if (pcm == null || pcm.isEmpty()) {
+                        result.success(false)
+                    } else {
+                        nizyAudioExecutor.execute {
+                            try {
+                                val track = nizyAudioTrack ?: throw IllegalStateException("AudioTrack não inicializado")
+                                var offset = 0
+                                while (offset < pcm.size) {
+                                    val written = track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
+                                    if (written < 0) throw IllegalStateException("AudioTrack.write: $written")
+                                    offset += written
+                                }
+                                Handler(Looper.getMainLooper()).post { result.success(true) }
+                            } catch (e: Exception) {
+                                Handler(Looper.getMainLooper()).post {
+                                    result.error("NIZY_AUDIO_CHUNK", e.message, null)
+                                }
+                            }
+                        }
+                    }
+                }
+                "nizy_audio_drain" -> {
+                    nizyAudioExecutor.execute {
+                        try {
+                            val track = nizyAudioTrack
+                            if (track != null) {
+                                track.stop()
+                                track.release()
+                                nizyAudioTrack = null
+                            }
+                            Handler(Looper.getMainLooper()).post { result.success(true) }
+                        } catch (e: Exception) {
+                            Handler(Looper.getMainLooper()).post {
+                                result.error("NIZY_AUDIO_DRAIN", e.message, null)
+                            }
+                        }
+                    }
+                }
+                "nizy_audio_flush" -> {
+                    nizyAudioExecutor.execute {
+                        try {
+                            val track = nizyAudioTrack
+                            if (track != null) {
+                                try { track.pause(); track.flush(); track.stop() } catch (_: Exception) {}
+                                track.release()
+                                nizyAudioTrack = null
+                            }
+                            Handler(Looper.getMainLooper()).post { result.success(true) }
+                        } catch (e: Exception) {
+                            Handler(Looper.getMainLooper()).post {
+                                result.error("NIZY_AUDIO_FLUSH", e.message, null)
+                            }
+                        }
+                    }
+                }
                 "agent_keep_alive_start" -> {
                     val serviceIntent = Intent(this, MicroRuntimeService::class.java).setAction(MicroRuntimeService.ACTION_AGENT_START)
                     try {
