@@ -18,6 +18,7 @@ import 'design/void_design_system.dart';
 import 'core/network_runtime.dart';
 import 'core/agent_orchestrator.dart';
 import 'core/agent_performance.dart';
+import 'core/nizy_live_voice.dart';
 import 'workspaces/advanced_workspaces.dart';
 
 void main() => runApp(const NetworkApplication());
@@ -61,6 +62,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   final TextEditingController _composer = TextEditingController();
   final SpeechToText _speech = SpeechToText();
   final AudioPlayer _voicePlayer = AudioPlayer();
+  final NizyLiveVoiceService _nizyVoice = NizyLiveVoiceService();
+  bool _nizyVoiceResponseActive = false;
+  bool _voiceConversationMode = false;
   sherpa.OfflineTts? _voiceTts;
   Future<void>? _voiceTtsLoading;
   bool _speechReady = false, _listening = false;
@@ -383,6 +387,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
+          if (useLiveVoice && _nizyVoiceResponseActive) _nizyVoice.addTextChunk(chunk);
           if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
           if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
@@ -455,9 +460,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
   }
 
-  Future<void> _toggleVoiceInput({bool autoSend = false}) async {
+  Future<void> _toggleVoiceInput({bool autoSend = false, bool keepConversation = false}) async {
     if (_listening) {
       final shouldAutoSend = _autoSendVoice && autoSend;
+      if (!keepConversation && !autoSend) _voiceConversationMode = false;
       await _speech.stop();
       if (mounted) setState(() => _listening = false);
       if (shouldAutoSend) _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 500));
@@ -481,6 +487,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       }
     }
 
+    if (autoSend && !keepConversation) _voiceConversationMode = true;
+    if (_nizyVoiceResponseActive) await _nizyVoice.interrupt();
     _voiceAutoSendTimer?.cancel();
     _voiceSessionId++;
     _voiceDraft = '';
@@ -506,6 +514,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         pauseFor: const Duration(seconds: 10),
         onResult: (result) {
           if (!mounted || sessionId != _voiceSessionId) return;
+          if (_nizyVoiceResponseActive && result.recognizedWords.trim().isNotEmpty) {
+            unawaited(_nizyVoice.interrupt());
+          }
           _voiceDraft = result.recognizedWords.trim();
           setState(() {
             _composer.value = TextEditingValue(
@@ -541,8 +552,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       _composer.clear();
       await _setFloatingBubbleState('working');
       // Usa uma cópia imutável da fala atual; nunca relê o texto antigo do campo.
-      await _send(speakResponse: true, promptOverride: transcript);
-      await _setFloatingBubbleState('idle');
+      final response = _send(speakResponse: true, promptOverride: transcript);
+      if (_voiceConversationMode && mounted) {
+        try { await _toggleVoiceInput(autoSend: true, keepConversation: true); } catch (_) {}
+      }
+      await response;
+      if (!_voiceConversationMode) await _setFloatingBubbleState('idle');
     });
   }
 
@@ -619,6 +634,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _speech.stop();
     _voiceTts?.free();
     _voicePlayer.dispose();
+    unawaited(_nizyVoice.dispose());
     _composer.dispose();
     _chatScroll.dispose();
     // Keep the agent alive when the chat view is disposed; resume from checkpoint after process death.
@@ -641,6 +657,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (_running) {
       if (promptOverride != null) _queuedVoicePrompt = prompt;
       return;
+    }
+    final useLiveVoice = speakResponse && await _nizyVoice.isConfigured;
+    if (useLiveVoice) {
+      _nizyVoice.beginResponse();
+      _nizyVoiceResponseActive = true;
     }
     final files = List<PlatformFile>.from(_attachments);
     // Keep the prompt context bounded: resending the entire chat on every tool turn
@@ -712,8 +733,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         openAppFeature: _openFeature,
       );
       if (mounted) setState(() => _messages.last['content'] = result);
-      if (speakResponse) await _speakNetworkText(result);
+      if (speakResponse) {
+        if (useLiveVoice) await _nizyVoice.finishResponse();
+        else await _speakNetworkText(result);
+      }
     } catch (error) {
+      if (useLiveVoice) await _nizyVoice.interrupt();
       if (mounted) setState(() {
         final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
         final failure = 'FALHA NA EXECUÇÃO\\n\\n$error';
@@ -724,6 +749,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
                 : '$previous\\n\\n$failure';
       });
     } finally {
+      if (useLiveVoice) _nizyVoiceResponseActive = false;
       if (mounted) setState(() { _running = false; _activity = 'SISTEMA PRONTO'; });
       await _persist();
       _scrollToEnd();
@@ -1191,7 +1217,8 @@ Future<void> _deleteConversation(String id) async {
             decoration: const InputDecoration(hintText: 'Faça qualquer coisa', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, fillColor: Colors.transparent, contentPadding: EdgeInsets.fromLTRB(13, 12, 13, 6))),
           Padding(padding: const EdgeInsets.fromLTRB(7, 0, 7, 6), child: Row(children: [
             _composerAction(Icons.add, 'Adicionar anexo', _running ? null : _pickFiles),
-            _composerAction(_listening ? Icons.mic : Icons.mic_none, _listening ? 'Parar ditado' : 'Ditado em português', _running ? null : _toggleVoiceInput),
+            _composerAction(_listening ? Icons.mic : Icons.mic_none, _listening ? 'Parar conversa por voz' : 'Conversar por voz', _running ? null : _toggleVoiceInput),
+            _composerAction(Icons.settings_voice_outlined, 'Configurar voz NIZY ao vivo', _configureNizyVoice),
             const Spacer(),
             SizedBox(width: 30, height: 30, child: FilledButton(
               onPressed: _running ? _stopAgent : _send,
@@ -1235,6 +1262,36 @@ Future<void> _deleteConversation(String id) async {
     onPressed: action, tooltip: tooltip, icon: Icon(icon, size: 18, color: const Color(0xFFDDDDDD)),
     visualDensity: VisualDensity.compact,
   );
+
+  Future<void> _configureNizyVoice() async {
+    final url = TextEditingController(text: await _nizyVoice.websocketUrl);
+    final secret = TextEditingController(text: await _nizyVoice.token);
+    if (!mounted) { url.dispose(); secret.dispose(); return; }
+    final accepted = await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
+      title: const Text('NIZY · voz ao vivo'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('Conexão segura com o Lua Nova V1. O áudio é recebido em blocos PCM e reproduzido sem criar arquivos.', style: TextStyle(fontSize: 11, height: 1.5)),
+        const SizedBox(height: 12),
+        TextField(controller: url, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'Endereço WSS', hintText: 'wss://seu-tunel.trycloudflare.com')),
+        TextField(controller: secret, obscureText: true, autocorrect: false, enableSuggestions: false, decoration: const InputDecoration(labelText: 'Token Lua Nova')),
+        const SizedBox(height: 8),
+        const Text('Configure o cérebro Nemotron em Configurações de IA, usando o endpoint HTTPS da VPS e o ID exato retornado por /v1/models.', style: TextStyle(fontSize: 10, color: Colors.grey)),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCELAR')),
+        FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('SALVAR')),
+      ],
+    ));
+    if (accepted == true) {
+      try {
+        await _nizyVoice.saveConfig(url: url.text, secret: secret.text);
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Voz Lua Nova salva no armazenamento seguro.')));
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Configuração de voz: $e')));
+      }
+    }
+    url.dispose(); secret.dispose();
+  }
 
   Future<void> _chooseExecutionMode() async {
     const modes = {'automatic': 'Local', 'vps': 'VPS / SSH', 'github': 'GitHub', 'browser': 'Nuvem / navegador', 'plugins': 'Conectores'};
