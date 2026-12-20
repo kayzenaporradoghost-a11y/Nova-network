@@ -1,0 +1,192 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+/// Cliente de voz ao vivo da NIZY. O PCM é reproduzido em AudioTrack nativo;
+/// nenhum áudio de conversa é gravado em arquivo.
+class NizyLiveVoiceService {
+  static const _secure = FlutterSecureStorage();
+  static const _urlKey = 'nizy_live_tts_ws_url_v1';
+  static const _tokenKey = 'nizy_live_tts_token_v1';
+  static const _audio = MethodChannel('micro/runtime');
+
+  WebSocket? _socket;
+  StreamController<dynamic>? _incoming;
+  StreamSubscription<dynamic>? _socketSubscription;
+  Future<void> _queueTail = Future<void>.value();
+  String _textBuffer = '';
+  int _generation = 0;
+  bool _speaking = false;
+  bool _disposed = false;
+
+  bool get isSpeaking => _speaking;
+
+  Future<String> get websocketUrl async => await _secure.read(key: _urlKey) ?? '';
+  Future<String> get token async => await _secure.read(key: _tokenKey) ?? '';
+
+  Future<bool> get isConfigured async {
+    final url = await websocketUrl;
+    final secret = await token;
+    return url.startsWith('wss://') && secret.isNotEmpty;
+  }
+
+  Future<void> saveConfig({required String url, required String secret}) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || uri.scheme != 'wss' || uri.host.isEmpty) {
+      throw FormatException('Use um endereço WebSocket seguro começando com wss://');
+    }
+    if (secret.trim().length < 24) {
+      throw FormatException('Token de voz inválido ou muito curto.');
+    }
+    await _secure.write(key: _urlKey, value: uri.toString());
+    await _secure.write(key: _tokenKey, value: secret.trim());
+    await disconnect();
+  }
+
+  Future<void> connect() async {
+    if (_disposed) throw StateError('Serviço de voz encerrado.');
+    if (_socket != null && _socket!.readyState == WebSocket.open) return;
+    final url = await websocketUrl;
+    final secret = await token;
+    if (url.isEmpty || secret.isEmpty) {
+      throw StateError('Configure o endereço WSS e o token da voz NIZY nas opções do microfone.');
+    }
+
+    final socket = await WebSocket.connect(url);
+    socket.pingInterval = const Duration(seconds: 25);
+    final incoming = StreamController<dynamic>.broadcast();
+    _socket = socket;
+    _incoming = incoming;
+    _socketSubscription = socket.listen(
+      incoming.add,
+      onError: incoming.addError,
+      onDone: () { if (!incoming.isClosed) incoming.close(); },
+      cancelOnError: false,
+    );
+
+    socket.add(jsonEncode({'token': secret}));
+    final greeting = await incoming.stream.first.timeout(const Duration(seconds: 20));
+    if (greeting is! String ||
+        (jsonDecode(greeting) as Map<String, dynamic>)['type'] != 'ready') {
+      await disconnect();
+      throw StateError('O servidor Lua Nova não confirmou a autenticação.');
+    }
+  }
+
+  /// Recebe texto incremental do Nemotron e envia frases completas ao TTS.
+  /// A fila mantém a ordem e não espera a resposta inteira do modelo.
+  void addTextChunk(String chunk) {
+    if (_disposed || chunk.isEmpty) return;
+    _textBuffer += chunk;
+    while (_textBuffer.length >= 24) {
+      final punctuation = _textBuffer.lastIndexWhere(
+        (c) => c == '.' || c == '?' || c == '!' || c == '\n',
+        0,
+        _textBuffer.length > 180 ? 180 : _textBuffer.length,
+      );
+      final cut = punctuation >= 20
+          ? punctuation + 1
+          : (_textBuffer.length > 180 ? _textBuffer.lastIndexOf(' ', 180) : -1);
+      if (cut < 0) break;
+      final phrase = _textBuffer.substring(0, cut).trim();
+      _textBuffer = _textBuffer.substring(cut).trimLeft();
+      if (phrase.isNotEmpty) _enqueuePhrase(phrase);
+    }
+  }
+
+  void _enqueuePhrase(String phrase) {
+    final generation = _generation;
+    _queueTail = _queueTail.then((_) async {
+      if (_disposed || generation != _generation || phrase.isEmpty) return;
+      try {
+        await speak(phrase);
+      } catch (_) {
+        // A falha de voz não interrompe a resposta textual do agente.
+      }
+    });
+  }
+
+  Future<void> finishResponse() {
+    final remaining = _textBuffer.trim();
+    _textBuffer = '';
+    if (remaining.isNotEmpty) _enqueuePhrase(remaining);
+    return _queueTail;
+  }
+
+  Future<void> speak(String text) async {
+    if (text.trim().isEmpty) return;
+    if (_speaking) throw StateError('Já existe uma frase sendo transmitida.');
+    await connect();
+    final socket = _socket!;
+    final incoming = _incoming!;
+    _speaking = true;
+    var interrupted = false;
+    socket.add(jsonEncode({'type': 'speak', 'text': text.trim()}));
+    try {
+      await for (final frame in incoming.stream) {
+        if (frame is List<int>) {
+          await _audio.invokeMethod<void>(
+            'nizy_audio_chunk',
+            Uint8List.fromList(frame),
+          );
+          continue;
+        }
+        if (frame is! String) continue;
+        final message = jsonDecode(frame) as Map<String, dynamic>;
+        switch (message['type']) {
+          case 'audio_start':
+            await _audio.invokeMethod<void>('nizy_audio_start');
+            break;
+          case 'interrupted':
+            interrupted = true;
+            await _audio.invokeMethod<void>('nizy_audio_flush');
+            break;
+          case 'audio_end':
+            await _audio.invokeMethod<void>(
+              interrupted ? 'nizy_audio_flush' : 'nizy_audio_drain',
+            );
+            return;
+          case 'error':
+            throw StateError(message['message']?.toString() ?? 'Erro no Lua Nova.');
+          case 'pong':
+          case 'ready':
+            break;
+        }
+      }
+      throw StateError('Conexão de voz encerrada durante a transmissão.');
+    } finally {
+      _speaking = false;
+    }
+  }
+
+  Future<void> interrupt() async {
+    _generation++;
+    _textBuffer = '';
+    if (_speaking && _socket?.readyState == WebSocket.open) {
+      _socket!.add(jsonEncode({'type': 'interrupt'}));
+    }
+    try { await _audio.invokeMethod<void>('nizy_audio_flush'); } catch (_) {}
+  }
+
+  Future<void> disconnect() async {
+    final socket = _socket;
+    _socket = null;
+    _speaking = false;
+    await _socketSubscription?.cancel();
+    _socketSubscription = null;
+    if (_incoming != null && !_incoming!.isClosed) await _incoming!.close();
+    _incoming = null;
+    try { await socket?.close(WebSocketStatus.normalClosure); } catch (_) {}
+    try { await _audio.invokeMethod<void>('nizy_audio_flush'); } catch (_) {}
+  }
+
+  Future<void> dispose() async {
+    _disposed = true;
+    _generation++;
+    await disconnect();
+  }
+}
