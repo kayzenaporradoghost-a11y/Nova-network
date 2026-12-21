@@ -1,0 +1,185 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'package:flutter/services.dart';
+
+enum NizyVoiceState { idle, listening, processing, speaking, interrupted }
+
+class NizyRealtimeVoice {
+  NizyRealtimeVoice({required this.onState, required this.onAssistantStart, required this.onText, required this.onError});
+  static const _methods = MethodChannel('micro/runtime');
+  static const _pcmEvents = EventChannel('nizy/realtime_pcm');
+  static const endpoint = 'ws://169.58.137.59:8080/v1/realtime?model=LiquidAI%2FLFM3-Audio-2B-GGUF%3ABF16';
+
+  final void Function(NizyVoiceState) onState;
+  final VoidCallback onAssistantStart;
+  final void Function(String) onText;
+  final void Function(String) onError;
+  WebSocket? _socket;
+  StreamSubscription? _pcmSubscription;
+  StreamSubscription? _socketSubscription;
+  NizyVoiceState state = NizyVoiceState.idle;
+  final List<Uint8List> _preRoll = [];
+  int _speechFrames = 0, _silenceFrames = 0, _turnId = 0, _generationId = 0;
+  bool _capturingUtterance = false, _closed = false, _responseActive = false;
+  double _noiseFloor = 260;
+  DateTime _lastReconnect = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _setState(NizyVoiceState next) { state = next; onState(next); }
+
+  Future<void> start() async {
+    _closed = false;
+    try {
+      _socket = await WebSocket.connect(endpoint, compression: CompressionOptions.compressionOff)
+          .timeout(const Duration(seconds: 12));
+      _socket!.pingInterval = const Duration(seconds: 15);
+      _socketSubscription = _socket!.listen(_onServerEvent, onError: (e) => _fail('WebSocket: $e'),
+          onDone: () { if (!_closed) _reconnect(); });
+      await _methods.invokeMethod<bool>('nizy_voice_start');
+      _pcmSubscription = _pcmEvents.receiveBroadcastStream().listen(_onPcm, onError: (e) => _fail('Microfone: $e'));
+      _setState(NizyVoiceState.listening);
+    } catch (e) { _fail('Não foi possível iniciar voz realtime: $e'); rethrow; }
+  }
+
+  void _send(Map<String, dynamic> event) {
+    final socket = _socket;
+    if (socket == null || socket.readyState != WebSocket.open) return;
+    socket.add(jsonEncode(event));
+  }
+
+  void _onPcm(dynamic event) {
+    if (_closed || event is! Map || event['pcm'] is! Uint8List) return;
+    final pcm = event['pcm'] as Uint8List;
+    final level = _rms(pcm);
+    final voiced = level > math.max(560.0, _noiseFloor * 2.35);
+    if (!voiced) _noiseFloor = (_noiseFloor * .96) + (level * .04);
+    _preRoll.add(pcm);
+    if (_preRoll.length > 6) _preRoll.removeAt(0);
+
+    if (voiced) {
+      _silenceFrames = 0;
+      _speechFrames++;
+      if (!_capturingUtterance && _speechFrames >= 2) {
+        if (state == NizyVoiceState.speaking || state == NizyVoiceState.processing) _bargeIn();
+        _capturingUtterance = true;
+        _setState(NizyVoiceState.listening);
+        for (final frame in _preRoll) _append(frame);
+        _preRoll.clear();
+      } else if (_capturingUtterance) {
+        _append(pcm);
+      }
+    } else {
+      _speechFrames = 0;
+      if (_capturingUtterance) {
+        _append(pcm);
+        _silenceFrames++;
+        if (_silenceFrames >= 24) _finishUtterance();
+      }
+    }
+  }
+
+  double _rms(Uint8List bytes) {
+    if (bytes.length < 2) return 0;
+    final data = ByteData.sublistView(bytes);
+    var sum = 0.0;
+    final n = bytes.length ~/ 2;
+    for (var i = 0; i < n; i++) { final v = data.getInt16(i * 2, Endian.little).toDouble(); sum += v * v; }
+    return math.sqrt(sum / n);
+  }
+
+  void _append(Uint8List pcm) {
+    _send({'type': 'input_audio_buffer.append', 'audio': base64Encode(pcm)});
+  }
+
+  void _finishUtterance() {
+    if (!_capturingUtterance) return;
+    _capturingUtterance = false;
+    _silenceFrames = 0;
+    _preRoll.clear();
+    _setState(NizyVoiceState.processing);
+    _turnId++;
+    _generationId++;
+    _send({'type': 'input_audio_buffer.commit'});
+    _send({'type': 'response.create', 'response': {'modalities': ['text', 'audio']}});
+  }
+
+  Future<void> _bargeIn() async {
+    _setState(NizyVoiceState.interrupted);
+    _generationId++;
+    _turnId++;
+    _responseActive = false;
+    _send({'type': 'response.cancel'});
+    try { await _methods.invokeMethod('nizy_voice_flush'); } catch (_) {}
+    _setState(NizyVoiceState.listening);
+  }
+
+  void _onServerEvent(dynamic raw) {
+    if (raw is! String) return;
+    Map<String, dynamic> event;
+    try { event = Map<String, dynamic>.from(jsonDecode(raw) as Map); } catch (_) { return; }
+    final type = event['type']?.toString() ?? '';
+    if (type == 'session.created') {
+      _send({'type': 'session.update', 'session': {
+        'modalities': ['text', 'audio'],
+        'input_audio_format': 'pcm16',
+        'output_audio_format': 'pcm16',
+        'turn_detection': null
+      }});
+    } else if (type == 'response.created') {
+      _responseActive = true;
+      _setState(NizyVoiceState.speaking);
+      onAssistantStart();
+    } else if (type == 'response.output_audio.delta' || type == 'response.audio.delta') {
+      if (!_responseActive) return;
+      final data = event['delta']?.toString();
+      if (data == null || data.isEmpty) return;
+      try {
+        final pcm = base64Decode(data);
+        _methods.invokeMethod('nizy_voice_play', {'pcm': Uint8List.fromList(pcm)});
+      } catch (_) {}
+    } else if (type == 'response.output_text.delta' || type == 'response.text.delta') {
+      if (_responseActive) onText(event['delta']?.toString() ?? '');
+    } else if (type == 'response.done') {
+      _responseActive = false;
+      if (!_closed) _setState(NizyVoiceState.listening);
+    } else if (type.endsWith('.error') || type == 'error') {
+      final message = (event['error'] is Map ? event['error']['message'] : event['message'])?.toString() ?? 'Erro no servidor de voz.';
+      onError(message);
+    }
+  }
+
+  Future<void> _reconnect() async {
+    if (_closed) return;
+    final now = DateTime.now();
+    final elapsed = now.difference(_lastReconnect);
+    final delay = elapsed.inSeconds < 2 ? 2 : elapsed.inSeconds < 5 ? 4 : 8;
+    _lastReconnect = now;
+    await Future<void>.delayed(Duration(seconds: delay));
+    if (_closed) return;
+    try {
+      await _socketSubscription?.cancel();
+      _socket = await WebSocket.connect(endpoint).timeout(const Duration(seconds: 12));
+      _socket!.pingInterval = const Duration(seconds: 15);
+      _socketSubscription = _socket!.listen(_onServerEvent, onError: (e) => _fail('WebSocket: $e'), onDone: _reconnect);
+      _capturingUtterance = false; _preRoll.clear();
+      _setState(NizyVoiceState.listening);
+    } catch (_) { _reconnect(); }
+  }
+
+  void _fail(String message) { if (!_closed) { _setState(NizyVoiceState.idle); onError(message); } }
+
+  Future<void> stop() async {
+    _closed = true;
+    _generationId++;
+    _send({'type': 'response.cancel'});
+    try { await _methods.invokeMethod('nizy_voice_flush'); } catch (_) {}
+    await _pcmSubscription?.cancel();
+    await _socketSubscription?.cancel();
+    try { await _methods.invokeMethod('nizy_voice_stop'); } catch (_) {}
+    try { await _socket?.close(WebSocketStatus.normalClosure); } catch (_) {}
+    _socket = null; _capturingUtterance = false; _responseActive = false;
+    _setState(NizyVoiceState.idle);
+  }
+}
