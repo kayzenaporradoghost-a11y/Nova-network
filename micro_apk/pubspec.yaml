@@ -1,7 +1,7 @@
 name: micro_apk
 description: NETWORK - automação Android, SSH e ferramentas locais
 publish_to: "none"
-version: 3.2.2+7
+version: 3.3.0+8
 environment:
   sdk: ">=3.3.0 <4.0.0"
 dependencies:
