@@ -104,7 +104,7 @@ class NizyRealtimeVoice {
     _turnId++;
     _generationId++;
     _send({'type': 'input_audio_buffer.commit'});
-    _send({'type': 'response.create', 'response': {'modalities': ['text', 'audio']}});
+    _send({'type': 'response.create', 'response': {'output_modalities': ['text', 'audio']}});
   }
 
   Future<void> _bargeIn() async {
@@ -125,10 +125,12 @@ class NizyRealtimeVoice {
     final type = event['type']?.toString() ?? '';
     if (type == 'session.created') {
       _send({'type': 'session.update', 'session': {
-        'modalities': ['text', 'audio'],
-        'input_audio_format': 'pcm16',
-        'output_audio_format': 'pcm16',
-        'turn_detection': null
+        'output_modalities': ['text', 'audio'],
+        'audio': {
+          'input': {'format': {'type': 'audio/pcm', 'rate': 16000}},
+          'output': {'format': {'type': 'audio/pcm', 'rate': 24000}}
+        },
+        'instructions': 'Converse em português brasileiro, com respostas naturais e diretas.'
       }});
     } else if (type == 'response.created') {
       _responseActive = true;
