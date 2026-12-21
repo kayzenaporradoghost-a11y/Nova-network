@@ -124,7 +124,7 @@ class NizyLiveVoiceService {
       if (_disposed || generation != _generation || phrase.isEmpty) return;
       try {
         await speak(phrase);
-      } catch (error, stack) {
+      } catch (error) {
         _lastVoiceError ??= error.toString();
         // Mantém a resposta textual, mas não oculta falha real de áudio.
         // O erro será propagado ao concluir o turno para aparecer no chat.
