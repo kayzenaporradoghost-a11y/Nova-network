@@ -67,7 +67,7 @@ class NizyRealtimeAudioService : Service() {
     }
 
     private val lock = Any()
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newSingleThreadExecutor()\n    private val playbackWorker = Executors.newSingleThreadExecutor()
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val client = OkHttpClient.Builder()
         .pingInterval(15, TimeUnit.SECONDS)
@@ -390,7 +390,7 @@ class NizyRealtimeAudioService : Service() {
     override fun onDestroy() {
         stopSession()
         scheduler.shutdownNow()
-        worker.shutdownNow()
+        worker.shutdownNow()\n        playbackWorker.shutdownNow()
         client.dispatcher.executorService.shutdown()
         super.onDestroy()
     }
