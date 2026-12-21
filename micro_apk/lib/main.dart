@@ -13,6 +13,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'design/void_design_system.dart';
 import 'core/network_runtime.dart';
+import 'core/nizy_realtime_voice.dart';
 import 'core/agent_performance.dart';
 import 'workspaces/advanced_workspaces.dart';
 
@@ -56,6 +57,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   final TextEditingController _composer = TextEditingController();
   bool _listening = false;
   bool _continuousVoiceMode = false;
+  NizyRealtimeVoice? _nizyVoice;
   final ScrollController _chatScroll = ScrollController();
   final List<Map<String, dynamic>> _messages = [];
   final List<Map<String, dynamic>> _conversations = [];
@@ -408,14 +410,80 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   Future<void> _startVoiceCapture() async {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('As APIs de voz foram removidas desta versão.')),
+    if (_nizyVoice != null && _nizyVoice!.state != NizyVoiceState.idle) return;
+    final permission = await Permission.microphone.request();
+    if (permission != PermissionStatus.granted) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Permita o acesso ao microfone para iniciar a conversa por voz.')));
+      return;
+    }
+    final voice = NizyRealtimeVoice(
+      onState: (state) {
+        if (!mounted) return;
+        setState(() {
+          _listening = state != NizyVoiceState.idle;
+          _continuousVoiceMode = state != NizyVoiceState.idle;
+        });
+        final bubble = state == NizyVoiceState.speaking ? 'speaking'
+          : state == NizyVoiceState.processing ? 'thinking'
+          : state == NizyVoiceState.interrupted ? 'listening'
+          : state == NizyVoiceState.listening ? 'listening' : 'idle';
+        _setFloatingBubbleState(bubble);
+      },
+      onAssistantStart: () {
+        if (!mounted) return;
+        setState(() {
+          if (_messages.isEmpty || _messages.last['role'] != 'assistant') {
+            _messages.add({'role': 'assistant', 'content': ''});
+          }
+        });
+        _scrollToEnd();
+      },
+      onText: (chunk) {
+        if (!mounted || chunk.isEmpty) return;
+        setState(() {
+          if (_messages.isEmpty || _messages.last['role'] != 'assistant') {
+            _messages.add({'role': 'assistant', 'content': ''});
+          }
+          _messages.last['content'] = '${_messages.last['content'] ?? ''}$chunk';
+        });
+        _scrollToEnd();
+        _persist();
+      },
+      onError: (message) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('NIZY: $message')));
+      },
     );
+    _nizyVoice = voice;
+    try {
+      await voice.start();
+      if (mounted) {
+        setState(() { _listening = true; _continuousVoiceMode = true; });
+        await _setFloatingBubbleState('listening');
+      }
+    } catch (_) {
+      _nizyVoice = null;
+      if (mounted) setState(() { _listening = false; _continuousVoiceMode = false; });
+    }
   }
-  Future<void> _toggleVoiceInput() async => _startVoiceCapture();
+  Future<void> _toggleVoiceInput() async {
+    final current = _nizyVoice;
+    if (current != null && current.state != NizyVoiceState.idle) {
+      await current.stop();
+      _nizyVoice = null;
+      if (mounted) setState(() { _listening = false; _continuousVoiceMode = false; });
+      await _setFloatingBubbleState('idle');
+      return;
+    }
+    await _startVoiceCapture();
+  }
   Future<void> _endVoiceConversation() async {
+    final voice = _nizyVoice;
+    _nizyVoice = null;
+    await voice?.stop();
     _continuousVoiceMode = false;
-    if (mounted) await _setFloatingBubbleState('idle');
+    _listening = false;
+    if (mounted) setState(() {});
+    await _setFloatingBubbleState('idle');
   }
   void _appendStreamingSpeech(String chunk) {}
   Future<void> _finishStreamingSpeech() async {}
