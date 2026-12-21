@@ -370,8 +370,7 @@ class ToolAgentService {
         latency.elapsed,
       );
     }
-    if (endpoint == 'https://vexa-ai.pages.dev') {
-      if (requestClient == null) _activeClient = client;
+    if (requestClient == null) _activeClient = client;
       try {
         final request = http.Request('POST',Uri.parse('$endpoint/chat'))
           ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream'})
@@ -569,14 +568,12 @@ class ToolAgentService {
           break;
         case 503:
           final lowerBody = errorText.toLowerCase();
-          explanation = lowerBody.contains('insufficient balance') || lowerBody.contains('credit') || lowerBody.contains('trial') || lowerBody.contains('plan')
-              ? 'o modelo/provedor escolhido esgotou créditos ou cota de teste; use kilo-auto/free para selecionar um modelo gratuito disponível'
-              : 'o provedor ou a infraestrutura upstream está temporariamente indisponível'; 
+          explanation = 'a API local da VPS ou o modelo LFM3 está temporariamente indisponível'; 
           break;
         default:
           explanation = error is TimeoutException
-              ? 'a inferência ultrapassou o limite de 180 segundos; verifique a conexão e a disponibilidade do modelo gratuito'
-              : 'falha de conexão ou resposta do provedor';
+              ? 'a inferência local ultrapassou 180 segundos; verifique a VPS e o estado do llama-server'
+              : 'falha de conexão ou resposta da API local da VPS';
       }
       if (error is TimeoutException || error is SocketException ||
           error is http.ClientException || error is HandshakeException ||
@@ -586,8 +583,8 @@ class ToolAgentService {
         if (identical(_activeClient, previousClient)) _activeClient = null;
         previousClient.close();
       }
-      onProgress('Falha no provedor configurado: $explanation');
-      throw StateError('IA indisponível: $explanation. Nenhum provedor alternativo recebeu sua conversa. Detalhe técnico: $error');
+      onProgress('Falha na API local da VPS: $explanation');
+      throw StateError('IA local indisponível: $explanation. Nenhuma API externa foi chamada. Detalhe técnico: $error');
     }
   }
 
@@ -1289,6 +1286,13 @@ class ToolAgentService {
             callIndex++;
           }
           onProgress('Executando ${batch.length} consultas independentes em paralelo');
+          for (final raw in batch) {
+            try {
+              final call = Map<String,dynamic>.from(raw as Map);
+              final fn = Map<String,dynamic>.from(call['function'] as Map);
+              onToolActivity(fn['name']?.toString() ?? 'ferramenta','running','Consulta independente em execução.');
+            } catch (_) {}
+          }
           final results = await Future.wait(batch.map((raw) => _runToolCall(
             raw,
             accessMode: accessMode,
@@ -1297,6 +1301,15 @@ class ToolAgentService {
             openAppFeature: openAppFeature,
           )));
           if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+          for (var i = 0; i < batch.length; i++) {
+            try {
+              final call = Map<String,dynamic>.from(batch[i] as Map);
+              final fn = Map<String,dynamic>.from(call['function'] as Map);
+              final name = fn['name']?.toString() ?? 'ferramenta';
+              final failed = results[i]['content']?.toString().contains('"error"') == true;
+              onToolActivity(name,failed ? 'error' : 'success',results[i]['content']?.toString());
+            } catch (_) {}
+          }
           messages.addAll(results);
           final failedReads = results.where((item) => item['content']?.toString().contains('"error"') == true).length;
           if (failedReads > 0) {
