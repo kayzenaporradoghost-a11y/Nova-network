@@ -853,6 +853,97 @@ class ToolAgentService {
     }
   }
 
+  static const String _nizyChatEndpoint =
+      'https://vmi3858750.contaboserver.net/v1/chat/completions';
+  static const String _nizyModel = 'LiquidAI/LFM3-Audio-2B-GGUF:BF16';
+
+  Future<String> _streamNizyChat({
+    required String prompt,
+    required List<Map<String, String>> history,
+    required void Function(String) onProgress,
+    required void Function(String) onTextChunk,
+  }) async {
+    final client = http.Client();
+    final messages = <Map<String, dynamic>>[
+      {
+        'role': 'system',
+        'content': 'Você é a NIZY, assistente do NETWORK. Responda em português brasileiro, com clareza e objetividade. Não exponha raciocínio interno, tokens especiais ou metadados. Se não souber, diga que não sabe.'
+      },
+      ...history.map((item) => <String, dynamic>{
+        'role': item['role'] == 'assistant' ? 'assistant' : 'user',
+        'content': item['content'] ?? '',
+      }),
+      {'role': 'user', 'content': prompt},
+    ];
+    try {
+      onProgress('CONECTANDO À IA LOCAL DA VPS');
+      final request = http.Request('POST', Uri.parse(_nizyChatEndpoint))
+        ..headers.addAll({
+          'Content-Type': 'application/json',
+          'Accept': 'text/event-stream',
+        })
+        ..body = jsonEncode({
+          'model': _nizyModel,
+          'messages': messages,
+          'temperature': 0.2,
+          'max_tokens': 768,
+          'stream': true,
+        });
+      final response = await client.send(request).timeout(const Duration(seconds: 20));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final body = await response.stream.bytesToString();
+        throw HttpException('API NIZY HTTP ${response.statusCode}: ${body.length > 500 ? body.substring(0, 500) : body}');
+      }
+      onProgress('GERANDO RESPOSTA');
+      final output = StringBuffer();
+      await for (final line in response.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())) {
+        if (_stopped) break;
+        if (!line.startsWith('data:')) continue;
+        final payload = line.substring(5).trim();
+        if (payload.isEmpty || payload == '[DONE]') continue;
+        dynamic event;
+        try {
+          event = jsonDecode(payload);
+        } catch (_) {
+          continue;
+        }
+        if (event is! Map) continue;
+        final error = event['error'];
+        if (error != null) {
+          throw StateError(error is Map ? (error['message'] ?? error).toString() : error.toString());
+        }
+        final choices = event['choices'];
+        if (choices is! List || choices.isEmpty || choices.first is! Map) continue;
+        final delta = (choices.first as Map)['delta'];
+        if (delta is! Map) continue;
+        // LFM3 pode enviar reasoning_content separado. Só exibimos a resposta final.
+        final content = delta['content'];
+        if (content is String && content.isNotEmpty) {
+          output.write(content);
+          onTextChunk(content);
+        } else if (content is List) {
+          for (final part in content) {
+            if (part is Map && part['type'] == 'text' && part['text'] is String) {
+              final chunk = part['text'] as String;
+              output.write(chunk);
+              onTextChunk(chunk);
+            }
+          }
+        }
+      }
+      if (_stopped) return output.toString();
+      final answer = output.toString().trim();
+      if (answer.isEmpty) {
+        throw StateError('A VPS respondeu, mas o LFM3 não entregou texto final. Verifique o limite de geração e o formato de saída do modelo.');
+      }
+      return output.toString();
+    } finally {
+      client.close();
+    }
+  }
+
   Future<String> run({
     required String prompt, required String executionMode, required String accessMode,
     required List<Map<String,String>> history, required List<Map<String,String>> images,
@@ -863,6 +954,7 @@ class ToolAgentService {
     required Future<String> Function(String) openAppFeature,
   }) async {
     _stopped = false;
+    _activeUserPrompt = prompt;
     final directApp = resumeMessages == null && history.isEmpty && images.isEmpty &&
         accessMode != 'readOnly' ? AgentIntentRouter.simpleOpenApp(prompt) : null;
     if (directApp != null) {
@@ -879,6 +971,23 @@ class ToolAgentService {
         return 'Falha ao abrir $directApp: $error';
       }
     }
-    return 'As APIs e os modelos de IA foram removidos. O chat inteligente e a geração de conteúdo por IA estão desativados nesta versão. Os recursos locais e as integrações não relacionadas à IA permanecem disponíveis.';
+    if (images.isNotEmpty) {
+      onProgress('ANEXOS DE IMAGEM NÃO SUPORTADOS PELO MODELO ATUAL');
+    }
+    final boundedHistory = history.length > 8
+        ? history.sublist(history.length - 8)
+        : history;
+    try {
+      return await _streamNizyChat(
+        prompt: prompt,
+        history: boundedHistory,
+        onProgress: onProgress,
+        onTextChunk: onTextChunk,
+      );
+    } catch (error) {
+      if (_stopped) return '';
+      onProgress('FALHA NA CONEXÃO COM A IA DA VPS');
+      throw StateError('Não foi possível obter resposta da NIZY: $error');
+    }
   }
 }
