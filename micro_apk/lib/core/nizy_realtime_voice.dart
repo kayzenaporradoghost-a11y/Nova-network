@@ -27,6 +27,7 @@ class NizyRealtimeVoice {
   bool _capturingUtterance = false, _closed = false, _responseActive = false;
   String? _activeResponseId;
   String? _discardResponseId;
+  int _activeGenerationId = -1;
   bool _cancelPending = false;
   double _noiseFloor = 260;
   int _reconnectAttempt = 0;
@@ -152,6 +153,7 @@ class NizyRealtimeVoice {
       }
       _responseActive = true;
       _activeResponseId = responseId;
+      _activeGenerationId = _generationId;
       _setState(NizyVoiceState.speaking);
       onAssistantStart();
     } else if (type == 'response.output_audio.delta' || type == 'response.audio.delta') {
@@ -172,9 +174,11 @@ class NizyRealtimeVoice {
         _discardResponseId = null;
         _responseActive = false;
         _activeResponseId = null;
+        _activeGenerationId = -1;
       } else if (_activeResponseId != null && (doneId == null || doneId == _activeResponseId)) {
         _responseActive = false;
         _activeResponseId = null;
+        _activeGenerationId = -1;
       }
       if (!_closed) _setState(NizyVoiceState.listening);
     } else if (type.endsWith('.error') || type == 'error') {
@@ -185,7 +189,7 @@ class NizyRealtimeVoice {
 
   bool _isCurrentResponseEvent(Map<String, dynamic> event) {
     final incoming = event['response_id']?.toString();
-    return _activeResponseId != null && incoming == _activeResponseId;
+    return _activeResponseId != null && incoming == _activeResponseId && _activeGenerationId == _generationId;
   }
 
   Future<void> _reconnect() async {
@@ -208,6 +212,7 @@ class NizyRealtimeVoice {
         _capturingUtterance = false;
         _responseActive = false;
         _activeResponseId = null;
+        _activeGenerationId = -1;
         _discardResponseId = null;
         _cancelPending = false;
         _preRoll.clear();
@@ -230,7 +235,7 @@ class NizyRealtimeVoice {
     await _socketSubscription?.cancel();
     try { await _methods.invokeMethod('nizy_voice_stop'); } catch (_) {}
     try { await _socket?.close(WebSocketStatus.normalClosure); } catch (_) {}
-    _socket = null; _capturingUtterance = false; _responseActive = false; _activeResponseId = null; _discardResponseId = null; _cancelPending = false;
+    _socket = null; _capturingUtterance = false; _responseActive = false; _activeResponseId = null; _activeGenerationId = -1; _discardResponseId = null; _cancelPending = false;
     _setState(NizyVoiceState.idle);
   }
 }
