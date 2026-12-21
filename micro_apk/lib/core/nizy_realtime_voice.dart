@@ -27,7 +27,8 @@ class NizyRealtimeVoice {
   bool _capturingUtterance = false, _closed = false, _responseActive = false;
   String? _activeResponseId;
   double _noiseFloor = 260;
-  DateTime _lastReconnect = DateTime.fromMillisecondsSinceEpoch(0);
+  int _reconnectAttempt = 0;
+  bool _reconnecting = false;
 
   void _setState(NizyVoiceState next) { state = next; onState(next); }
 
@@ -36,6 +37,7 @@ class NizyRealtimeVoice {
     try {
       _socket = await WebSocket.connect(endpoint, compression: CompressionOptions.compressionOff)
           .timeout(const Duration(seconds: 12));
+      _reconnectAttempt = 0;
       _socket!.pingInterval = const Duration(seconds: 15);
       _socketSubscription = _socket!.listen(_onServerEvent, onError: (e) => _fail('WebSocket: $e'),
           onDone: () { if (!_closed) _reconnect(); });
@@ -166,21 +168,30 @@ class NizyRealtimeVoice {
   }
 
   Future<void> _reconnect() async {
-    if (_closed) return;
-    final now = DateTime.now();
-    final elapsed = now.difference(_lastReconnect);
-    final delay = elapsed.inSeconds < 2 ? 2 : elapsed.inSeconds < 5 ? 4 : 8;
-    _lastReconnect = now;
-    await Future<void>.delayed(Duration(seconds: delay));
-    if (_closed) return;
-    try {
-      await _socketSubscription?.cancel();
-      _socket = await WebSocket.connect(endpoint).timeout(const Duration(seconds: 12));
-      _socket!.pingInterval = const Duration(seconds: 15);
-      _socketSubscription = _socket!.listen(_onServerEvent, onError: (e) => _fail('WebSocket: $e'), onDone: _reconnect);
-      _capturingUtterance = false; _preRoll.clear();
-      _setState(NizyVoiceState.listening);
-    } catch (_) { _reconnect(); }
+    if (_closed || _reconnecting) return;
+    _reconnecting = true;
+    while (!_closed) {
+      _reconnectAttempt++;
+      final exponent = math.min(_reconnectAttempt, 6);
+      final delayMs = math.min(30000, 500 * (1 << exponent));
+      await Future<void>.delayed(Duration(milliseconds: delayMs));
+      if (_closed) break;
+      try {
+        await _socketSubscription?.cancel();
+        _socket = await WebSocket.connect(endpoint, compression: CompressionOptions.compressionOff)
+            .timeout(const Duration(seconds: 12));
+        _socket!.pingInterval = const Duration(seconds: 15);
+        _socketSubscription = _socket!.listen(_onServerEvent,
+            onError: (e) => _fail('WebSocket: $e'), onDone: _reconnect);
+        _reconnectAttempt = 0;
+        _capturingUtterance = false;
+        _preRoll.clear();
+        _setState(NizyVoiceState.listening);
+        _reconnecting = false;
+        return;
+      } catch (_) {}
+    }
+    _reconnecting = false;
   }
 
   void _fail(String message) { if (!_closed) { _setState(NizyVoiceState.idle); onError(message); } }
