@@ -20,6 +20,8 @@ import android.os.Process
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.Executors
 
 class NizyVoiceService : Service() {
     companion object {
@@ -32,6 +34,8 @@ class NizyVoiceService : Service() {
         private const val NOTIFICATION_ID = 4191
     }
     private val running = AtomicBoolean(false)
+    private val playbackEpoch = AtomicInteger(0)
+    private val playbackExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "NIZY-AudioPlayback").apply { priority = Thread.MAX_PRIORITY } }
     private val main = Handler(Looper.getMainLooper())
     private var captureThread: Thread? = null
     private var recorder: AudioRecord? = null
@@ -126,18 +130,22 @@ class NizyVoiceService : Service() {
     fun writePlayback(pcm: ByteArray) {
         val output = track ?: return
         if (!running.get() || pcm.isEmpty()) return
-        Thread({
-            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            var offset = 0
-            while (offset < pcm.size && running.get()) {
-                val n = output.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
-                if (n <= 0) break
-                offset += n
+        val epoch = playbackEpoch.get()
+        try {
+            playbackExecutor.execute {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+                var offset = 0
+                while (offset < pcm.size && running.get() && playbackEpoch.get() == epoch) {
+                    val n = output.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
+                    if (n <= 0) break
+                    offset += n
+                }
             }
-        }, "NIZY-AudioPlayback").start()
+        } catch (_: Exception) {}
     }
 
     @Synchronized fun flushPlayback() {
+        playbackEpoch.incrementAndGet()
         try { track?.pause(); track?.flush(); if (running.get()) track?.play() } catch (_: Exception) {}
     }
 
