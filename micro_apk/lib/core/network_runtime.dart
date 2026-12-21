@@ -734,6 +734,7 @@ class ToolAgentService {
         : modeAlreadyConfirmed;
     if (accessMode == 'confirm' && !isReadOnly && !safeImmediateAndroidTools.contains(name) && !confirmedForMode) return 'Ação cancelada pelo usuário.';
     final dangerous = RegExp(r'\b(rm\s+-rf|mkfs|shutdown|reboot|DROP\s+DATABASE)\b',caseSensitive:false);
+    if (name == 'agent_performance_report') return AgentPerformanceMetrics.snapshot();
     if (name == 'memory_list') return _searchMemory('');
     if (name == 'memory_search') return _searchMemory(args['query'] as String);
     if (name == 'memory_save') return _saveMemory(args['title'] as String,args['content'] as String);
