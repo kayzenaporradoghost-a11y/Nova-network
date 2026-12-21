@@ -140,6 +140,12 @@ class GithubService {
 }
 
 class BlackChatService {
+  BlackChatService() {
+    // Apaga credenciais/endpoints antigos de provedores externos; o app usa somente a VPS NIZY.
+    unawaited(_secure.delete(key:tokenKey));
+    unawaited(_secure.delete(key:endpointKey));
+    unawaited(_secure.delete(key:modelKey));
+  }
   static const _secure = FlutterSecureStorage();
   static const endpointKey = 'network_v2_ai_endpoint';
   static const modelKey = 'network_v2_ai_model';
