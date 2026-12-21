@@ -796,6 +796,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     });
     await _persist();
     _scrollToEnd();
+    _voiceBargeInTriggered = false;
+    if (_voiceConversationMode) await _startVoiceConversationListening();
     try {
       await _nizyVoice.speak(prompt);
       if (mounted && _messages.isNotEmpty) {
@@ -813,6 +815,13 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       });
       await _persist();
       _scrollToEnd();
+      final queuedPrompt = _queuedVoicePrompt;
+      _queuedVoicePrompt = null;
+      if (queuedPrompt != null && queuedPrompt.trim().isNotEmpty && mounted) {
+        Future<void>.microtask(() => _send(speakResponse: true, promptOverride: queuedPrompt));
+      } else if (_voiceConversationMode && mounted && !_listening) {
+        Future<void>.microtask(_startVoiceConversationListening);
+      }
     }
   }
 
