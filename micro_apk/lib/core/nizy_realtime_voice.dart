@@ -12,7 +12,7 @@ class NizyRealtimeVoice {
   NizyRealtimeVoice({required this.onState, required this.onAssistantStart, required this.onText, required this.onError});
   static const _methods = MethodChannel('micro/runtime');
   static const _pcmEvents = EventChannel('nizy/realtime_pcm');
-  static const endpoint = 'ws://169.58.137.59:8080/v1/realtime?model=LiquidAI%2FLFM3-Audio-2B-GGUF%3ABF16';
+  static const endpoint = 'wss://vmi3858750.contaboserver.net/v1/realtime?model=LiquidAI%2FLFM3-Audio-2B-GGUF%3ABF16';
 
   final void Function(NizyVoiceState) onState;
   final VoidCallback onAssistantStart;
@@ -26,6 +26,8 @@ class NizyRealtimeVoice {
   int _speechFrames = 0, _silenceFrames = 0, _turnId = 0, _generationId = 0;
   bool _capturingUtterance = false, _closed = false, _responseActive = false;
   String? _activeResponseId;
+  String? _discardResponseId;
+  bool _cancelPending = false;
   double _noiseFloor = 260;
   int _reconnectAttempt = 0;
   bool _reconnecting = false;
@@ -118,7 +120,9 @@ class NizyRealtimeVoice {
     _generationId++;
     _turnId++;
     _responseActive = false;
+    _discardResponseId = _activeResponseId;
     _activeResponseId = null;
+    _cancelPending = true;
     _send({'type': 'response.cancel'});
     try { await _methods.invokeMethod('nizy_voice_flush'); } catch (_) {}
     _setState(NizyVoiceState.listening);
@@ -139,13 +143,19 @@ class NizyRealtimeVoice {
         'instructions': 'Converse em português brasileiro, com respostas naturais e diretas.'
       }});
     } else if (type == 'response.created') {
-      _responseActive = true;
       final response = event['response'];
-      _activeResponseId = response is Map ? response['id']?.toString() : event['response_id']?.toString();
+      final responseId = response is Map ? response['id']?.toString() : event['response_id']?.toString();
+      if (_cancelPending) {
+        _discardResponseId = responseId;
+        _responseActive = false;
+        return;
+      }
+      _responseActive = true;
+      _activeResponseId = responseId;
       _setState(NizyVoiceState.speaking);
       onAssistantStart();
     } else if (type == 'response.output_audio.delta' || type == 'response.audio.delta') {
-      if (!_responseActive || !_isCurrentResponseEvent(event)) return;
+      if (!_responseActive || !_isCurrentResponseEvent(event) || event['response_id']?.toString() == _discardResponseId) return;
       final data = event['delta']?.toString();
       if (data == null || data.isEmpty) return;
       try {
@@ -153,13 +163,20 @@ class NizyRealtimeVoice {
         _methods.invokeMethod('nizy_voice_play', {'pcm': Uint8List.fromList(pcm)});
       } catch (_) {}
     } else if (type == 'response.output_text.delta' || type == 'response.text.delta') {
-      if (_responseActive && _isCurrentResponseEvent(event)) onText(event['delta']?.toString() ?? '');
+      if (_responseActive && _isCurrentResponseEvent(event) && event['response_id']?.toString() != _discardResponseId) onText(event['delta']?.toString() ?? '');
     } else if (type == 'response.done') {
-      if (_isCurrentResponseEvent(event)) {
+      final response = event['response'];
+      final doneId = response is Map ? response['id']?.toString() : event['response_id']?.toString();
+      if (_cancelPending && (_discardResponseId == null || doneId == _discardResponseId)) {
+        _cancelPending = false;
+        _discardResponseId = null;
         _responseActive = false;
         _activeResponseId = null;
-        if (!_closed) _setState(NizyVoiceState.listening);
+      } else if (_activeResponseId != null && (doneId == null || doneId == _activeResponseId)) {
+        _responseActive = false;
+        _activeResponseId = null;
       }
+      if (!_closed) _setState(NizyVoiceState.listening);
     } else if (type.endsWith('.error') || type == 'error') {
       final message = (event['error'] is Map ? event['error']['message'] : event['message'])?.toString() ?? 'Erro no servidor de voz.';
       onError(message);
@@ -168,7 +185,7 @@ class NizyRealtimeVoice {
 
   bool _isCurrentResponseEvent(Map<String, dynamic> event) {
     final incoming = event['response_id']?.toString();
-    return _activeResponseId == null || incoming == null || incoming == _activeResponseId;
+    return _activeResponseId != null && incoming == _activeResponseId;
   }
 
   Future<void> _reconnect() async {
@@ -191,6 +208,8 @@ class NizyRealtimeVoice {
         _capturingUtterance = false;
         _responseActive = false;
         _activeResponseId = null;
+        _discardResponseId = null;
+        _cancelPending = false;
         _preRoll.clear();
         _setState(NizyVoiceState.listening);
         _reconnecting = false;
@@ -211,7 +230,7 @@ class NizyRealtimeVoice {
     await _socketSubscription?.cancel();
     try { await _methods.invokeMethod('nizy_voice_stop'); } catch (_) {}
     try { await _socket?.close(WebSocketStatus.normalClosure); } catch (_) {}
-    _socket = null; _capturingUtterance = false; _responseActive = false; _activeResponseId = null;
+    _socket = null; _capturingUtterance = false; _responseActive = false; _activeResponseId = null; _discardResponseId = null; _cancelPending = false;
     _setState(NizyVoiceState.idle);
   }
 }
