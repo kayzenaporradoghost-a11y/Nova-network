@@ -56,6 +56,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <service android:name=".NizyRealtimeAudioService" android:exported="false" android:foregroundServiceType="microphone"/>
         <service android:name=".ScreenOcrCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
         <service
             android:name=".MicroRuntimeService"
