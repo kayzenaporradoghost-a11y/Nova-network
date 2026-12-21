@@ -853,95 +853,117 @@ class ToolAgentService {
     }
   }
 
-  static const String _nizyChatEndpoint =
-      'https://vmi3858750.contaboserver.net/v1/chat/completions';
+  static const String _nizyChatEndpoint = 'https://vmi3858750.contaboserver.net/v1/chat/completions';
   static const String _nizyModel = 'LiquidAI/LFM3-Audio-2B-GGUF:BF16';
 
-  Future<String> _streamNizyChat({
-    required String prompt,
-    required List<Map<String, String>> history,
-    required void Function(String) onProgress,
+  static const List<Map<String, dynamic>> _nizyTools = [
+    {'type':'function','function':{'name':'phone_batch','description':'Executa ações observadas na interface Android. Leia a tela antes de coordenadas. Nunca envie, publique, compre, pague, apague ou autorize sem pedido explícito.','parameters':{'type':'object','properties':{'actions':{'type':'array','items':{'type':'object','properties':{'tool':{'type':'string'},'args':{'type':'object'}},'required':['tool','args']}}},'required':['actions']}}},
+    {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual por acessibilidade e OCR local.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
+    {'type':'function','function':{'name':'phone_list_apps','description':'Lista aplicativos instalados.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
+    {'type':'function','function':{'name':'phone_open_app','description':'Abre aplicativo instalado pelo nome ou pacote.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
+    {'type':'function','function':{'name':'phone_browser_search','description':'Pesquisa no navegador do Android.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
+    {'type':'function','function':{'name':'phone_device_snapshot','description':'Obtém informações do dispositivo.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
+    {'type':'function','function':{'name':'phone_battery_info','description':'Obtém informações da bateria.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
+    {'type':'function','function':{'name':'phone_network_info','description':'Obtém informações de rede.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
+    {'type':'function','function':{'name':'phone_storage_info','description':'Obtém informações de armazenamento.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
+    {'type':'function','function':{'name':'ssh_list','description':'Lista servidores SSH cadastrados.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
+    {'type':'function','function':{'name':'ssh_exec','description':'Executa comando em servidor SSH cadastrado; comandos perigosos exigem confirmação.','parameters':{'type':'object','properties':{'server':{'type':'string'},'command':{'type':'string'}},'required':['server','command']}}},
+    {'type':'function','function':{'name':'local_shell_exec','description':'Executa comando no Termux; comandos perigosos exigem confirmação.','parameters':{'type':'object','properties':{'command':{'type':'string'},'workdir':{'type':'string'}},'required':['command']}}},
+    {'type':'function','function':{'name':'github_repositories','description':'Lista repositórios da conta GitHub conectada.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
+    {'type':'function','function':{'name':'web_search','description':'Pesquisa informações atuais na web.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
+    {'type':'function','function':{'name':'web_open','description':'Abre uma URL.','parameters':{'type':'object','properties':{'url':{'type':'string'}},'required':['url']}}},
+    {'type':'function','function':{'name':'memory_search','description':'Pesquisa memórias locais.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
+    {'type':'function','function':{'name':'memory_save','description':'Salva nota na memória local quando solicitado.','parameters':{'type':'object','properties':{'title':{'type':'string'},'content':{'type':'string'}},'required':['title','content']}}},
+    {'type':'function','function':{'name':'app_knowledge_search','description':'Pesquisa procedimento aprendido para aplicativo.','parameters':{'type':'object','properties':{'package':{'type':'string'},'task':{'type':'string'}},'required':['package','task']}}},
+    {'type':'function','function':{'name':'app_knowledge_save','description':'Salva procedimento verificado.','parameters':{'type':'object','properties':{'package':{'type':'string'},'app_name':{'type':'string'},'task':{'type':'string'},'steps':{'type':'array','items':{'type':'string'}},'verified':{'type':'boolean'}},'required':['package','app_name','task','steps','verified']}}},
+    {'type':'function','function':{'name':'agent_performance_report','description':'Mostra relatório do agente.','parameters':{'type':'object','properties':{},'additionalProperties':false}}}
+  ];
+
+  Future<String> _extractAttachedImageText(List<Map<String, String>> images) async {
+    if (images.isEmpty) return '';
+    final temp = await getTemporaryDirectory();
+    final extracted = <String>[];
+    for (var i = 0; i < images.length; i++) {
+      final raw = images[i]['base64'];
+      if (raw == null || raw.isEmpty) continue;
+      final file = File('\${temp.path}/network-ocr-\${DateTime.now().microsecondsSinceEpoch}-$i.png');
+      final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+      try {
+        await file.writeAsBytes(base64Decode(raw), flush:true);
+        final result = await recognizer.processImage(InputImage.fromFilePath(file.path));
+        if (result.text.trim().isNotEmpty) extracted.add('Imagem \${i + 1}:\n\${result.text.trim()}');
+      } catch (_) {
+      } finally {
+        await recognizer.close();
+        try { if (await file.exists()) await file.delete(); } catch (_) {}
+      }
+    }
+    return extracted.join('\n\n');
+  }
+
+  Future<Map<String, dynamic>> _requestNizyRound(
+    List<Map<String, dynamic>> messages, {
+    required bool allowTools,
     required void Function(String) onTextChunk,
   }) async {
     final client = http.Client();
-    final messages = <Map<String, dynamic>>[
-      {
-        'role': 'system',
-        'content': 'Você é a NIZY, assistente do NETWORK. Responda em português brasileiro, com clareza e objetividade. Não exponha raciocínio interno, tokens especiais ou metadados. Se não souber, diga que não sabe.'
-      },
-      ...history.map((item) => <String, dynamic>{
-        'role': item['role'] == 'assistant' ? 'assistant' : 'user',
-        'content': item['content'] ?? '',
-      }),
-      {'role': 'user', 'content': prompt},
-    ];
     try {
-      onProgress('CONECTANDO À IA LOCAL DA VPS');
       final request = http.Request('POST', Uri.parse(_nizyChatEndpoint))
-        ..headers.addAll({
-          'Content-Type': 'application/json',
-          'Accept': 'text/event-stream',
-        })
+        ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream'})
         ..body = jsonEncode({
-          'model': _nizyModel,
-          'messages': messages,
-          'temperature': 0.2,
-          'max_tokens': 768,
-          'stream': true,
+          'model':_nizyModel,'messages':messages,
+          if (allowTools) 'tools':_nizyTools,
+          if (allowTools) 'tool_choice':'auto',
+          'parallel_tool_calls':false,'temperature':0.25,'max_tokens':1024,'stream':true,
         });
-      final response = await client.send(request).timeout(const Duration(seconds: 20));
+      final response = await client.send(request).timeout(const Duration(seconds:25));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final body = await response.stream.bytesToString();
-        throw HttpException('API NIZY HTTP ${response.statusCode}: ${body.length > 500 ? body.substring(0, 500) : body}');
+        throw HttpException('API NIZY HTTP \${response.statusCode}: \${body.length > 600 ? body.substring(0,600) : body}');
       }
-      onProgress('GERANDO RESPOSTA');
-      final output = StringBuffer();
-      await for (final line in response.stream
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())) {
+      final content = StringBuffer();
+      final toolCalls = <int, Map<String,dynamic>>{};
+      await for (final line in response.stream.transform(utf8.decoder).transform(const LineSplitter())) {
         if (_stopped) break;
         if (!line.startsWith('data:')) continue;
         final payload = line.substring(5).trim();
         if (payload.isEmpty || payload == '[DONE]') continue;
-        dynamic event;
-        try {
-          event = jsonDecode(payload);
-        } catch (_) {
-          continue;
-        }
-        if (event is! Map) continue;
-        final error = event['error'];
-        if (error != null) {
+        dynamic decoded;
+        try { decoded = jsonDecode(payload); } catch (_) { continue; }
+        if (decoded is! Map) continue;
+        if (decoded['error'] != null) {
+          final error = decoded['error'];
           throw StateError(error is Map ? (error['message'] ?? error).toString() : error.toString());
         }
-        final choices = event['choices'];
+        final choices = decoded['choices'];
         if (choices is! List || choices.isEmpty || choices.first is! Map) continue;
         final delta = (choices.first as Map)['delta'];
         if (delta is! Map) continue;
-        // LFM3 pode enviar reasoning_content separado. Só exibimos a resposta final.
-        final content = delta['content'];
-        if (content is String && content.isNotEmpty) {
-          output.write(content);
-          onTextChunk(content);
-        } else if (content is List) {
-          for (final part in content) {
+        final chunk = delta['content'];
+        if (chunk is String && chunk.isNotEmpty) { content.write(chunk); onTextChunk(chunk); }
+        else if (chunk is List) {
+          for (final part in chunk) {
             if (part is Map && part['type'] == 'text' && part['text'] is String) {
-              final chunk = part['text'] as String;
-              output.write(chunk);
-              onTextChunk(chunk);
+              content.write(part['text']); onTextChunk(part['text'] as String);
             }
           }
         }
+        final rawCalls = delta['tool_calls'];
+        if (rawCalls is List) for (final rawCall in rawCalls) {
+          if (rawCall is! Map) continue;
+          final index = (rawCall['index'] as num?)?.toInt() ?? 0;
+          final call = toolCalls.putIfAbsent(index, () => {'id':'','type':'function','function':{'name':'','arguments':''}});
+          if (rawCall['id'] is String) call['id'] = rawCall['id'];
+          final fn = rawCall['function'];
+          if (fn is Map) {
+            final target = call['function'] as Map<String,dynamic>;
+            if (fn['name'] is String) target['name'] = (target['name'] as String) + (fn['name'] as String);
+            if (fn['arguments'] is String) target['arguments'] = (target['arguments'] as String) + (fn['arguments'] as String);
+          }
+        }
       }
-      if (_stopped) return output.toString();
-      final answer = output.toString().trim();
-      if (answer.isEmpty) {
-        throw StateError('A VPS respondeu, mas o LFM3 não entregou texto final. Verifique o limite de geração e o formato de saída do modelo.');
-      }
-      return output.toString();
-    } finally {
-      client.close();
-    }
+      return {'content':content.toString(),'tool_calls':toolCalls.values.toList()};
+    } finally { client.close(); }
   }
 
   Future<String> run({
@@ -960,34 +982,71 @@ class ToolAgentService {
     if (directApp != null) {
       onProgress('Abrindo $directApp diretamente');
       try {
-        final opened = await _executePhoneBatch([
-          {'tool':'open_app','args':{'app':directApp}},
-        ]);
+        final opened = await _executePhoneBatch([{'tool':'open_app','args':{'app':directApp}}]);
         final screen = opened['screen']?.toString() ?? '';
         return opened['success'] == true
-            ? 'Abri $directApp.\\n${screen.length > 1200 ? screen.substring(0,1200) : screen}'
-            : 'Não consegui confirmar a abertura de $directApp: ${jsonEncode(opened)}';
-      } catch (error) {
-        return 'Falha ao abrir $directApp: $error';
-      }
+            ? 'Abri $directApp.\n\${screen.length > 1200 ? screen.substring(0,1200) : screen}'
+            : 'Não consegui confirmar a abertura de $directApp: \${jsonEncode(opened)}';
+      } catch (error) { return 'Falha ao abrir $directApp: $error'; }
     }
-    if (images.isNotEmpty) {
-      onProgress('ANEXOS DE IMAGEM NÃO SUPORTADOS PELO MODELO ATUAL');
+
+    final messages = <Map<String,dynamic>>[
+      {
+        'role':'system',
+        'content':'Você é NIZY, assistente do NETWORK. Responda em português brasileiro, com clareza e objetividade. Não revele raciocínio interno, análise privada, tokens especiais ou metadados. Produza respostas finais completas. Quando o usuário pedir ações no Android, VPS, SSH, GitHub ou web, use ferramentas e confira resultados. Nunca afirme uma ação sem confirmação da ferramenta. Não envie/publice, compre, pague, apague dados, altere segurança ou execute comandos destrutivos sem autorização explícita e confirmação do aplicativo. Para criação de textos, gere diretamente. O modelo não processa imagens visualmente; anexos podem ser lidos por OCR local.'
+      },
+      if (resumeMessages != null) ...resumeMessages.map((m) => Map<String,dynamic>.from(m)),
+      if (resumeMessages == null) ...history.map((item) => <String,dynamic>{'role':item['role'] == 'assistant' ? 'assistant' : 'user','content':item['content'] ?? ''}),
+      if (resumeMessages == null) {'role':'user','content':prompt},
+    ];
+    if (resumeMessages != null && !messages.any((m) => m['role'] == 'user' && m['content']?.toString() == prompt)) {
+      messages.add({'role':'user','content':prompt});
     }
-    final boundedHistory = history.length > 8
-        ? history.sublist(history.length - 8)
-        : history;
+    final imageText = await _extractAttachedImageText(images);
+    if (imageText.isNotEmpty) {
+      final lastUser = messages.lastIndexWhere((m) => m['role'] == 'user');
+      if (lastUser >= 0) messages[lastUser]['content'] = '\${messages[lastUser]['content'] ?? prompt}\n\nTEXTO EXTRAÍDO LOCALMENTE DOS ANEXOS:\n$imageText';
+    } else if (images.isNotEmpty) {
+      onProgress('ANEXOS RECEBIDOS; OCR LOCAL NÃO IDENTIFICOU TEXTO');
+    }
+
+    var accumulated = '';
     try {
-      return await _streamNizyChat(
-        prompt: prompt,
-        history: boundedHistory,
-        onProgress: onProgress,
-        onTextChunk: onTextChunk,
-      );
+      for (var round = 0; round < 6; round++) {
+        if (_stopped) return accumulated;
+        onProgress(round == 0 ? 'CONECTANDO À IA LOCAL DA VPS' : 'PROCESSANDO ETAPA DO AGENTE');
+        final result = await _requestNizyRound(
+          messages,
+          allowTools:accessMode != 'readOnly' || executionMode != 'chat',
+          onTextChunk:(chunk) { accumulated += chunk; onTextChunk(chunk); },
+        );
+        final answer = result['content']?.toString() ?? '';
+        final calls = List<Map<String,dynamic>>.from(result['tool_calls'] as List);
+        if (calls.isEmpty) {
+          if (_stopped) return accumulated;
+          if (answer.trim().isEmpty) throw StateError('A VPS respondeu, mas o LFM3 não entregou texto final.');
+          await _clearCheckpoint();
+          return accumulated.trim().isEmpty ? answer : accumulated;
+        }
+        messages.add({'role':'assistant','content':answer,'tool_calls':calls});
+        for (final call in calls) {
+          if (_stopped) return accumulated;
+          final fn = call['function'] as Map<String,dynamic>;
+          final name = fn['name']?.toString() ?? 'unknown';
+          onToolActivity(name,'running','Executando pela NIZY na infraestrutura local.');
+          final toolResult = await _runToolCall(
+            call,accessMode:accessMode,confirmDangerous:confirmDangerous,
+            onProgress:onProgress,openAppFeature:openAppFeature,
+          );
+          messages.add(toolResult);
+          onToolActivity(name,'success',toolResult['content']?.toString());
+          await _saveCheckpoint(prompt,messages,phase:'tool:$name',inferenceRounds:round+1);
+        }
+      }
+      throw StateError('O agente atingiu o limite de 6 etapas. A tarefa foi preservada para retomada.');
     } catch (error) {
-      if (_stopped) return '';
-      onProgress('FALHA NA CONEXÃO COM A IA DA VPS');
-      throw StateError('Não foi possível obter resposta da NIZY: $error');
+      if (_stopped) return accumulated;
+      onProgress('FALHA NA EXECUÇÃO DA NIZY');
+      rethrow;
     }
   }
-}
