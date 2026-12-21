@@ -128,7 +128,6 @@ class NizyLiveVoiceService {
         _lastVoiceError ??= error.toString();
         // Mantém a resposta textual, mas não oculta falha real de áudio.
         // O erro será propagado ao concluir o turno para aparecer no chat.
-        Zone.current.handleUncaughtError(error, stack);
       }
     });
   }
