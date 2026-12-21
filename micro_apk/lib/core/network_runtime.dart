@@ -923,7 +923,7 @@ class ToolAgentService {
       }
       final content = StringBuffer();
       final toolCalls = <int, Map<String,dynamic>>{};
-      await for (final line in response.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+      await for (final line in response.stream.timeout(const Duration(seconds:90)).transform(utf8.decoder).transform(const LineSplitter())) {
         if (_stopped) break;
         if (!line.startsWith('data:')) continue;
         final payload = line.substring(5).trim();
@@ -1012,7 +1012,7 @@ class ToolAgentService {
 
     var accumulated = '';
     try {
-      for (var round = 0; round < 6; round++) {
+      for (var round = 0; round < 10; round++) {
         if (_stopped) return accumulated;
         onProgress(round == 0 ? 'CONECTANDO À IA LOCAL DA VPS' : 'PROCESSANDO ETAPA DO AGENTE');
         final result = await _requestNizyRound(
@@ -1039,11 +1039,16 @@ class ToolAgentService {
             onProgress:onProgress,openAppFeature:openAppFeature,
           );
           messages.add(toolResult);
-          onToolActivity(name,'success',toolResult['content']?.toString());
+          var toolFailed = false;
+          try {
+            final decodedResult = jsonDecode(toolResult['content']?.toString() ?? 'null');
+            toolFailed = decodedResult is Map && decodedResult['error'] != null;
+          } catch (_) {}
+          onToolActivity(name,toolFailed ? 'error' : 'success',toolResult['content']?.toString());
           await _saveCheckpoint(prompt,messages,phase:'tool:$name',inferenceRounds:round+1);
         }
       }
-      throw StateError('O agente atingiu o limite de 6 etapas. A tarefa foi preservada para retomada.');
+      throw StateError('O agente atingiu o limite de 10 etapas. A tarefa foi preservada para retomada.');
     } catch (error) {
       if (_stopped) return accumulated;
       onProgress('FALHA NA EXECUÇÃO DA NIZY');
