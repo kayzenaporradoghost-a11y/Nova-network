@@ -227,6 +227,52 @@ class MainActivity : FlutterActivity() {
                 override fun onCancel(arguments: Any?) { voiceEventSink = null }
             }
         )
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "micro/nizy_stream_events").setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    NizyRealtimeAudioService.eventSink = events
+                }
+                override fun onCancel(arguments: Any?) {
+                    NizyRealtimeAudioService.eventSink = null
+                }
+            }
+        )
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "micro/nizy_stream").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> {
+                    if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        result.error("MIC_PERMISSION", "Permissão de microfone não concedida.", null)
+                        return@setMethodCallHandler
+                    }
+                    val url = call.argument<String>("url").orEmpty()
+                    val token = call.argument<String>("token").orEmpty()
+                    if (url.isBlank()) {
+                        result.error("ARGUMENT", "URL do servidor WebSocket ausente.", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val intent = Intent(this, NizyRealtimeAudioService::class.java).apply {
+                            action = NizyRealtimeAudioService.ACTION_START
+                            putExtra(NizyRealtimeAudioService.EXTRA_URL, url)
+                            putExtra(NizyRealtimeAudioService.EXTRA_TOKEN, token)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("NIZY_START", e.message ?: "Falha ao iniciar áudio em tempo real.", null)
+                    }
+                }
+                "stop" -> {
+                    try {
+                        startService(Intent(this, NizyRealtimeAudioService::class.java).setAction(NizyRealtimeAudioService.ACTION_STOP))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("NIZY_STOP", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         if (!voiceReceiverRegistered) {
             val filter = IntentFilter(NetworkBubbleService.ACTION_VOICE_TOGGLE)
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(voiceCommandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
