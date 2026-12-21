@@ -101,7 +101,7 @@ class NizyVoiceService : Service() {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
             ).setAudioFormat(AudioFormat.Builder().setSampleRate(24000).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                .setBufferSizeInBytes(maxOf(outputMin, 2400 * 4)).setTransferMode(AudioTrack.MODE_STREAM).build()
+                .setBufferSizeInBytes(maxOf(outputMin, 2400 * 2)).setTransferMode(AudioTrack.MODE_STREAM).build()
             track?.play()
             input.startRecording()
             captureThread = Thread({
