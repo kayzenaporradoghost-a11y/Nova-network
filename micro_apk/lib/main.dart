@@ -654,6 +654,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       if (promptOverride != null) _queuedVoicePrompt = prompt;
       return;
     }
+    // Modo temporário de validação: o texto vai diretamente ao Lua Nova V1.
+    // Nenhuma chamada ao Nemotron/API de conversa é feita neste modo.
+    if (speakResponse) {
+      await _sendLuaNovaOnly(prompt);
+      return;
+    }
     final useLiveVoice = speakResponse && await _nizyVoice.isConfigured;
     if (useLiveVoice) {
       _nizyVoice.beginResponse();
@@ -768,6 +774,45 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       } else if (_voiceConversationMode && mounted && !_listening) {
         Future<void>.microtask(_startVoiceConversationListening);
       }
+    }
+  }
+
+  Future<void> _sendLuaNovaOnly(String prompt) async {
+    if (prompt.trim().isEmpty) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Digite uma frase para o Lua Nova V1 falar.')),
+      );
+      return;
+    }
+    _nizyVoice.beginResponse();
+    setState(() {
+      _messages.add({'role': 'user', 'content': prompt});
+      _messages.add({'role': 'assistant', 'content': 'Transmitindo diretamente ao Lua Nova V1…'});
+      _composer.clear();
+      _attachments.clear();
+      _running = true;
+      _nizyVoiceResponseActive = true;
+      _activity = 'TESTE DIRETO DO LUA NOVA V1';
+    });
+    await _persist();
+    _scrollToEnd();
+    try {
+      await _nizyVoice.speak(prompt);
+      if (mounted && _messages.isNotEmpty) {
+        setState(() => _messages.last['content'] = 'Lua Nova V1 concluiu a reprodução do áudio.');
+      }
+    } catch (error) {
+      if (mounted && _messages.isNotEmpty) {
+        setState(() => _messages.last['content'] = 'Falha no Lua Nova V1: $error');
+      }
+    } finally {
+      _nizyVoiceResponseActive = false;
+      if (mounted) setState(() {
+        _running = false;
+        _activity = 'MODO TESTE LUA NOVA · SEM NEMOTRON';
+      });
+      await _persist();
+      _scrollToEnd();
     }
   }
 
@@ -1178,7 +1223,7 @@ Future<void> _deleteConversation(String id) async {
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           const Text('NIZY', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: .7)),
           const SizedBox(height: 2),
-          Text('CHAT AO VIVO · TEXTO E VOZ', style: TextStyle(fontSize: 8, letterSpacing: .75, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          Text('TESTE DIRETO · LUA NOVA V1 (SEM NEMOTRON)', style: TextStyle(fontSize: 8, letterSpacing: .75, color: Theme.of(context).colorScheme.onSurfaceVariant)),
         ])),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
@@ -1202,9 +1247,9 @@ Future<void> _deleteConversation(String id) async {
     constraints: const BoxConstraints(maxWidth: 560), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('NET work', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 1.8)),
       const SizedBox(height: 18),
-      Text('Como posso ajudar?', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontSize: 27, height: 1.12, fontWeight: FontWeight.w600, letterSpacing: -.8)),
+      Text('Vamos testar a voz Lua Nova V1', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontSize: 27, height: 1.12, fontWeight: FontWeight.w600, letterSpacing: -.8)),
       const SizedBox(height: 12),
-      Text('Descreva o que precisa. O NETWORK pode planejar, executar ferramentas e verificar o resultado.', style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.55, fontSize: 12)),
+      Text('Digite uma frase e envie. O NETWORK vai encaminhar o texto diretamente ao Lua Nova V1 para testar a fala, sem chamar o Nemotron.', style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.55, fontSize: 12)),
       const SizedBox(height: 22),
       Wrap(spacing: 8, runSpacing: 8, children: [
         _promptChip(Icons.code, 'Criar um aplicativo'), _promptChip(Icons.bug_report_outlined, 'Investigar um erro'),
@@ -1321,7 +1366,7 @@ Future<void> _deleteConversation(String id) async {
             style: TextStyle(fontSize: 13, height: 1.5, color: Theme.of(context).colorScheme.onSurface),
             textCapitalization: TextCapitalization.sentences,
             decoration: const InputDecoration(
-              hintText: 'Converse com a NIZY…', border: InputBorder.none, enabledBorder: InputBorder.none,
+              hintText: 'Digite algo para o Lua Nova falar…', border: InputBorder.none, enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none, fillColor: Colors.transparent,
               contentPadding: EdgeInsets.fromLTRB(16, 14, 16, 7),
             )),
