@@ -28,7 +28,7 @@ class NizyRealtimeVoice {
   String? _activeResponseId;
   String? _discardResponseId;
   int _activeGenerationId = -1;
-  bool _cancelPending = false;
+  bool _cancelPending = false, _queuedResponse = false;
   double _noiseFloor = 260;
   int _reconnectAttempt = 0;
   bool _reconnecting = false;
@@ -113,7 +113,11 @@ class NizyRealtimeVoice {
     _turnId++;
     _generationId++;
     _send({'type': 'input_audio_buffer.commit'});
-    _send({'type': 'response.create', 'response': {'output_modalities': ['text', 'audio']}});
+    if (_cancelPending) {
+      _queuedResponse = true;
+    } else {
+      _send({'type': 'response.create', 'response': {'output_modalities': ['text', 'audio']}});
+    }
   }
 
   Future<void> _bargeIn() async {
@@ -124,6 +128,7 @@ class NizyRealtimeVoice {
     _discardResponseId = _activeResponseId;
     _activeResponseId = null;
     _cancelPending = true;
+    _queuedResponse = false;
     _send({'type': 'response.cancel'});
     try { await _methods.invokeMethod('nizy_voice_flush'); } catch (_) {}
     _setState(NizyVoiceState.listening);
@@ -175,6 +180,12 @@ class NizyRealtimeVoice {
         _responseActive = false;
         _activeResponseId = null;
         _activeGenerationId = -1;
+        if (_queuedResponse && !_closed) {
+          _queuedResponse = false;
+          _setState(NizyVoiceState.processing);
+          _send({'type': 'response.create', 'response': {'output_modalities': ['text', 'audio']}});
+          return;
+        }
       } else if (_activeResponseId != null && (doneId == null || doneId == _activeResponseId)) {
         _responseActive = false;
         _activeResponseId = null;
@@ -215,6 +226,7 @@ class NizyRealtimeVoice {
         _activeGenerationId = -1;
         _discardResponseId = null;
         _cancelPending = false;
+        _queuedResponse = false;
         _preRoll.clear();
         _setState(NizyVoiceState.listening);
         _reconnecting = false;
@@ -235,7 +247,7 @@ class NizyRealtimeVoice {
     await _socketSubscription?.cancel();
     try { await _methods.invokeMethod('nizy_voice_stop'); } catch (_) {}
     try { await _socket?.close(WebSocketStatus.normalClosure); } catch (_) {}
-    _socket = null; _capturingUtterance = false; _responseActive = false; _activeResponseId = null; _activeGenerationId = -1; _discardResponseId = null; _cancelPending = false;
+    _socket = null; _capturingUtterance = false; _responseActive = false; _activeResponseId = null; _activeGenerationId = -1; _discardResponseId = null; _cancelPending = false; _queuedResponse = false;
     _setState(NizyVoiceState.idle);
   }
 }
