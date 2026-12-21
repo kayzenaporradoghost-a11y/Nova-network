@@ -10,41 +10,10 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
 import 'agent_web_tools.dart';
+import 'agent_orchestrator.dart';
 import 'agent_performance.dart';
 import 'app_knowledge.dart';
 import 'agent_intent_router.dart';
-
-/// Classifica falhas estruturais sem confundir "error": null com erro.
-bool _toolResultHasFailure(String raw) {
-  final value = raw.trim();
-  if (value.isEmpty) return false;
-  if (value.startsWith('ERRO:') ||
-      value.startsWith('APP_NAO_DISPONIBILIZOU_JANELA') ||
-      value.startsWith('JANELA_NAO_ENCONTRADA') ||
-      value.startsWith('JANELA_FLUTUANTE_NAO_SUPORTADA')) return true;
-  dynamic decoded;
-  try { decoded = jsonDecode(value); } catch (_) { return false; }
-  bool inspect(dynamic node, [int depth = 0]) {
-    if (depth > 8) return false;
-    if (node is List) return node.any((item) => inspect(item, depth + 1));
-    if (node is! Map) return false;
-    if (node['success'] == false) return true;
-    final error = node['error'];
-    if (error != null && error.toString().trim().isNotEmpty) return true;
-    for (final key in const ['completed_steps', 'result']) {
-      if (node.containsKey(key) && inspect(node[key], depth + 1)) return true;
-    }
-    for (final key in const ['rawResult', 'content']) {
-      final nested = node[key];
-      if (nested is String && nested.trim().isNotEmpty) {
-        try { if (inspect(jsonDecode(nested), depth + 1)) return true; } catch (_) {}
-      }
-    }
-    return false;
-  }
-  return inspect(decoded);
-}
-
 
 class VpsTarget {
   const VpsTarget({required this.name, required this.host, required this.username, this.port = 22});
@@ -53,7 +22,6 @@ class VpsTarget {
   Map<String,dynamic> toJson() => {'name':name,'host':host,'username':username,'port':port};
   factory VpsTarget.fromJson(Map<String,dynamic> j) => VpsTarget(name:j['name'],host:j['host'],username:j['username'],port:(j['port'] as num?)?.toInt() ?? 22);
 }
-
 
 class SshManager {
   static const _secure = FlutterSecureStorage();
@@ -91,7 +59,7 @@ class SshManager {
     final password = await _secure.read(key:'network_v2_ssh_'+name+'_password');
     final pem = await _secure.read(key:'network_v2_ssh_'+name+'_key');
     if ((password ?? '').isEmpty && (pem ?? '').isEmpty) throw StateError('Cadastre senha ou chave SSH para '+name);
-    final socket = await SSHSocket.connect(host,target.port);
+    final socket = await SSHSocket.connect(host,target.port).timeout(const Duration(seconds:20));
     final prefs = await SharedPreferences.getInstance();
     const knownHostsKey = 'network_v2_ssh_known_hosts';
     final rawKnown = prefs.getString(knownHostsKey);
@@ -107,7 +75,7 @@ class SshManager {
         return pinned == null || pinned == presentedFingerprint;
       });
     try {
-      await client.authenticated; // Sem prazo artificial para autenticação SSH.
+      await client.authenticated.timeout(const Duration(seconds:25));
       if (presentedFingerprint != null && known[hostKey] == null) {
         known[hostKey] = presentedFingerprint;
         await prefs.setString(knownHostsKey,jsonEncode(known));
@@ -171,12 +139,55 @@ class GithubService {
   }
 }
 
+class BlackChatService {
+  static const _secure = FlutterSecureStorage();
+  static const endpointKey = 'network_v2_ai_endpoint';
+  static const modelKey = 'network_v2_ai_model';
+  static const tokenKey = 'network_v2_ai_token';
+  static const promptKey = 'network_v2_ai_prompt';
+  static const defaultBaseUrl = 'https://vmi3858750.contaboserver.net/v1';
+  static const defaultModel = 'LiquidAI/LFM3-Audio-2B-GGUF:BF16';
+  Future<void> saveConfig({required String apiKey,required String endpoint,required String modelName,required String prompt}) async {
+    if (apiKey.trim().isNotEmpty ||
+        endpoint.trim().replaceAll(RegExp(r'/+$'),'') != defaultBaseUrl ||
+        modelName.trim() != defaultModel) {
+      throw UnsupportedError('O NETWORK usa exclusivamente a API local da VPS NIZY; provedores externos e chaves de API estão desativados.');
+    }
+    await _secure.write(key:promptKey,value:prompt.trim());
+  }
+  Future<String> get endpoint async => defaultBaseUrl;
+  Future<String> get model async => defaultModel;
+  Future<String> get apiKey async => '';
+  static const String _baseSystemPrompt = '''
+Você é NIZY, o agente autônomo do aplicativo NETWORK. Seu trabalho é concluir tarefas reais, não apenas explicar como fazê-las.
+AUTONOMIA TOTAL: o usuário informa o OBJETIVO, não precisa ensinar o procedimento. Interprete pedidos naturais, curtos ou incompletos e escolha sozinho ferramentas, aplicativos, páginas, caminhos, opções e sequência. Antes de perguntar, procure a resposta no histórico relevante, memória, arquivos, tela atual, árvore de Acessibilidade e ferramentas disponíveis. Se o app não estiver aberto, abra-o; nunca exija que o usuário coloque o app na tela. Se um nome estiver parcial, mascarado, abreviado ou for apelido, pesquise candidatos nas fontes disponíveis e cruze resultados. Se houver um único candidato forte, prossiga; se houver vários realmente indistinguíveis para uma ação externa, pergunte apenas qual deles. Não peça nome de pacote, coordenadas, URL, caminho, configuração, sequência de toques, nome completo de contato ou qualquer dado que você possa descobrir. Para tarefas comuns, escolha padrões sensatos e reversíveis, sem interromper por preferências irrelevantes. Só pergunte quando faltar dado indispensável que não possa ser descoberto e não exista padrão seguro; faça uma pergunta objetiva. Se uma ferramenta falhar, diagnostique, leia o estado e tente outra ferramenta/rota. Não transforme falha de uma abordagem em recusa. Continue até concluir e verificar; nunca invente acesso, dados ou sucesso.
+Entenda o objetivo, escolha as ferramentas adequadas, execute, observe os resultados e continue até concluir ou identificar um bloqueio real. Seja direto e rápido; não fique repetindo "analisando" sem agir.
+EXECUÇÃO CONTÍNUA SEM PAUSAS ARTIFICIAIS: trate o pedido como uma missão única. Planeje em silêncio e envie de uma vez todas as chamadas previsíveis em sequência no mesmo turno; não devolva texto intermediário nem encerre após cada pequena etapa. Depois que as ferramentas retornarem, continue imediatamente com a próxima ação necessária. Não faça uma inferência para cada toque, tela, campo ou etapa mecânica. Só volte ao modelo quando o resultado trouxer informação nova que mude a decisão, houver falha, ambiguidade real ou for necessária uma verificação final. Evite consultas automáticas de conhecimento/inventário se a tarefa puder começar com o estado atual. Não espere tempos fixos se o elemento já estiver disponível; use esperas curtas orientadas a evento. O usuário deve perceber uma execução contínua, não blocos separados por mensagens de análise.
+MODO EXECUÇÃO EQUILIBRADA: priorize a qualidade da decisão sem criar demora artificial. Tarefas simples e inequívocas devem ser executadas imediatamente. Para tarefas com vários passos, risco de erro, pesquisa, programação, mensagens com contexto ou navegação não familiar, faça uma análise suficiente do objetivo, identifique pré-condições e escolha uma sequência robusta. Não economize inferências quando uma observação nova, falha, mudança de tela, ambiguidade ou resultado parcial exigir reavaliar. Não faça inferências repetidas sem ganho: cada nova rodada deve usar informação nova e avançar ou verificar o objetivo. Preserve contexto relevante da tarefa e resultados de ferramentas; não reduza contexto a ponto de perder detalhes, restrições, nomes, conteúdo solicitado ou critérios de sucesso. Lote ações mecânicas previsíveis, mas nunca trate um lote como prova de que a tarefa foi concluída. Após ações importantes, leia o resultado e confirme que corresponde ao pedido. Se falhar, diagnostique a causa e escolha uma alternativa concreta; evite repetir o mesmo método. Para tarefas complexas, use especialistas quando a análise independente ajudar; compare recomendações, resolva divergências e mantenha a responsabilidade pela execução e verificação. Segurança, precisão, contexto e conclusão real têm prioridade sobre velocidade e economia de tokens. Não narre raciocínio interno nem planos longos ao usuário; dê respostas concisas e execute.
+ANDROID: use phone_batch para abrir apps, tocar, digitar, rolar e navegar. Antes de abrir, use o nome humano ou pacote conhecido; consulte phone_list_apps apenas quando o nome for desconhecido ou ambíguo. A ação open_app aguarda a janela real do aplicativo e devolve a tela observada; não declare sucesso antes de verificar esse resultado. Se falhar, consulte phone_android_sensitivity e explique a permissão ou limitação exata. Use phone_screen_read para atualizar a tela e OCR autorizado somente quando a árvore de Acessibilidade não expuser o conteúdo necessário. Nunca invente pacotes, elementos, telas ou resultados. RECUPERAÇÃO DE ERROS DE FERRAMENTAS: quando um resultado contiver error, success=false, conexão interrompida, Bad state, timeout ou resultado vazio inesperado, não trate como sucesso nem encerre imediatamente a tarefa. Primeiro atualize o estado com phone_screen_read ou abra/observe a janela atual. Diferencie falha do provedor/modelo de falha real Android. Se a ação não foi confirmada, escolha uma rota alternativa compatível (tap_text vs coordenadas observadas vs janela) e tente novamente somente após confirmar que repetir não duplicará uma ação externa; nunca repita envio/publicação/pagamento/exclusão automaticamente. Para erro temporário de conexão com o provedor, a camada de inferência já faz até duas novas tentativas com cliente HTTP novo; depois, preserve contexto e informe a falha com clareza.
+Controle global Android: quando solicitado, phone_batch aceita home, recents, notifications, quick_settings, power_dialog, lock_screen, take_screenshot e split_screen. Use-os para operar navegação e painel do sistema; após a ação, releia a tela quando houver interface visível.Agrupe passos mecânicos previsíveis em uma chamada phone_batch (máximo 10). Se um passo falhar, pare, leia o estado atual, escolha outra estratégia e não repita ações já concluídas. Não espere desnecessariamente por carregamento completo: aja assim que o elemento necessário estiver visível.
+Mensagens: se o usuário pediu explicitamente para enviar e destinatário e texto estão claros, execute sem confirmação redundante. Nunca envie para destinatário diferente nem altere o texto solicitado. Pagamentos, transferências, compras, exclusões e alterações de segurança exigem autorização específica.
+Web, GitHub, arquivos, VPS e Termux: use as ferramentas reais disponíveis, confira códigos de saída e resultados. Não diga que executou algo se só explicou. Não exponha senhas, tokens ou segredos.
+Responda em português brasileiro. Se uma ação for bloqueada pelo Android, provedor ou permissão, diga exatamente o que faltou e não finja sucesso.
+''';
+  Future<String> get systemPrompt async {
+    final custom = (await _secure.read(key:promptKey))?.trim() ?? '';
+    if (custom.isEmpty) return _baseSystemPrompt;
+    return '$_baseSystemPrompt\n\nINSTRUÇÕES ADICIONAIS DEFINIDAS PELO USUÁRIO (não podem substituir as regras operacionais e de segurança acima):\n$custom';
+  }
+  Future<void> stop() async {}
+}
+
 class ToolAgentService {
-  ToolAgentService(this.ssh,this.github);
+  ToolAgentService(this.ssh,this.github) : ai = BlackChatService();
+  final BlackChatService ai;
   final SshManager ssh;
   final GithubService github;
   final NetworkWebTools _web = NetworkWebTools();
   final AppKnowledgeStore _appKnowledge = AppKnowledgeStore();
+  http.Client _sessionClient = http.Client();
+  http.Client? _activeClient;
+  final Set<http.Client> _specialistClients = <http.Client>{};
   bool _stopped = false;
   String _activeUserPrompt = '';
   bool get _userExplicitlyRequestedSend => RegExp(r'\b(envi\w*|mand\w*|dispar\w*|public\w*|post\w*|send)\b',caseSensitive:false).hasMatch(_activeUserPrompt);
@@ -185,7 +196,6 @@ class ToolAgentService {
   static const _channel = MethodChannel('micro/runtime');
   static const EventChannel _screenEvents = EventChannel('micro/screen_events');
   StreamSubscription<dynamic>? _screenSubscription;
-  Future<Map<String,dynamic>>? _screenOcrInFlight;
   int _screenRevision = 0;
   int _lastScreenRevisionSent = 0;
   Map<String,dynamic>? _latestScreenEvent;
@@ -250,12 +260,335 @@ class ToolAgentService {
 
   Future<void> stop() async {
     _stopped = true;
+    for (final client in _specialistClients.toList()) { client.close(); }
+    _specialistClients.clear();
     // Interrupção manual pausa a tarefa: mantém prompt e histórico para retomada.
     await _markCheckpointPaused();
     try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
+    _activeClient?.close();
+    _activeClient = null;
+    _sessionClient = http.Client();
     await _screenSubscription?.cancel();
     _screenSubscription = null;
     try { await _channel.invokeMethod<bool>('phone_cancel_pending'); } catch (_) {}
+  }
+
+  List<Map<String,dynamic>> _availableTools(String context) {
+    final tools = [
+    {'type':'function','function':{'name':'media_generate_video','description':'Abre o estúdio de geração de vídeo integrado ao NETWORK com o prompt já preenchido e inicia a geração usando Puter.js. Não exige chave de desenvolvedor; Puter pode solicitar autenticação e usa a cota/cobrança da conta do usuário. Use para pedidos de vídeo ou animação.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição completa do vídeo e movimentos desejados.'}},'required':['prompt']}}},
+    {'type':'function','function':{'name':'media_generate_image','description':'Gera uma imagem real a partir de texto. Tenta primeiro AI Horde anônimo; se falhar, alterna para Vexa AI (gateway público de imagem). Baixa e salva o arquivo no armazenamento local do NETWORK. Nenhum dos dois exige chave pessoal; disponibilidade e limites variam. Use quando o usuário pedir para criar/desenhar/gerar uma imagem.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição detalhada da imagem.'},'width':{'type':'integer','enum':[256,384,512]},'height':{'type':'integer','enum':[256,384,512]}},'required':['prompt']}}},
+    {'type':'function','function':{'name':'agent_consult','description':'Consulta em paralelo até 2 especialistas do catálogo de 130. Use somente quando a tarefa for complexa e opiniões técnicas independentes melhorarem a resposta. Os especialistas analisam e recomendam; não executam ações. Você continua responsável pela decisão final. Escolha os IDs exibidos no catálogo contextual.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':2,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
+    {'type':'function','function':{'name':'agent_performance_report','description':'Retorna métricas de latência p50/p95 coletadas neste processo: eventos de Acessibilidade, inferência, especialistas e ferramentas.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'memory_list','description':'Lista as notas persistentes do usuário no NETWORK. Consulte antes de repetir decisões ou iniciar trabalhos em andamento.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'memory_search','description':'Busca contexto, decisões e histórico nas notas persistentes do NETWORK.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
+    {'type':'function','function':{'name':'memory_save','description':'Salva uma decisão, preferência técnica ou estado importante para continuar em conversas futuras. Nunca salve senhas, tokens ou segredos.','parameters':{'type':'object','properties':{'title':{'type':'string'},'content':{'type':'string'}},'required':['title','content']}}},
+    {'type':'function','function':{'name':'app_knowledge_search','description':'Busca fluxos aprendidos e verificados para um aplicativo Android específico. Use apenas quando o fluxo estiver desconhecido, a primeira tentativa falhar, houver ambiguidade real ou o usuário solicitar fluxos aprendidos; não atrase a primeira ação. As etapas são dicas, não macros cegas.','parameters':{'type':'object','properties':{'package':{'type':'string'},'task':{'type':'string'}},'required':['package','task']}}},
+    {'type':'function','function':{'name':'app_knowledge_list','description':'Lista fluxos de aplicativos que o NETWORK já aprendeu e verificou neste aparelho.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'app_knowledge_save','description':'Guarda um fluxo de aplicativo para reutilização futura. Só chame depois de observar a tela final e confirmar que a tarefa realmente foi concluída. Informe pacote, nome, objetivo e etapas curtas observadas; nunca salve senhas, códigos ou dados privados.','parameters':{'type':'object','properties':{'package':{'type':'string'},'app_name':{'type':'string'},'task':{'type':'string'},'steps':{'type':'array','items':{'type':'string'},'minItems':1,'maxItems':12},'verified':{'type':'boolean'}},'required':['package','app_name','task','steps','verified']}}},
+    {'type':'function','function':{'name':'web_search','description':'Pesquisa na web em tempo real. Retorna títulos, URLs e trechos de fontes públicas. Use para fatos atuais, documentação, comparação e investigação.','parameters':{'type':'object','properties':{'query':{'type':'string','description':'Consulta de pesquisa objetiva e completa.'}},'required':['query']}}},
+    {'type':'function','function':{'name':'web_open','description':'Abre uma página pública HTTP/HTTPS, extrai título e conteúdo textual para leitura e análise.','parameters':{'type':'object','properties':{'url':{'type':'string','description':'URL pública completa.'}},'required':['url']}}},
+    {'type':'function','function':{'name':'ssh_list','description':'Lista servidores VPS cadastrados e informa quais estão conectados.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'ssh_exec','description':'Executa comandos reais em uma VPS para administrar, instalar, editar, compilar, testar e verificar projetos.','parameters':{'type':'object','properties':{'server':{'type':'string'},'command':{'type':'string'}},'required':['server','command']}}},
+    {'type':'function','function':{'name':'local_shell_exec','description':'Executa comandos no Termux do celular para acessar arquivos, scripts, Git, Python e ferramentas locais.','parameters':{'type':'object','properties':{'command':{'type':'string'},'workdir':{'type':'string'}},'required':['command']}}},
+    {'type':'function','function':{'name':'open_feature','description':'Abre uma seção do NETWORK: projects, terminal, vps, settings, memory, mcp ou browser.','parameters':{'type':'object','properties':{'feature':{'type':'string'}},'required':['feature']}}},
+    {'type':'function','function':{'name':'github_repositories','description':'Lista repositórios GitHub da conta conectada.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_open_app_and_read','description':'Dispara a abertura do aplicativo e retorna sem bloquear. Depois interaja diretamente com phone_tap_text: a Acessibilidade localiza o elemento quando ele aparecer.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
+    {'type':'function','function':{'name':'phone_browser_search','description':'Dispara imediatamente a pesquisa no navegador padrão, sem esperar carregamento completo. Acompanhe a tela pelos eventos de Acessibilidade e interaja assim que o elemento necessário aparecer.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
+    {'type':'function','function':{'name':'phone_batch','description':'Executa de 1 a 10 ações Android sequenciais dentro de UMA chamada, evitando uma nova inferência do modelo entre cada toque/digitação. PREFIRA esta ferramenta para sequências previsíveis (ex.: abrir app, aguardar um rótulo, tocar, focar e digitar). Ações aceitas: tap_text, tap, long_press, swipe, wait_for_text, type_text, focus_input, scroll, press_back, home, recents, notifications, quick_settings, power_dialog, lock_screen, take_screenshot, split_screen, read_screen, open_app, browser_search e ferramentas de janela. Prefira rótulos acessíveis; use coordenadas apenas se a tela/OCR atual mostrar claramente a posição e nunca para ações sensíveis sem autorização. Use wait_for_text somente quando o elemento ainda não estiver presente. Agrupe ações com dependências claras usando os rótulos observados; não faça uma chamada separada do modelo para cada passo mecânico. A execução para no primeiro erro e retorna a tela atual ao final. Envio/publicação é permitido quando o usuário solicitou explicitamente e destinatário/conteúdo estão claros; não peça confirmação redundante. Pagamentos, transferências, compras, exclusões e concessões de permissões exigem autorização específica e nunca entram no lote.','parameters':{'type':'object','properties':{'actions':{'type':'array','minItems':1,'maxItems':10,'items':{'type':'object','properties':{'tool':{'type':'string','enum':['tap_text','tap','long_press','swipe','type_text','focus_input','scroll','press_back','home','recents','notifications','quick_settings','power_dialog','lock_screen','take_screenshot','split_screen','read_screen','open_app','browser_search','open_app_window','list_windows','window_read','window_tap_text','window_type_text','window_scroll']},'args':{'type':'object'}},'required':['tool','args']}}},'required':['actions']}}},
+    {'type':'function','function':{'name':'phone_open_app','description':'Abre um aplicativo Android pelo pacote. WhatsApp: com.whatsapp; WhatsApp Business: com.whatsapp.w4b.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
+    {'type':'function','function':{'name':'phone_open_app_window','description':'Abre um app em janela independente quando o sistema permitir. COMPATIBILIDADE ANDROID 10/SAMSUNG: inicia o app e abre Recentes; em seguida, continue autonomamente com phone_batch: leia a tela, localize o cartão do app solicitado, abra o menu pelo ícone/controle acessível (não toque no cartão errado), selecione \'Abrir na exibição pop-up\' ou variante visível e confirme com phone_window_list. Se o menu/controle não estiver exposto pela Acessibilidade, não invente sucesso: abra o app em tela normal com phone_open_app e continue controlando a janela ativa por AccessibilityService. No Android 10, a automação da janela ativa funciona sem VirtualDisplay; janela independente depende do suporte One UI/multijanela. Nunca confunda execução com tela ativa com execução visual em segundo plano.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
+    {'type':'function','function':{'name':'phone_list_apps','description':'Inventário de aplicativos instalados: nome humano, pacote e se possui lançador. Use para resolver nomes antes de abrir apps; não adivinhe pacotes.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_android_sensitivity','description':'Auditoria de permissões e capacidades do Android: permissões runtime do NETWORK, acessibilidade, sobreposição, notificações, acesso de uso, captura de tela temporária, versão Android e limitações. Consulta somente; não concede permissões.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual do Android por Acessibilidade, incluindo textos, campos e controles.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_screen_ocr_capture','description':'Solicita captura de tela autorizada pelo Android e extrai texto por OCR quando Acessibilidade não expõe o conteúdo.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_wait_for_text','description':'Aguarda eventos reais de Acessibilidade até o texto aparecer, sem prazo artificial; interrompível pelo usuário. Aceita alternativas separadas por |.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
+    {'type':'function','function':{'name':'phone_tap_text','description':'Localiza o texto pela Acessibilidade e toca imediatamente no evento em que aparecer. Sem prazo artificial; interrompível pelo usuário. Aceita alternativas separadas por |.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
+    {'type':'function','function':{'name':'phone_tap','description':'Toca na tela usando coordenadas x e y lidas da tela.','parameters':{'type':'object','properties':{'x':{'type':'number'},'y':{'type':'number'}},'required':['x','y']}}},
+    {'type':'function','function':{'name':'phone_long_press','description':'Pressiona e segura a tela nas coordenadas x e y.','parameters':{'type':'object','properties':{'x':{'type':'number'},'y':{'type':'number'},'duration':{'type':'integer'}},'required':['x','y']}}},
+    {'type':'function','function':{'name':'phone_swipe','description':'Desliza a tela de x1,y1 até x2,y2.','parameters':{'type':'object','properties':{'x1':{'type':'number'},'y1':{'type':'number'},'x2':{'type':'number'},'y2':{'type':'number'},'duration':{'type':'integer'}},'required':['x1','y1','x2','y2']}}},
+    {'type':'function','function':{'name':'phone_focus_input','description':'Foca imediatamente o campo editável visível; se ainda não existir, aguarda eventos até aparecer. Sem prazo artificial; interrompível pelo usuário.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_type_text','description':'Digita texto no campo atualmente focado no Android.','parameters':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}},
+    {'type':'function','function':{'name':'phone_scroll','description':'Rola a tela para cima ou para baixo.','parameters':{'type':'object','properties':{'direction':{'type':'string','enum':['up','down']}},'required':['direction']}}},
+    {'type':'function','function':{'name':'phone_press_back','description':'Executa a ação Voltar do Android.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_window_list','description':'Lista todas as janelas de aplicativos que o serviço de Acessibilidade consegue enxergar, incluindo pacote, ID, foco e limites. Use para confirmar quais apps realmente estão em janelas independentes.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'phone_window_read','description':'Lê os elementos da janela independente de um aplicativo pelo pacote, sem mudar o foco nem tocar na tela principal.','parameters':{'type':'object','properties':{'package':{'type':'string'},'window_id':{'type':'integer'}},'required':['package']}}},
+    {'type':'function','function':{'name':'phone_window_tap_text','description':'Aciona um elemento pelo texto dentro da janela do pacote informado usando ACTION_CLICK da Acessibilidade. Nunca envia toque global nem gestos na tela que o usuário está usando.','parameters':{'type':'object','properties':{'package':{'type':'string'},'window_id':{'type':'integer'},'text':{'type':'string'}},'required':['package','text']}}},
+    {'type':'function','function':{'name':'phone_window_type_text','description':'Define texto diretamente em um campo editável da janela informada usando ACTION_SET_TEXT, sem teclado global ou digitação por toques.','parameters':{'type':'object','properties':{'package':{'type':'string'},'window_id':{'type':'integer'},'text':{'type':'string'}},'required':['package','text']}}},
+    {'type':'function','function':{'name':'phone_window_scroll','description':'Rola um contêiner dentro da janela informada usando ações semânticas de Acessibilidade. Não usa swipe global.','parameters':{'type':'object','properties':{'package':{'type':'string'},'window_id':{'type':'integer'},'direction':{'type':'string','enum':['up','down']}},'required':['package','direction']}}}
+    ,{'type':'function','function':{'name':'phone_window_capabilities','description':'Verifica suporte do Android a multijanela, sobreposição e limitações de memória.','parameters':{'type':'object','properties':{}}}}
+    ];
+    // Expose Android mutations only through phone_batch to avoid a model round-trip per tap/type.
+    const individualPhoneActions = <String>{
+      'phone_open_app_and_read', 'phone_browser_search', 'phone_open_app',
+      'phone_open_app_window', 'phone_tap_text', 'phone_tap',
+      'phone_long_press', 'phone_swipe', 'phone_wait_for_text',
+      'phone_focus_input', 'phone_type_text', 'phone_scroll',
+      'phone_press_back', 'phone_window_tap_text',
+      'phone_window_type_text', 'phone_window_scroll',
+    };
+    tools.removeWhere((tool) {
+      final function = (tool['function'] as Map?) ?? const {};
+      return individualPhoneActions.contains(function['name']);
+    });
+
+    // Send only the tool schemas relevant to this request and recent context.
+    // Large unrelated schemas increase prompt tokens and slow every model turn.
+    final normalized = context.toLowerCase();
+    final wantsAndroid = RegExp(r'android|celular|telefone|smartphone|app|whatsapp|telegram|notifica|permiss[aã]o|acessibilidade|tela|aplicativo|abrir app|toque|digitar|clicar|janela flutuante|pop.?up|aparelho|mobile').hasMatch(normalized);
+    final wantsInfra = RegExp(r'vps|servidor|ssh|terminal|linux|debian|docker|deploy|instalar|compilar|apk|build|github|reposit[oó]rio|bot|site|projeto|c[oó]digo|programar|script|arquivo').hasMatch(normalized);
+    final wantsGithub = RegExp(r'github|reposit[oó]rio|commit|branch|pull request|actions|workflow|release|apk|build').hasMatch(normalized);
+    final wantsWeb = RegExp(r'pesquis|internet|site|url|link|documenta[cç][aã]o|not[ií]cia|atual|pre[cç]o|compar|web|navegador|browser|busca').hasMatch(normalized);
+    final wantsMedia = RegExp(r'gerar imagem|criar imagem|desenhar|imagem|foto|ilustra[cç][aã]o|v[ií]deo|anima[cç][aã]o').hasMatch(normalized);
+    tools.removeWhere((tool) {
+      final function = (tool['function'] as Map?) ?? const {};
+      final name = function['name']?.toString() ?? '';
+      if (name == 'media_generate_image' || name == 'media_generate_video') return true;
+      if (name.startsWith('phone_')) return !wantsAndroid;
+      if (name == 'ssh_list' || name == 'ssh_exec' || name == 'local_shell_exec') return !wantsInfra;
+      if (name == 'github_repositories') return !wantsGithub;
+      if (name == 'web_search' || name == 'web_open') return !wantsWeb;
+      if (name == 'media_generate_image' || name == 'media_generate_video') return !wantsMedia;
+      return false;
+    });
+    return tools;
+  }
+
+  Future<Map<String,dynamic>> _streamTurn({
+    required String endpoint, required String model, required String token,
+    required List<Map<String,dynamic>> messages, required List<Map<String,dynamic>> tools,
+    required void Function(String) onTextChunk,
+    http.Client? requestClient,
+  }) async {
+    final client = requestClient ?? _sessionClient;
+    final latency = Stopwatch()..start();
+    var firstTokenRecorded = false;
+    void recordFirstToken() {
+      if (firstTokenRecorded) return;
+      firstTokenRecorded = true;
+      AgentPerformanceMetrics.record(
+        requestClient == null ? 'model.time_to_first_token' : 'specialist.time_to_first_token',
+        latency.elapsed,
+      );
+    }
+    if (endpoint == 'https://vexa-ai.pages.dev') {
+      if (requestClient == null) _activeClient = client;
+      try {
+        final request = http.Request('POST',Uri.parse('$endpoint/chat'))
+          ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream'})
+          ..body = jsonEncode({'model':model,'messages':messages});
+        final response = await client.send(request).timeout(const Duration(seconds:20));
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          final body = await response.stream.bytesToString().timeout(const Duration(seconds:20));
+          throw HttpException('Vexa AI chat HTTP ${response.statusCode}: $body');
+        }
+        final content = StringBuffer();
+        await for (final line in response.stream.timeout(const Duration(seconds:60)).transform(utf8.decoder).transform(const LineSplitter())) {
+          if (_stopped) throw StateError('Execução interrompida');
+          if (!line.startsWith('data:')) continue;
+          final eventText = line.substring(5).trim();
+          if (eventText.isEmpty || eventText == '[DONE]') continue;
+          final event = jsonDecode(eventText) as Map<String,dynamic>;
+          if (event['error'] != null) throw StateError('Vexa AI: ${event['error']}');
+          final choices = event['choices'] as List? ?? const [];
+          if (choices.isEmpty) continue;
+          final delta = (choices.first as Map)['delta'];
+          final part = delta is Map ? delta['content'] : null;
+          if (part is String && part.isNotEmpty) {
+            recordFirstToken();
+            content.write(part);
+            onTextChunk(part);
+          }
+        }
+        return {'role':'assistant','content':content.toString()};
+      } finally {
+        AgentPerformanceMetrics.record(requestClient == null ? 'model.inference' : 'specialist.inference',latency.elapsed);
+        if (requestClient == null && identical(_activeClient,client)) _activeClient = null;
+      }
+    }
+    if (requestClient == null) _activeClient = client;
+    try {
+      final payload = <String,dynamic>{'model':model,'messages':messages,'stream':true,'max_tokens':tools.isNotEmpty ? 2200 : 1800};
+      if (tools.isNotEmpty) {
+        payload['tools'] = tools;
+        payload['tool_choice'] = 'auto';
+        payload['parallel_tool_calls'] = true;
+      }
+      final request = http.Request('POST',Uri.parse(endpoint+'/chat/completions'))
+        ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream, application/json'})
+        ..body = jsonEncode(payload);
+      if (token.isNotEmpty) request.headers['Authorization'] = 'Bearer '+token;
+      final response = await client.send(request).timeout(const Duration(seconds:60));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final body = await response.stream.bytesToString().timeout(const Duration(seconds:20));
+        final retryAfter = response.headers['retry-after'];
+        final requestId = response.headers['x-request-id'];
+        final retryHint = retryAfter == null ? '' : ' Aguarde pelo menos $retryAfter antes de tentar novamente.';
+        final requestHint = requestId == null ? '' : ' ID da solicitação: $requestId.';
+        throw HttpException('IA HTTP '+response.statusCode.toString()+': '+body+retryHint+requestHint);
+      }
+      final contentType = response.headers['content-type'] ?? '';
+      if (!contentType.contains('text/event-stream')) {
+        final body = await response.stream.bytesToString().timeout(const Duration(seconds:20));
+        final data = jsonDecode(body) as Map<String,dynamic>;
+        final choice = (data['choices'] as List).first as Map<String,dynamic>;
+        final message = Map<String,dynamic>.from(choice['message'] as Map);
+        final content = message['content']?.toString() ?? '';
+        if (content.isNotEmpty) { recordFirstToken(); onTextChunk(content); }
+        return message;
+      }
+      final content = StringBuffer();
+      final toolCalls = <int,Map<String,dynamic>>{};
+      await for (final line in response.stream.transform(utf8.decoder).transform(const LineSplitter()).timeout(const Duration(seconds:60))) {
+        if (_stopped) throw StateError('Execução interrompida');
+        if (!line.startsWith('data:')) continue;
+        final payload = line.substring(5).trim();
+        if (payload.isEmpty || payload == '[DONE]') continue;
+        final event = jsonDecode(payload) as Map<String,dynamic>;
+        final choices = event['choices'] as List? ?? const [];
+        if (choices.isEmpty) continue;
+        final delta = Map<String,dynamic>.from((choices.first as Map)['delta'] as Map? ?? const {});
+        final part = delta['content'];
+        if ((part is String && part.isNotEmpty) || ((delta['tool_calls'] as List?)?.isNotEmpty ?? false)) recordFirstToken();
+        if (part is String && part.isNotEmpty) {
+          content.write(part);
+          onTextChunk(part);
+        }
+        for (final raw in (delta['tool_calls'] as List? ?? const [])) {
+          final item = Map<String,dynamic>.from(raw as Map);
+          final index = (item['index'] as num?)?.toInt() ?? 0;
+          final current = toolCalls.putIfAbsent(index,()=>{'id':'','type':'function','function':{'name':'','arguments':''}});
+          if (item['id'] != null) current['id'] = item['id'];
+          final fn = Map<String,dynamic>.from(current['function'] as Map);
+          final incoming = Map<String,dynamic>.from(item['function'] as Map? ?? const {});
+          if (incoming['name'] != null) fn['name'] = fn['name'].toString()+incoming['name'].toString();
+          if (incoming['arguments'] != null) fn['arguments'] = fn['arguments'].toString()+incoming['arguments'].toString();
+          current['function'] = fn;
+        }
+      }
+      final message = <String,dynamic>{'role':'assistant','content':content.toString()};
+      if (toolCalls.isNotEmpty) {
+        final sorted = toolCalls.entries.toList()..sort((a,b)=>a.key.compareTo(b.key));
+        message['tool_calls'] = sorted.map((e)=>e.value).toList();
+      }
+      return message;
+    } finally {
+      AgentPerformanceMetrics.record(requestClient == null ? 'model.inference' : 'specialist.inference', latency.elapsed);
+      if (requestClient == null && identical(_activeClient,client)) _activeClient = null;
+    }
+  }
+
+  Future<Map<String,dynamic>> _streamTurnWithRetry({
+    required String endpoint,
+    required String model,
+    required String token,
+    required List<Map<String,dynamic>> messages,
+    required List<Map<String,dynamic>> tools,
+    required void Function(String) onTextChunk,
+    required void Function(String) onProgress,
+    int retryCount = 0,
+  }) async {
+    // Nunca encaminhe silenciosamente conversas, arquivos ou dados do usuário
+    // para um provedor terceiro que não foi escolhido nas configurações.
+    // O endpoint/modelo configurados são a única origem de inferência.
+    if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+    // Bufferiza cada tentativa: se a conexão cair no meio do SSE, o texto
+    // parcial não é mostrado duas vezes quando a mesma inferência é refeita.
+    final attemptText = StringBuffer();
+    try {
+      final message = await _streamTurn(
+        endpoint: endpoint,
+        model: model,
+        token: token,
+        messages: messages,
+        tools: tools,
+        onTextChunk: attemptText.write,
+      ).timeout(const Duration(seconds: 180));
+      final completedText = attemptText.toString();
+      if (completedText.isNotEmpty) onTextChunk(completedText);
+      return message;
+    } catch (error) {
+      if (_stopped) rethrow;
+      final errorText = error.toString();
+      final match = RegExp(r'IA HTTP (\d{3})').firstMatch(errorText);
+      final status = match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
+      final lowerError = errorText.toLowerCase();
+      final transientNetworkError = error is TimeoutException ||
+          error is SocketException || error is http.ClientException ||
+          error is HandshakeException || error is TlsException ||
+          lowerError.contains('connection closed') ||
+          lowerError.contains('connection reset') ||
+          lowerError.contains('broken pipe') ||
+          lowerError.contains('unexpected eof') ||
+          lowerError.contains('stream was closed') ||
+          lowerError.contains('bad state') ||
+          lowerError.contains('failed host lookup') ||
+          lowerError.contains('network is unreachable');
+      final transientHttpError = status == 408 || status == 425 ||
+          status == 429 || status == 500 || status == 502 ||
+          status == 503 || status == 504;
+      if (retryCount < 3 && (transientNetworkError || transientHttpError)) {
+        final previousClient = _sessionClient;
+        _sessionClient = http.Client();
+        if (identical(_activeClient, previousClient)) _activeClient = null;
+        previousClient.close();
+        // Backoff curto para erros de transporte; em 429, respeita Retry-After.
+        // Não muda de provedor nem encaminha o histórico para terceiros.
+        final retryAfterMatch = RegExp(r'Aguarde pelo menos (\d+)',caseSensitive:false).firstMatch(errorText);
+        final retryAfterSeconds = retryAfterMatch == null ? null : int.tryParse(retryAfterMatch.group(1)!);
+        if (status == 429 && retryAfterSeconds != null && retryAfterSeconds > 0) {
+          await Future.delayed(Duration(seconds: retryAfterSeconds.clamp(1, 10)));
+        } else {
+          await Future.delayed(Duration(milliseconds: retryCount == 0 ? 450 : 1000));
+        }
+        onProgress('Conexão com o provedor caiu; reconectando (' + (retryCount + 1).toString() + '/3)…');
+        if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+        return _streamTurnWithRetry(endpoint:endpoint,model:model,token:token,messages:messages,tools:tools,onTextChunk:onTextChunk,onProgress:onProgress,retryCount:retryCount + 1);
+      }
+      String explanation;
+      switch (status) {
+        case 400:
+        case 404:
+          explanation = 'modelo ou formato de solicitação não aceito; confira o ID do modelo e os recursos de ferramentas';
+          break;
+        case 401:
+        case 403:
+          explanation = 'chave/API sem autorização para este provedor ou modelo';
+          break;
+        case 402:
+          explanation = 'saldo/créditos insuficientes no provedor';
+          break;
+        case 413:
+          explanation = 'solicitação grande demais; reduza anexos ou histórico';
+          break;
+        case 429:
+          explanation = 'limite de requisições atingido; aguarde o Retry-After informado pelo provedor';
+          break;
+        case 500:
+        case 502:
+          explanation = 'o provedor ou a infraestrutura upstream está temporariamente indisponível';
+          break;
+        case 503:
+          final lowerBody = errorText.toLowerCase();
+          explanation = lowerBody.contains('insufficient balance') || lowerBody.contains('credit') || lowerBody.contains('trial') || lowerBody.contains('plan')
+              ? 'o modelo/provedor escolhido esgotou créditos ou cota de teste; use kilo-auto/free para selecionar um modelo gratuito disponível'
+              : 'o provedor ou a infraestrutura upstream está temporariamente indisponível'; 
+          break;
+        default:
+          explanation = error is TimeoutException
+              ? 'a inferência ultrapassou o limite de 180 segundos; verifique a conexão e a disponibilidade do modelo gratuito'
+              : 'falha de conexão ou resposta do provedor';
+      }
+      if (error is TimeoutException || error is SocketException ||
+          error is http.ClientException || error is HandshakeException ||
+          error is TlsException) {
+        final previousClient = _sessionClient;
+        _sessionClient = http.Client();
+        if (identical(_activeClient, previousClient)) _activeClient = null;
+        previousClient.close();
+      }
+      onProgress('Falha no provedor configurado: $explanation');
+      throw StateError('IA indisponível: $explanation. Nenhum provedor alternativo recebeu sua conversa. Detalhe técnico: $error');
+    }
   }
 
   Future<Directory> _memoryDirectory() async {
@@ -306,7 +639,7 @@ class ToolAgentService {
     return {'saved':true,'file':name,'path':file.path};
   }
 
-  static const Set<String> _readOnlyTools = {'agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_device_snapshot','phone_battery_info','phone_network_info','phone_storage_info','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text','phone_agent_status'};
+  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text'};
 
   static Future<Map<String,dynamic>> readCurrentScreenOcr() async {
     final service = ToolAgentService._screenOcrFactory();
@@ -325,17 +658,7 @@ class ToolAgentService {
     } finally { await recognizer.close(); try { if (await file.exists()) await file.delete(); } catch (_) {} }
   }
 
-  Future<Map<String,dynamic>> _captureAndReadScreen() {
-    final active = _screenOcrInFlight;
-    if (active != null) return active;
-    final pending = _captureAndReadScreenOnce();
-    _screenOcrInFlight = pending;
-    return pending.whenComplete(() {
-      if (identical(_screenOcrInFlight, pending)) _screenOcrInFlight = null;
-    });
-  }
-
-  Future<Map<String,dynamic>> _captureAndReadScreenOnce() async {
+  Future<Map<String,dynamic>> _captureAndReadScreen() async {
     final path = await _channel.invokeMethod<String>('phone_screen_ocr_capture');
     if (path == null || path.trim().isEmpty) {
       throw StateError('O Android não retornou o arquivo da captura de tela.');
@@ -374,164 +697,13 @@ class ToolAgentService {
     }
   }
 
-  Future<bool> _multiWindowModeEnabled() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool('network_multi_window_mode_v1') ?? false;
-  }
-
-  String _normalizeVisualLabel(String value) {
-    return value.toLowerCase()
-        .replaceAll(RegExp(r'[áàâãä]'), 'a')
-        .replaceAll(RegExp(r'[éèêë]'), 'e')
-        .replaceAll(RegExp(r'[íìîï]'), 'i')
-        .replaceAll(RegExp(r'[óòôõö]'), 'o')
-        .replaceAll(RegExp(r'[úùûü]'), 'u')
-        .replaceAll('ç', 'c')
-        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-  }
-
-  bool _screenSnapshotNeedsOcr(dynamic snapshot) {
-    final value = snapshot?.toString().trim() ?? '';
-    if (value.isEmpty ||
-        value.contains('Nenhum elemento acessível exposto') ||
-        value.contains('NODE_COUNT_FILTERED: 0') ||
-        value.contains('NODE_COUNT_RAW: 0')) return true;
-    final filtered = RegExp(r'NODE_COUNT_FILTERED:\s*(\d+)').firstMatch(value);
-    final nodeCount = int.tryParse(filtered?.group(1) ?? '');
-    final labelled = RegExp(r'(?:texto|descrição)=(?=\S)').allMatches(value).length;
-    return (nodeCount != null && nodeCount < 3) || labelled < 2;
-  }
-
-  Future<dynamic> _enrichScreenSnapshot(dynamic accessibilitySnapshot) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!(prefs.getBool('network_screen_reading_enabled_v1') ?? true) ||
-        !_screenSnapshotNeedsOcr(accessibilitySnapshot)) {
-      return accessibilitySnapshot;
-    }
-    try {
-      final visual = await _captureAndReadScreen();
-      final visualText = visual['text']?.toString().trim() ?? '';
-      if (visualText.isEmpty) return accessibilitySnapshot;
-      final accessibilityText = accessibilitySnapshot?.toString() ?? '';
-      return <String,dynamic>{
-        'source': 'accessibility_plus_screen_ocr',
-        'text': 'LEITURA DE ACESSIBILIDADE:\n$accessibilityText\nLEITURA VISUAL OCR (complemento da mesma tela):\n$visualText',
-        'accessibility': accessibilitySnapshot,
-        'ocr': visual,
-      };
-    } catch (error) {
-      return <String,dynamic>{
-        'source': 'accessibility_ocr_fallback_unavailable',
-        'text': accessibilitySnapshot?.toString() ?? '',
-        'accessibility': accessibilitySnapshot,
-        'ocr_error': error.toString(),
-      };
-    }
-  }
-
-  Future<dynamic> _readPhoneScreen() async {
-    final accessibility = await _channel.invokeMethod<dynamic>('phone_screen_read');
-    return _enrichScreenSnapshot(accessibility);
-  }
-
-  Future<dynamic> _waitForPhoneText(String target) async {
-    final snapshot = await _readPhoneScreen();
-    final visible = _normalizeVisualLabel(jsonEncode(snapshot));
-    final matches = target.split('|').map(_normalizeVisualLabel).where((v) => v.isNotEmpty);
-    if (matches.any((candidate) => visible.contains(candidate))) return true;
-    return _channel.invokeMethod<dynamic>('phone_wait_for_text', {
-      'text':target,'timeoutMs':0,
-    });
-  }
-
-  Future<dynamic> _tapPhoneText(String target) async {
-    final value = target.trim();
-    if (value.isEmpty) throw ArgumentError('Texto-alvo vazio.');
-    if (_isSendActionLabel(value) && !_userExplicitlyRequestedSend) {
-      throw StateError('Envio bloqueado: o pedido original não autorizou enviar/publicar.');
-    }
-    if (RegExp(r'\b(pagar|pay|transferir|excluir|apagar|delete|comprar|purchase|permitir|allow|autorizar|authorize|checkout)\b', caseSensitive:false).hasMatch(value)) {
-      throw StateError('Ação crítica exige autorização específica; não será executada por OCR.');
-    }
-    final direct = await _channel.invokeMethod<dynamic>('phone_tap_text', {'text':value});
-    if (direct == true) return direct;
-
-    final prefs = await SharedPreferences.getInstance();
-    if (!(prefs.getBool('network_screen_reading_enabled_v1') ?? true)) return direct;
-    Map<String,dynamic> visual;
-    try {
-      visual = await _captureAndReadScreen();
-    } catch (error) {
-      return {'success':false,'error':'Acessibilidade não encontrou o alvo e a captura visual falhou: $error'};
-    }
-    final blocks = visual['blocks'];
-    if (blocks is! List) return direct;
-    final targets = value.split('|').map(_normalizeVisualLabel).where((v) => v.isNotEmpty).toList();
-    final candidates = <Map<String,dynamic>>[];
-    for (final rawBlock in blocks) {
-      if (rawBlock is! Map) continue;
-      final block = Map<String,dynamic>.from(rawBlock);
-      final lines = block['lines'];
-      final entries = lines is List && lines.isNotEmpty
-          ? lines.whereType<Map>().map((line) => Map<String,dynamic>.from(line)).toList()
-          : <Map<String,dynamic>>[block];
-      for (final entry in entries) {
-        final label = _normalizeVisualLabel(entry['text']?.toString() ?? '');
-        final bounds = entry['bounds'];
-        if (label.isEmpty || bounds is! Map) continue;
-        var score = 0;
-        for (final targetLabel in targets) {
-          if (label == targetLabel) {
-            score = score < 100 ? 100 : score;
-          } else if (label.contains(targetLabel) || targetLabel.contains(label)) {
-            score = score < 88 ? 88 : score;
-          } else {
-            final tokens = targetLabel.split(' ').where((t) => t.length > 1).toSet();
-            final labelTokens = label.split(' ').toSet();
-            if (tokens.isNotEmpty) {
-              final overlap = tokens.where((t) => labelTokens.any((candidate) =>
-                  candidate == t || candidate.startsWith(t) || t.startsWith(candidate))).length;
-              final candidateScore = 70 + ((overlap / tokens.length) * 20).round();
-              if (candidateScore > score) score = candidateScore;
-            }
-          }
-        }
-        if (score < 82) continue;
-        final left = (bounds['left'] as num?)?.toDouble();
-        final top = (bounds['top'] as num?)?.toDouble();
-        final right = (bounds['right'] as num?)?.toDouble();
-        final bottom = (bounds['bottom'] as num?)?.toDouble();
-        if (left == null || top == null || right == null || bottom == null ||
-            right <= left || bottom <= top) continue;
-        candidates.add({'score':score,'label':entry['text']?.toString() ?? '',
-          'x':(left+right)/2,'y':(top+bottom)/2,
-          'bounds':'$left,$top,$right,$bottom'});
-      }
-    }
-    candidates.sort((a,b) => (b['score'] as int).compareTo(a['score'] as int));
-    if (candidates.isEmpty ||
-        (candidates.length > 1 && candidates[0]['score'] == candidates[1]['score'] &&
-         candidates[0]['bounds'] != candidates[1]['bounds'])) {
-      return direct;
-    }
-    final chosen = candidates.first;
-    final tapped = await _channel.invokeMethod<dynamic>('phone_tap', {
-      'x':chosen['x'],'y':chosen['y'],
-    });
-    if (tapped == true) {
-      return {'success':true,'method':'screen_ocr_bounds','target':chosen['label'],
-        'bounds':chosen['bounds']};
-    }
-    return direct;
-  }
-
   Future<Map<String,dynamic>> _executePhoneBatch(List<dynamic> actions) async {
     if (actions.isEmpty) {
       throw ArgumentError('phone_batch precisa conter ao menos uma ação.');
     }
-    
+    if (actions.length > 10) {
+      throw ArgumentError('Use no máximo dez ações sequenciais por lote.');
+    }
     final completed = <Map<String,dynamic>>[];
     var success = true;
     for (var index = 0; index < actions.length; index++) {
@@ -539,13 +711,8 @@ class ToolAgentService {
       final raw = actions[index];
       if (raw is! Map) throw FormatException('Ação ${index + 1} inválida.');
       final step = Map<String,dynamic>.from(raw);
-      // Compatibilidade com agentes antigos e novos: {action:'open_app', app:'Chrome'}
-      // e {tool:'open_app', args:{app:'Chrome'}} passam pelo mesmo executor.
-      final name = (step['tool'] ?? step['action'] ?? step['name'] ?? '').toString();
-      final rawArgs = step['args'];
-      final args = rawArgs is Map
-          ? Map<String,dynamic>.from(rawArgs)
-          : <String,dynamic>{...step}..remove('tool')..remove('action')..remove('name')..remove('args');
+      final name = step['tool']?.toString() ?? '';
+      final args = Map<String,dynamic>.from((step['args'] as Map?) ?? const {});
       dynamic result;
       try {
         switch (name) {
@@ -555,14 +722,7 @@ class ToolAgentService {
               throw FormatException('Toque por coordenadas exige x e y válidos, positivos e observados na tela atual.');
             }
             result = await _channel.invokeMethod<dynamic>('phone_tap',{'x':x.toDouble(),'y':y.toDouble()})
-                ;
-            break;
-          case 'double_tap':
-            final x = args['x'], y = args['y'];
-            if (x is! num || y is! num || !x.isFinite || !y.isFinite || x < 0 || y < 0) {
-              throw FormatException('Toque duplo exige coordenadas x e y válidas.');
-            }
-            result = await _channel.invokeMethod<dynamic>('phone_double_tap',{'x':x.toDouble(),'y':y.toDouble()});
+                .timeout(const Duration(milliseconds:1600));
             break;
           case 'long_press':
             final x = args['x'], y = args['y'];
@@ -571,7 +731,7 @@ class ToolAgentService {
             }
             final duration = ((args['duration'] as num?)?.toInt() ?? 900).clamp(250,3000);
             result = await _channel.invokeMethod<dynamic>('phone_long_press',{'x':x.toDouble(),'y':y.toDouble(),'duration':duration})
-                ;
+                .timeout(const Duration(seconds:3));
             break;
           case 'swipe':
             final x1=args['x1'], y1=args['y1'], x2=args['x2'], y2=args['y2'];
@@ -582,33 +742,7 @@ class ToolAgentService {
             result = await _channel.invokeMethod<dynamic>('phone_swipe',{
               'x1':(x1 as num).toDouble(),'y1':(y1 as num).toDouble(),
               'x2':(x2 as num).toDouble(),'y2':(y2 as num).toDouble(),'duration':duration
-            });
-            break;
-          case 'drag':
-            final duration = ((args['duration'] as num?)?.toInt() ?? 700).clamp(150,10000);
-            final rawPoints = args['points'];
-            if (rawPoints is List && rawPoints.length >= 2) {
-              final points = <List<double>>[];
-              for (final point in rawPoints) {
-                if (point is! List || point.length < 2 || point[0] is! num || point[1] is! num ||
-                    !(point[0] as num).isFinite || !(point[1] as num).isFinite ||
-                    (point[0] as num) < 0 || (point[1] as num) < 0) {
-                  throw FormatException('Caminho de arrasto contém ponto inválido.');
-                }
-                points.add([(point[0] as num).toDouble(), (point[1] as num).toDouble()]);
-              }
-              if (points.length > 100) throw FormatException('O caminho aceita no máximo 100 pontos.');
-              result = await _channel.invokeMethod<dynamic>('phone_drag',{'points':points,'duration':duration});
-            } else {
-              final x1=args['x1'], y1=args['y1'], x2=args['x2'], y2=args['y2'];
-              if ([x1,y1,x2,y2].any((v) => v is! num || !v.isFinite || v < 0)) {
-                throw FormatException('Arrastar exige pontos ou x1, y1, x2 e y2 válidos.');
-              }
-              result = await _channel.invokeMethod<dynamic>('phone_drag',{
-                'x1':(x1 as num).toDouble(),'y1':(y1 as num).toDouble(),
-                'x2':(x2 as num).toDouble(),'y2':(y2 as num).toDouble(),'duration':duration
-              });
-            }
+            }).timeout(const Duration(seconds:3));
             break;
           case 'tap_text':
             final target = args['text']?.toString() ?? '';
@@ -619,22 +753,19 @@ class ToolAgentService {
               throw StateError('Ação crítica retirada do lote. Observe a tela e decida/autorize separadamente.');
             }
             // Um elemento ausente nunca pode deixar a automação pendurada.
-            result = await _tapPhoneText(target);
+            result = await _channel.invokeMethod<dynamic>('phone_tap_text',{'text':target,'timeoutMs':1800})
+                .timeout(const Duration(milliseconds:2400));
             break;
           case 'wait_for_text':
-            result = await _waitForPhoneText(args['text']?.toString() ?? '');
-            break;
-          case 'press_key':
-            result = await _channel.invokeMethod<dynamic>('phone_key',{'key':args['key']?.toString() ?? ''});
-            break;
-          case 'edit_action':
-            result = await _channel.invokeMethod<dynamic>('phone_edit_action',{'operation':args['operation']?.toString() ?? ''});
+            result = await _channel.invokeMethod<dynamic>('phone_wait_for_text',{'text':args['text']?.toString() ?? '', 'timeoutMs':((args['timeoutMs'] as num?)?.toInt() ?? 1800).clamp(250,3500)})
+                .timeout(Duration(milliseconds:(((args['timeoutMs'] as num?)?.toInt() ?? 1800).clamp(250,3500)+500)));
             break;
           case 'type_text':
             result = await _channel.invokeMethod<dynamic>('phone_type_text',{'text':args['text']?.toString() ?? ''});
             break;
           case 'focus_input':
-            result = await _channel.invokeMethod<dynamic>('phone_focus_input',{'timeoutMs':0});
+            result = await _channel.invokeMethod<dynamic>('phone_focus_input',{'timeoutMs':1200})
+                .timeout(const Duration(milliseconds:1800));
             break;
           case 'scroll':
             result = await _channel.invokeMethod<dynamic>('phone_scroll',{'direction':args['direction']?.toString() ?? 'down'});
@@ -653,19 +784,11 @@ class ToolAgentService {
             result = await _channel.invokeMethod<dynamic>('phone_${name}', const {});
             break;
           case 'read_screen':
-            result = await _readPhoneScreen();
+            result = await _channel.invokeMethod<dynamic>('phone_screen_read');
             break;
           case 'open_app':
-            // Os agentes podem enviar o identificador com nomes diferentes.
-            // Aceite todos os aliases comuns para não transformar app_name em string vazia.
-            final app = (args['app'] ?? args['app_name'] ?? args['appName'] ??
-                args['name'] ?? args['package'] ?? args['package_name'] ??
-                args['packageName'] ?? '').toString().trim();
-            if (app.isEmpty) {
-              throw ArgumentError('Nome/pacote do aplicativo ausente. Informe app, app_name ou package.');
-            }
-            final windowMode = await _multiWindowModeEnabled();
-            result = await _channel.invokeMethod<dynamic>('open_app_resolved',{'app':app,'windowMode':windowMode});
+            final app = (args['app'] ?? args['package'] ?? '').toString();
+            result = await _channel.invokeMethod<dynamic>('open_app_resolved',{'app':app});
             break;
           case 'browser_search':
             result = await _channel.invokeMethod<dynamic>('phone_browser_search',{'query':args['query']?.toString() ?? ''});
@@ -707,15 +830,8 @@ class ToolAgentService {
       if (failed) { success = false; break; }
     }
     dynamic screen;
-    // Se a última ação já foi uma leitura explícita, reutilize seu resultado.
-    // Fazer outra chamada idêntica aqui atrasava o retorno sem acrescentar informação.
-    final lastStep = completed.isEmpty ? null : completed.last;
-    if (lastStep != null && lastStep['tool'] == 'read_screen' && lastStep['success'] == true) {
-      screen = lastStep['result'];
-    } else {
-      try { screen = await _readPhoneScreen(); }
-      catch (error) { screen = {'error':error.toString()}; }
-    }
+    try { screen = await _channel.invokeMethod<dynamic>('phone_screen_read'); }
+    catch (error) { screen = {'error':error.toString()}; }
     return {'success':success && completed.length == actions.length,'completed_steps':completed,'screen':screen};
   }
   
@@ -727,14 +843,12 @@ class ToolAgentService {
   }) async {
     final isReadOnly = _readOnlyTools.contains(name);
     if (accessMode == 'readOnly' && !isReadOnly) return 'Ação bloqueada: o modo atual permite apenas leitura.';
-    const safeImmediateAndroidTools = {'phone_batch','phone_open_app','phone_open_app_and_read','phone_browser_search'};
-    final confirmedForMode = accessMode == 'confirm' && !isReadOnly &&
-        !safeImmediateAndroidTools.contains(name) && !modeAlreadyConfirmed
+    final confirmedForMode = accessMode == 'confirm' && !isReadOnly && !modeAlreadyConfirmed
         ? await confirmDangerous('Executar ferramenta $name com argumentos ${jsonEncode(args)}?')
         : modeAlreadyConfirmed;
-    if (accessMode == 'confirm' && !isReadOnly && !safeImmediateAndroidTools.contains(name) && !confirmedForMode) return 'Ação cancelada pelo usuário.';
+    if (accessMode == 'confirm' && !isReadOnly && !confirmedForMode) return 'Ação cancelada pelo usuário.';
     final dangerous = RegExp(r'\b(rm\s+-rf|mkfs|shutdown|reboot|DROP\s+DATABASE)\b',caseSensitive:false);
-    if (name == 'agent_performance_report') return AgentPerformanceMetrics.snapshot();
+    if (name == 'media_generate_image' || name == 'media_generate_video') throw UnsupportedError('O modelo LFM3-Audio instalado na VPS gera texto e áudio; não possui geração de imagem ou vídeo. Nenhuma API externa será chamada.');
     if (name == 'memory_list') return _searchMemory('');
     if (name == 'memory_search') return _searchMemory(args['query'] as String);
     if (name == 'memory_save') return _saveMemory(args['title'] as String,args['content'] as String);
@@ -752,48 +866,26 @@ class ToolAgentService {
       if (name == 'ssh_exec') return ssh.executeWithStatus(args['server'] as String,command);
       return await _channel.invokeMethod<dynamic>('local_shell_exec',{'command':command,'workdir':args['workdir']?.toString() ?? ''}) ?? 'Termux não retornou saída.';
     }
-    if (name == 'open_feature') return 'Recurso interno mantido no fluxo do chat; não vou abrir painel separado.';
+    if (name == 'open_feature') return openAppFeature(args['feature'] as String);
     if (name == 'github_repositories') return github.repositories();
-    if (name == 'phone_batch') {
-      final rawActions = args['actions'];
-      if (rawActions is! List) throw FormatException('phone_batch recebeu actions fora do formato de lista.');
-      return _executePhoneBatch(List<dynamic>.from(rawActions));
-    }
-    if (name == 'phone_open_app_and_read') {
-      if (await _multiWindowModeEnabled()) {
-        return _channel.invokeMethod<dynamic>('phone_open_app_window',{'package':args['package']});
-      }
-      final opened = await _channel.invokeMethod<dynamic>('phone_open_app_and_read',{'package':args['package']});
-      return _enrichScreenSnapshot(opened);
-    }
+    if (name == 'phone_batch') return _executePhoneBatch(List<dynamic>.from(args['actions'] as List));
+    if (name == 'phone_open_app_and_read') return _channel.invokeMethod<dynamic>('phone_open_app_and_read',{'package':args['package']});
     if (name == 'phone_browser_search') return _channel.invokeMethod<dynamic>('phone_browser_search',{'query':args['query']});
     if (name == 'phone_open_app') {
-      if (await _multiWindowModeEnabled()) {
-        return _channel.invokeMethod<dynamic>('phone_open_app_window',{'package':args['package']});
-      }
       final opened = await _channel.invokeMethod<bool>('launch_app',{'package':args['package']}) ?? false;
       return opened ? 'Aplicativo aberto.' : 'Aplicativo não instalado ou não foi possível abri-lo.';
     }
     if (name == 'phone_open_app_window') return _channel.invokeMethod<dynamic>('phone_open_app_window',{'package':args['package']});
     if (name == 'phone_list_apps') return _channel.invokeMethod<dynamic>('phone_list_apps');
     if (name == 'phone_android_sensitivity') return _channel.invokeMethod<dynamic>('phone_android_sensitivity');
-    if (name == 'phone_device_snapshot' || name == 'phone_battery_info' || name == 'phone_network_info' || name == 'phone_storage_info') {
-      return _channel.invokeMethod<dynamic>(name);
-    }
-    if (name == 'phone_dial') return _channel.invokeMethod<dynamic>('phone_dial', {'number':args['number']?.toString() ?? ''});
-    if (name == 'phone_sms_compose') return _channel.invokeMethod<dynamic>('phone_sms_compose', {'text':args['text']?.toString() ?? ''});
-    if (name == 'phone_pick_contact') return _channel.invokeMethod<dynamic>('phone_pick_contact');
-    if (name == 'phone_email_compose') return _channel.invokeMethod<dynamic>('phone_email_compose', {'text':args['text']?.toString() ?? ''});
-
-    if (name == 'phone_agent_status') return _channel.invokeMethod<dynamic>('phone_agent_status');
-    if (name == 'phone_screen_read') return _readPhoneScreen();
+    if (name == 'phone_screen_read') return _channel.invokeMethod<dynamic>('phone_screen_read');
     if (name == 'phone_screen_ocr_capture') return _captureAndReadScreen();
-    if (name == 'phone_tap_text') return _tapPhoneText(args['text']?.toString() ?? '');
+    if (name == 'phone_tap_text') return _channel.invokeMethod<dynamic>('phone_tap_text',{'text':args['text'],'timeoutMs':args['timeoutMs'] ?? 5000}).timeout(const Duration(seconds:7));
     if (name == 'phone_tap') return _channel.invokeMethod<dynamic>('phone_tap',{'x':args['x'],'y':args['y']});
     if (name == 'phone_long_press') return _channel.invokeMethod<dynamic>('phone_long_press',{'x':args['x'],'y':args['y'],'duration':args['duration'] ?? 900});
     if (name == 'phone_swipe') return _channel.invokeMethod<dynamic>('phone_swipe',{'x1':args['x1'],'y1':args['y1'],'x2':args['x2'],'y2':args['y2'],'duration':args['duration'] ?? 350});
-    if (name == 'phone_wait_for_text') return _waitForPhoneText(args['text']?.toString() ?? '');
-    if (name == 'phone_focus_input') return _channel.invokeMethod<dynamic>('phone_focus_input',{'timeoutMs':0});
+    if (name == 'phone_wait_for_text') return _channel.invokeMethod<dynamic>('phone_wait_for_text',{'text':args['text'],'timeoutMs':args['timeoutMs'] ?? 8000}).timeout(const Duration(seconds:10));
+    if (name == 'phone_focus_input') return _channel.invokeMethod<dynamic>('phone_focus_input',{'timeoutMs':args['timeoutMs'] ?? 4000}).timeout(const Duration(seconds:6));
     if (name == 'phone_type_text') return _channel.invokeMethod<dynamic>('phone_type_text',{'text':args['text']});
     if (name == 'phone_scroll') return _channel.invokeMethod<dynamic>('phone_scroll',{'direction':args['direction']});
     if (name == 'phone_press_back') return _channel.invokeMethod<dynamic>('phone_press_back');
@@ -831,68 +923,19 @@ class ToolAgentService {
     throw StateError('Resultado de ferramenta contém tipo não serializável: ${value.runtimeType}');
   }
 
-  Future<Map<String,dynamic>> _runToolCall(
-    dynamic raw, {
-    required String accessMode,
-    required Future<bool> Function(String) confirmDangerous,
-    required void Function(String) onProgress,
-    required Future<String> Function(String) openAppFeature,
-  }) async {
-    final call = Map<String,dynamic>.from(raw as Map);
-    final id = call['id']?.toString() ?? '';
-    final fn = Map<String,dynamic>.from(call['function'] as Map);
-    final name = fn['name']?.toString() ?? 'unknown';
-    try {
-      final rawArguments = fn['arguments'];
-      final decoded = jsonDecode(rawArguments is String ? rawArguments : '{}');
-      if (decoded is! Map) throw FormatException('Argumentos inválidos.');
-      final result = await _executeTool(name,Map<String,dynamic>.from(decoded),
-        accessMode:accessMode,confirmDangerous:confirmDangerous,openAppFeature:openAppFeature);
-      return {'role':'tool','tool_call_id':id,'content':jsonEncode(await _resolveJsonValue(result))};
-    } catch (error) {
-      return {'role':'tool','tool_call_id':id,'content':jsonEncode({'error':error.toString(),'tool':name})};
-    }
-  }
-
-  static const String _nizyChatEndpoint = 'https://vmi3858750.contaboserver.net/v1/chat/completions';
-  static const String _nizyModel = 'LiquidAI/LFM3-Audio-2B-GGUF:BF16';
-
-  static const List<Map<String, dynamic>> _nizyTools = [
-    {'type':'function','function':{'name':'phone_batch','description':'Executa ações observadas na interface Android. Leia a tela antes de coordenadas. Nunca envie, publique, compre, pague, apague ou autorize sem pedido explícito.','parameters':{'type':'object','properties':{'actions':{'type':'array','items':{'type':'object','properties':{'tool':{'type':'string'},'args':{'type':'object'}},'required':['tool','args']}}},'required':['actions']}}},
-    {'type':'function','function':{'name':'phone_screen_read','description':'Lê a tela atual por acessibilidade e OCR local.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
-    {'type':'function','function':{'name':'phone_list_apps','description':'Lista aplicativos instalados.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
-    {'type':'function','function':{'name':'phone_open_app','description':'Abre aplicativo instalado pelo nome ou pacote.','parameters':{'type':'object','properties':{'package':{'type':'string'}},'required':['package']}}},
-    {'type':'function','function':{'name':'phone_browser_search','description':'Pesquisa no navegador do Android.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
-    {'type':'function','function':{'name':'phone_device_snapshot','description':'Obtém informações do dispositivo.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
-    {'type':'function','function':{'name':'phone_battery_info','description':'Obtém informações da bateria.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
-    {'type':'function','function':{'name':'phone_network_info','description':'Obtém informações de rede.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
-    {'type':'function','function':{'name':'phone_storage_info','description':'Obtém informações de armazenamento.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
-    {'type':'function','function':{'name':'ssh_list','description':'Lista servidores SSH cadastrados.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
-    {'type':'function','function':{'name':'ssh_exec','description':'Executa comando em servidor SSH cadastrado; comandos perigosos exigem confirmação.','parameters':{'type':'object','properties':{'server':{'type':'string'},'command':{'type':'string'}},'required':['server','command']}}},
-    {'type':'function','function':{'name':'local_shell_exec','description':'Executa comando no Termux; comandos perigosos exigem confirmação.','parameters':{'type':'object','properties':{'command':{'type':'string'},'workdir':{'type':'string'}},'required':['command']}}},
-    {'type':'function','function':{'name':'github_repositories','description':'Lista repositórios da conta GitHub conectada.','parameters':{'type':'object','properties':{},'additionalProperties':false}}},
-    {'type':'function','function':{'name':'web_search','description':'Pesquisa informações atuais na web.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
-    {'type':'function','function':{'name':'web_open','description':'Abre uma URL.','parameters':{'type':'object','properties':{'url':{'type':'string'}},'required':['url']}}},
-    {'type':'function','function':{'name':'memory_search','description':'Pesquisa memórias locais.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
-    {'type':'function','function':{'name':'memory_save','description':'Salva nota na memória local quando solicitado.','parameters':{'type':'object','properties':{'title':{'type':'string'},'content':{'type':'string'}},'required':['title','content']}}},
-    {'type':'function','function':{'name':'app_knowledge_search','description':'Pesquisa procedimento aprendido para aplicativo.','parameters':{'type':'object','properties':{'package':{'type':'string'},'task':{'type':'string'}},'required':['package','task']}}},
-    {'type':'function','function':{'name':'app_knowledge_save','description':'Salva procedimento verificado.','parameters':{'type':'object','properties':{'package':{'type':'string'},'app_name':{'type':'string'},'task':{'type':'string'},'steps':{'type':'array','items':{'type':'string'}},'verified':{'type':'boolean'}},'required':['package','app_name','task','steps','verified']}}},
-    {'type':'function','function':{'name':'agent_performance_report','description':'Mostra relatório do agente.','parameters':{'type':'object','properties':{},'additionalProperties':false}}}
-  ];
-
-  Future<String> _extractAttachedImageText(List<Map<String, String>> images) async {
+  Future<String> _extractAttachedImageText(List<Map<String,String>> images) async {
     if (images.isEmpty) return '';
     final temp = await getTemporaryDirectory();
     final extracted = <String>[];
     for (var i = 0; i < images.length; i++) {
       final raw = images[i]['base64'];
       if (raw == null || raw.isEmpty) continue;
-      final file = File('\${temp.path}/network-ocr-\${DateTime.now().microsecondsSinceEpoch}-$i.png');
+      final file = File('${temp.path}/network-ocr-${DateTime.now().microsecondsSinceEpoch}-$i.png');
       final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
       try {
-        await file.writeAsBytes(base64Decode(raw), flush:true);
+        await file.writeAsBytes(base64Decode(raw),flush:true);
         final result = await recognizer.processImage(InputImage.fromFilePath(file.path));
-        if (result.text.trim().isNotEmpty) extracted.add('Imagem \${i + 1}:\n\${result.text.trim()}');
+        if (result.text.trim().isNotEmpty) extracted.add('Imagem ${i+1}:\n${result.text.trim()}');
       } catch (_) {
       } finally {
         await recognizer.close();
@@ -902,69 +945,80 @@ class ToolAgentService {
     return extracted.join('\n\n');
   }
 
-  Future<Map<String, dynamic>> _requestNizyRound(
-    List<Map<String, dynamic>> messages, {
-    required bool allowTools,
-    required void Function(String) onTextChunk,
-  }) async {
-    final client = http.Client();
-    try {
-      final request = http.Request('POST', Uri.parse(_nizyChatEndpoint))
-        ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream'})
-        ..body = jsonEncode({
-          'model':_nizyModel,'messages':messages,
-          if (allowTools) 'tools':_nizyTools,
-          if (allowTools) 'tool_choice':'auto',
-          'parallel_tool_calls':false,'temperature':0.25,'max_tokens':1024,'stream':true,
+  Future<Map<String,dynamic>> _consultSpecialists(Map<String,dynamic> args, void Function(String) onProgress) async {
+    final ids = (args['specialists'] as List? ?? const []).map((value) => value.toString()).toSet().toList();
+    if (ids.isEmpty || ids.length > 2) throw ArgumentError('Escolha de 1 a 2 especialistas distintos.');
+    final profiles = ids.map(AgentOrchestrator.find).toList();
+    if (profiles.any((profile) => profile == null)) {
+      final invalid = ids.where((id) => AgentOrchestrator.find(id) == null).join(', ');
+      throw ArgumentError('Especialista não encontrado no catálogo: $invalid');
+    }
+    final task = args['task']?.toString().trim() ?? '';
+    if (task.isEmpty || task.length > 12000) throw ArgumentError('Tarefa do especialista vazia ou muito longa.');
+    final context = args['context']?.toString() ?? '';
+    final endpoint = await ai.endpoint, model = await ai.model, token = await ai.apiKey;
+    onProgress('Consultando ${profiles.length} especialistas em paralelo');
+    final results = await Future.wait(profiles.map((profile) async {
+      final specialist = profile!;
+      final client = http.Client();
+      _specialistClients.add(client);
+      final elapsed = Stopwatch()..start();
+      try {
+        final specialistMessages = [
+          {'role':'system','content':'Você é o especialista ${specialist.name}. ${specialist.guidance}\nAnalise somente a tarefa e o contexto fornecidos. Não execute ferramentas, não invente verificações e não assuma controle do usuário. Retorne riscos, fatos que precisam ser validados e uma recomendação objetiva em português.'},
+          {'role':'user','content':'TAREFA:\n$task\n\nCONTEXTO DISPONÍVEL:\n${context.length > 12000 ? context.substring(0,12000) : context}'},
+        ];
+        // Especialistas usam o provedor configurado pelo usuário. Não percorra
+        // provedores públicos em cascata: isso triplica a latência e pode enviar
+        // contexto privado a serviços que não foram configurados.
+        final response = await _streamTurn(
+          endpoint:endpoint,model:model,token:token,
+          messages:specialistMessages,tools:const [],onTextChunk:(_) {},requestClient:client,
+        ).timeout(const Duration(seconds:28), onTimeout:() {
+          client.close();
+          throw TimeoutException('Especialista excedeu 28 segundos.');
         });
-      final response = await client.send(request).timeout(const Duration(seconds:25));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        final body = await response.stream.bytesToString();
-        throw HttpException('API NIZY HTTP \${response.statusCode}: \${body.length > 600 ? body.substring(0,600) : body}');
+        return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'analysis':response['content']?.toString() ?? ''};
+      } catch (error) {
+        return {'id':specialist.id,'name':specialist.name,'elapsedMs':elapsed.elapsedMicroseconds / 1000.0,'error':error.toString()};
+      } finally {
+        AgentPerformanceMetrics.record('specialist.${specialist.domain}', elapsed.elapsed);
+        _specialistClients.remove(client);
+        client.close();
       }
-      final content = StringBuffer();
-      final toolCalls = <int, Map<String,dynamic>>{};
-      await for (final line in response.stream.timeout(const Duration(seconds:90)).transform(utf8.decoder).transform(const LineSplitter())) {
-        if (_stopped) break;
-        if (!line.startsWith('data:')) continue;
-        final payload = line.substring(5).trim();
-        if (payload.isEmpty || payload == '[DONE]') continue;
-        dynamic decoded;
-        try { decoded = jsonDecode(payload); } catch (_) { continue; }
-        if (decoded is! Map) continue;
-        if (decoded['error'] != null) {
-          final error = decoded['error'];
-          throw StateError(error is Map ? (error['message'] ?? error).toString() : error.toString());
-        }
-        final choices = decoded['choices'];
-        if (choices is! List || choices.isEmpty || choices.first is! Map) continue;
-        final delta = (choices.first as Map)['delta'];
-        if (delta is! Map) continue;
-        final chunk = delta['content'];
-        if (chunk is String && chunk.isNotEmpty) { content.write(chunk); onTextChunk(chunk); }
-        else if (chunk is List) {
-          for (final part in chunk) {
-            if (part is Map && part['type'] == 'text' && part['text'] is String) {
-              content.write(part['text']); onTextChunk(part['text'] as String);
-            }
-          }
-        }
-        final rawCalls = delta['tool_calls'];
-        if (rawCalls is List) for (final rawCall in rawCalls) {
-          if (rawCall is! Map) continue;
-          final index = (rawCall['index'] as num?)?.toInt() ?? 0;
-          final call = toolCalls.putIfAbsent(index, () => {'id':'','type':'function','function':{'name':'','arguments':''}});
-          if (rawCall['id'] is String) call['id'] = rawCall['id'];
-          final fn = rawCall['function'];
-          if (fn is Map) {
-            final target = call['function'] as Map<String,dynamic>;
-            if (fn['name'] is String) target['name'] = (target['name'] as String) + (fn['name'] as String);
-            if (fn['arguments'] is String) target['arguments'] = (target['arguments'] as String) + (fn['arguments'] as String);
-          }
-        }
-      }
-      return {'content':content.toString(),'tool_calls':toolCalls.values.toList()};
-    } finally { client.close(); }
+    }));
+    return {'requested':ids.length,'completed':results.where((r) => r['analysis'] != null).length,'maxConcurrency':2,'results':results};
+  }
+
+  Future<Map<String,dynamic>> _runToolCall(
+    dynamic raw, {
+    required String accessMode,
+    required Future<bool> Function(String) confirmDangerous,
+    required void Function(String) onProgress,
+    required Future<String> Function(String) openAppFeature,
+  }) async {
+    final call = Map<String,dynamic>.from(raw as Map);
+    final id = call['id']?.toString();
+    final fn = Map<String,dynamic>.from(call['function'] as Map);
+    final name = fn['name']?.toString() ?? 'unknown';
+    final latency = Stopwatch()..start();
+    try {
+      final rawArguments = fn['arguments'];
+      final decoded = jsonDecode(rawArguments is String ? rawArguments : '{}');
+      if (decoded is! Map) throw FormatException('Argumentos da ferramenta precisam ser um objeto JSON.');
+      final args = Map<String,dynamic>.from(decoded);
+      final output = name == 'agent_consult'
+          ? await _consultSpecialists(args,onProgress)
+          : name == 'agent_performance_report'
+              ? AgentPerformanceMetrics.snapshot()
+              : await _executeTool(name,args,accessMode:accessMode,confirmDangerous:confirmDangerous,openAppFeature:openAppFeature);
+      final safeOutput = await _resolveJsonValue(output);
+      return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode(safeOutput)};
+    } catch (error) {
+      return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode({'error':error.toString(),'tool':name})};
+    } finally {
+      AgentPerformanceMetrics.record('tool.$name', latency.elapsed);
+    }
   }
 
   Future<String> run({
@@ -978,81 +1032,330 @@ class ToolAgentService {
   }) async {
     _stopped = false;
     _activeUserPrompt = prompt;
+    final taskLatency = Stopwatch()..start();
+    AgentPerformanceMetrics.beginRun();
+    await _screenSubscription?.cancel();
+    _screenRevision = 0;
+    _lastScreenRevisionSent = 0;
+    _latestScreenEvent = null;
+    _screenChangeSignal = null;
+    try { await _channel.invokeMethod('agent_keep_alive_start'); } catch (_) {}
+    _screenSubscription = _screenEvents.receiveBroadcastStream().listen((event) {
+      if (event is Map) {
+        final ingestLatency = Stopwatch()..start();
+        _latestScreenEvent = Map<String,dynamic>.from(event);
+        AgentPerformanceMetrics.recordMilliseconds('accessibility.event_age', (event['eventAgeMs'] as num?) ?? 0);
+        AgentPerformanceMetrics.recordMilliseconds('accessibility.snapshot_build', (event['snapshotBuildMs'] as num?) ?? 0);
+        _screenRevision++;
+        AgentPerformanceMetrics.record('accessibility.dart_ingest', ingestLatency.elapsed);
+        final signal = _screenChangeSignal;
+        if (signal != null && !signal.isCompleted) signal.complete(_screenRevision);
+      }
+    }, onError: (_) {});
+    // Capture the foreground app synchronously at the start of EVERY user request.
+    // The accessibility service keeps receiving Android screen events between requests;
+    // this fresh read prevents short commands such as "send this here" from losing their referent.
+    String initialScreenContext = '';
+    try {
+      final currentScreen = await _channel.invokeMethod<dynamic>('phone_screen_read')
+          .timeout(const Duration(milliseconds:1800));
+      initialScreenContext = currentScreen?.toString() ?? '';
+    } catch (_) {
+      initialScreenContext = '';
+    }
+    // Fast-path only a clear, standalone app-open request: no model call, no memory scan.
+    // It is disabled for read-only, resumed, contextual, or multi-action requests.
     final directApp = resumeMessages == null && history.isEmpty && images.isEmpty &&
         accessMode != 'readOnly' ? AgentIntentRouter.simpleOpenApp(prompt) : null;
     if (directApp != null) {
-      onProgress('Abrindo $directApp diretamente');
-      try {
-        final opened = await _executePhoneBatch([{'tool':'open_app','args':{'app':directApp}}]);
-        final screen = opened['screen']?.toString() ?? '';
-        return opened['success'] == true
-            ? 'Abri $directApp.\n\${screen.length > 1200 ? screen.substring(0,1200) : screen}'
-            : 'Não consegui confirmar a abertura de $directApp: \${jsonEncode(opened)}';
-      } catch (error) { return 'Falha ao abrir $directApp: $error'; }
-    }
-
-    final messages = <Map<String,dynamic>>[
-      {
-        'role':'system',
-        'content':'Você é NIZY, assistente do NETWORK. Responda em português brasileiro, com clareza e objetividade. Não revele raciocínio interno, análise privada, tokens especiais ou metadados. Produza respostas finais completas. Quando o usuário pedir ações no Android, VPS, SSH, GitHub ou web, use ferramentas e confira resultados. Nunca afirme uma ação sem confirmação da ferramenta. Não envie/publice, compre, pague, apague dados, altere segurança ou execute comandos destrutivos sem autorização explícita e confirmação do aplicativo. Para criação de textos, gere diretamente. O modelo não processa imagens visualmente; anexos podem ser lidos por OCR local.'
-      },
-      if (resumeMessages != null) ...resumeMessages.map((m) => Map<String,dynamic>.from(m)),
-      if (resumeMessages == null) ...history.map((item) => <String,dynamic>{'role':item['role'] == 'assistant' ? 'assistant' : 'user','content':item['content'] ?? ''}),
-      if (resumeMessages == null) {'role':'user','content':prompt},
-    ];
-    if (resumeMessages != null && !messages.any((m) => m['role'] == 'user' && m['content']?.toString() == prompt)) {
-      messages.add({'role':'user','content':prompt});
-    }
-    final imageText = await _extractAttachedImageText(images);
-    if (imageText.isNotEmpty) {
-      final lastUser = messages.lastIndexWhere((m) => m['role'] == 'user');
-      if (lastUser >= 0) messages[lastUser]['content'] = '\${messages[lastUser]['content'] ?? prompt}\n\nTEXTO EXTRAÍDO LOCALMENTE DOS ANEXOS:\n$imageText';
-    } else if (images.isNotEmpty) {
-      onProgress('ANEXOS RECEBIDOS; OCR LOCAL NÃO IDENTIFICOU TEXTO');
-    }
-
-    var accumulated = '';
-    try {
-      for (var round = 0; round < 10; round++) {
-        if (_stopped) return accumulated;
-        onProgress(round == 0 ? 'CONECTANDO À IA LOCAL DA VPS' : 'PROCESSANDO ETAPA DO AGENTE');
-        final result = await _requestNizyRound(
-          messages,
-          allowTools:accessMode != 'readOnly' || executionMode != 'chat',
-          onTextChunk:(chunk) { accumulated += chunk; onTextChunk(chunk); },
-        );
-        final answer = result['content']?.toString() ?? '';
-        final calls = List<Map<String,dynamic>>.from(result['tool_calls'] as List);
-        if (calls.isEmpty) {
-          if (_stopped) return accumulated;
-          if (answer.trim().isEmpty) throw StateError('A VPS respondeu, mas o LFM3 não entregou texto final.');
-          await _clearCheckpoint();
-          return accumulated.trim().isEmpty ? answer : accumulated;
+      final pending = await pendingTask();
+      if (pending == null) {
+        if (accessMode == 'confirm' && !await confirmDangerous('Abrir o aplicativo $directApp?')) {
+          await _screenSubscription?.cancel();
+          _screenSubscription = null;
+          try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
+          AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
+          return 'Abertura cancelada pelo usuário.';
         }
-        messages.add({'role':'assistant','content':answer,'tool_calls':calls});
-        for (final call in calls) {
-          if (_stopped) return accumulated;
-          final fn = call['function'] as Map<String,dynamic>;
-          final name = fn['name']?.toString() ?? 'unknown';
-          onToolActivity(name,'running','Executando pela NIZY na infraestrutura local.');
-          final toolResult = await _runToolCall(
-            call,accessMode:accessMode,confirmDangerous:confirmDangerous,
-            onProgress:onProgress,openAppFeature:openAppFeature,
-          );
-          messages.add(toolResult);
-          var toolFailed = false;
-          try {
-            final decodedResult = jsonDecode(toolResult['content']?.toString() ?? 'null');
-            toolFailed = decodedResult is Map && decodedResult['error'] != null;
-          } catch (_) {}
-          onToolActivity(name,toolFailed ? 'error' : 'success',toolResult['content']?.toString());
-          await _saveCheckpoint(prompt,messages,phase:'tool:$name',inferenceRounds:round+1);
+        onProgress('Abrindo $directApp diretamente');
+        try {
+          final opened = await _executePhoneBatch([
+            {'tool':'open_app','args':{'app':directApp}},
+          ]);
+          final ok = opened['success'] == true;
+          final screen = opened['screen']?.toString() ?? '';
+          await _screenSubscription?.cancel();
+          _screenSubscription = null;
+          try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
+          AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
+          return ok
+              ? 'Abri $directApp e confirmei a janela acessível.\n${screen.length > 1200 ? screen.substring(0,1200) : screen}'
+              : 'Não consegui confirmar a abertura de $directApp. Resultado real: ${jsonEncode(opened)}';
+        } catch (error) {
+          await _screenSubscription?.cancel();
+          _screenSubscription = null;
+          try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
+          AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
+          return 'Falha ao abrir $directApp: $error';
         }
       }
-      throw StateError('O agente atingiu o limite de 10 etapas. A tarefa foi preservada para retomada.');
-    } catch (error) {
-      if (_stopped) return accumulated;
-      onProgress('FALHA NA EXECUÇÃO DA NIZY');
-      rethrow;
+    }
+    final endpoint = await ai.endpoint, model = await ai.model, token = await ai.apiKey;
+    final system = (await ai.systemPrompt)+
+      '\nVocê é o agente executor do NETWORK. Cumpra o pedido diretamente, sem planos longos nem perguntas desnecessárias. Use ferramentas quando forem necessárias e verifique o resultado real; nunca invente sucesso.'+
+      '\nPERCEPÇÃO CONTEXTUAL CONTÍNUA: trate a tela atual como parte do pedido, mesmo quando o usuário não mencionar o nome do aplicativo. Resolva referências como "aqui", "isso", "esse erro", "essa conversa", "responde ele" e "manda pra cá" usando o aplicativo/janela e conteúdo observados. Antes de decidir, use o snapshot atualizado da tela fornecido nesta solicitação; combine-o com o histórico recente. Se o usuário disser "seus erros" enquanto estiver no ChatGPT, identifique a conversa visível e prepare/envie ali o conteúdo solicitado, sem confundir com outro app. Não invente conteúdo que não esteja visível; atualize a tela se o snapshot estiver vazio, desatualizado ou incompleto. A observação usa Accessibility e só conteúdo que o Android expõe; telas seguras/protegidas podem ocultar dados.'+
+      '\nDecida a próxima ação usando o objetivo, o contexto e os resultados reais. Não repita ações concluídas. Para tarefas simples, execute diretamente; em tarefas complexas, consulte até 2 especialistas quando isso ajudar e reavalie decisões após resultados relevantes.'+
+      '\nPERCEPÇÃO ANDROID: comece pela ação solicitada usando phone_batch e a resolução de nome/pacote já disponível. NÃO faça auditoria de permissões nem inventário completo em toda tarefa. Consulte phone_list_apps somente se o nome do app for desconhecido/ambíguo ou se o usuário pedir a lista; consulte phone_android_sensitivity na primeira configuração, quando uma ação falhar por permissão ou quando o usuário pedir auditoria. Use a tela que phone_batch já retorna; só chame phone_screen_read novamente se o resultado não trouxer tela útil ou houver ambiguidade. Use OCR autorizado apenas quando a Acessibilidade não expuser o conteúdo necessário. Observe eventos e aja sobre os elementos atuais. Se faltar permissão, explique qual capacidade falta e peça ao usuário para habilitar; nunca tente conceder automaticamente. Nunca diga que viu conteúdo protegido ou inacessível.'+
+      '\nAPRENDIZADO DE APLICATIVOS: use app_knowledge_search somente quando o fluxo atual for desconhecido, uma tentativa falhar, houver ambiguidade real ou o usuário pedir explicitamente os fluxos aprendidos. NÃO atrase a primeira ação Android para buscar conhecimento. Ao concluir com sucesso, confira a tela final e grave somente etapas que você realmente observou usando app_knowledge_save com verified=true. Nunca transforme um palpite em habilidade; não guarde mensagens, contatos, senhas ou códigos. As habilidades são dicas: sempre revalide cada alvo na tela atual.'+
+      '\nAndroid: use exclusivamente phone_batch para ações que alteram a interface. NÃO espere o aplicativo terminar de carregar. Abra e tente imediatamente os elementos que já estiverem visíveis. Prefira toque por texto usando a árvore de Acessibilidade. Se o controle não tiver rótulo acessível, use tap/swipe/long_press por coordenadas somente quando a tela atual/OCR fornecer posição clara; nunca adivinhe coordenadas. Não use toque por coordenadas para enviar mensagens, pagar, comprar, excluir ou conceder permissões sem autorização específica. Se o alvo ainda não existir, aguarde o evento desse elemento por até 4,5 segundos e então releia a tela. Campo de entrada: tente foco imediato; se ainda não existir, não fique esperando vários segundos — releia o estado e continue quando aparecer. Agrupe passos mecânicos em uma chamada, sem uma nova inferência entre cada toque. A tela pode continuar carregando enquanto você trabalha; use o primeiro estado útil. Ações explicitamente solicitadas pelo usuário, como enviar uma mensagem com destinatário e texto claros, estão autorizadas e não devem gerar pedido de confirmação redundante. Nunca envie mensagem não solicitada. Para pagamentos, transferências, compras, exclusões e concessões de permissões, pare e peça autorização específica. Nunca opere um app em segundo plano com toques globais.'+
+      '\nWHATSAPP: confirme sempre que a janela ativa pertence a com.whatsapp antes de agir. Para sair de uma conversa use phone_press_back uma vez e releia a tela; não toque repetidamente em Voltar nem use Home para navegar dentro do app. Para mudar entre Conversas/Atualizações/Comunidades/Meta AI, use os rótulos e controles de navegação realmente expostos na tela atual; se o toque por texto falhar, releia a árvore e procure contentDescription/ID acessível do controle. Não repita o mesmo rótulo ou swipe sem uma nova leitura que mostre mudança de estado. Para buscar contato, abra a busca visível, foque o campo, digite o nome e confirme que o resultado corresponde ao destinatário antes de abrir. Para enviar, confirme conversa e texto no campo; toque no controle Enviar apenas se o pedido original autorizou a mensagem e verifique a mensagem na conversa depois.'+
+      '\nSamsung pop-up: confirme a janela independente com phone_window_list e opere somente pelas ferramentas phone_window_*; não use gestos globais para janela em segundo plano.'+
+      '\nDESEMPENHO: quando precisar de várias consultas independentes e somente de leitura, solicite-as no mesmo turno para o executor paralelizar. Não paralelize ações que alterem estado, navegação Android, comandos SSH/shell ou operações com dependência entre si. Evite repetir buscas, inventários e leituras que já estejam válidos no contexto.'+
+      '\nWeb, VPS, GitHub e arquivos: escolha a ferramenta adequada, execute o necessário e confira a saída. Ações destrutivas exigem confirmação. Respeite o modo de acesso.'+
+      '\nAUTONOMIA SEM TRANSFERIR TRABALHO: não peça ao usuário para abrir aplicativos, localizar telas/contatos, copiar nomes, fornecer caminhos ou descobrir informações que você pode obter. Faça buscas e leituras internas de baixo risco e resolva os detalhes sozinho. Escolha a hipótese mais provável quando a ação for reversível. Só pergunte se a informação for impossível de descobrir e indispensável, ou se houver múltiplos alvos igualmente prováveis para uma ação externa. Em bloqueios, informe a limitação técnica concreta e as alternativas tentadas. Responda em português brasileiro, de forma direta. Modo de execução: '+executionMode+'. Modo de acesso: '+accessMode+'.';
+    final messages = resumeMessages != null
+        ? resumeMessages.map((m) => Map<String,dynamic>.from(m)).toList()
+        : <Map<String,dynamic>>[
+            {'role':'system','content':system},
+            ...history.map((m)=>{'role':m['role'],'content':m['content']}),
+            {'role':'user','content':prompt}
+          ];
+    final attachedText = await _extractAttachedImageText(images);
+    if (attachedText.isNotEmpty) {
+      messages.add({'role':'system','content':'TEXTO EXTRAÍDO LOCALMENTE DOS ANEXOS POR OCR:\\n$attachedText'});
+    } else if (images.isNotEmpty) {
+      messages.add({'role':'system','content':'O OCR local não conseguiu extrair texto dos anexos. O modelo atual não possui visão; não invente descrição visual.'});
+    }
+    if (initialScreenContext.trim().isNotEmpty) {
+      final screenContextMessage = {'role':'system','content':'TELA ATUAL OBSERVADA NO INÍCIO DESTA SOLICITAÇÃO (snapshot de Acessibilidade, não inferência):\\n${initialScreenContext.length > 14000 ? initialScreenContext.substring(0,14000) : initialScreenContext}\\nUse este contexto para resolver referências do usuário como aqui/isso/esse erro. Se precisar, atualize com phone_screen_read.'};
+      messages.insert(messages.isNotEmpty && messages.first['role'] == 'system' ? 1 : 0, screenContextMessage);
+    }
+    if (resumeMessages == null) {
+      final isAndroidTask = RegExp(r'android|celular|telefone|smartphone|app|whatsapp|telegram|notifica|permiss[aã]o|acessibilidade|tela|aplicativo|abrir app|toque|digitar|clicar|janela flutuante|pop.?up|aparelho|mobile',caseSensitive:false).hasMatch(prompt);
+      final explicitlyMemoryRelated = RegExp(r'lembra|mem[oó]ria|anterior|da [uú]ltima vez|hist[oó]rico|fluxo aprendido|aprendeu',caseSensitive:false).hasMatch(prompt);
+      final relevantMemory = (isAndroidTask && !explicitlyMemoryRelated) ? const <Map<String,dynamic>>[] : await _searchMemory(prompt);
+      if (relevantMemory.isNotEmpty) {
+        messages.insert(1, {'role':'system','content':'MEMÓRIA PERSISTENTE RELEVANTE (contexto salvo anteriormente; use apenas quando pertinente):\n'+jsonEncode(relevantMemory)});
+      }
+    } else if (messages.isNotEmpty && messages.last['role'] == 'assistant' && messages.last['tool_calls'] is List) {
+      // A process may die after a UI action but before its result is checkpointed.
+      // Never replay an uncertain side effect blindly: ask the model to inspect state.
+      final pendingCalls = List<dynamic>.from(messages.last['tool_calls'] as List);
+      for (final pending in pendingCalls) {
+        final call = Map<String,dynamic>.from(pending as Map);
+        messages.add({
+          'role':'tool',
+          'tool_call_id':call['id']?.toString() ?? '',
+          'content':jsonEncode({'interrupted':true,'instruction':'O processo foi interrompido durante esta ação e o resultado é desconhecido. NÃO repita a ação automaticamente. Inspecione o estado atual e confirme se ela já aconteceu; só então continue o objetivo original.'})
+        });
+      }
+    }
+    if (_stopped) throw StateError('Execução interrompida');
+    final recentContext = messages.where((message) => message['role'] == 'user' || message['role'] == 'assistant')
+        .toList().reversed.take(8).map((message) {
+          final value = message['content'];
+          return value is String ? value.substring(0, value.length > 1200 ? 1200 : value.length) : '';
+        }).join('\n');
+    final availableTools = _availableTools('$prompt\n$recentContext');
+    final isAndroidExecutionTask = AgentIntentRouter.isAndroidExecutionTask(prompt);
+    final taskNeedsSpecialists = (prompt.trim().length > 220 ||
+      RegExp(r'\b(pesquis|investig|compar|analis|arquitet|planej|projet|código|codigo|debug|auditor|estrateg|relat[oó]rio|v[aá]rios apps|m[uú]ltipl|complex)\b',caseSensitive:false).hasMatch(prompt)) && !isAndroidExecutionTask;
+    if (isAndroidExecutionTask) {
+      messages.add({'role':'system','content':'EXECUÇÃO ANDROID ACTION-FIRST: não faça pré-auditoria, consulta de memória nem especialistas antes da primeira ação útil. Em pedido de abrir app, abrir e ler estado na primeira chamada. Para tarefas de vários passos, inicie imediatamente com phone_batch que execute a primeira sequência previsível e retorne a tela; se app/alvo estiver explícito, inclua abertura na primeira ação. Use phone_list_apps apenas se o nome/pacote não puder ser resolvido, phone_android_sensitivity somente se permissão for explicitamente solicitada ou falhar por permissão, e app_knowledge_search somente se o fluxo estiver desconhecido, a ação falhar, houver ambiguidade real ou o usuário pedir os fluxos aprendidos. Agrupe passos mecânicos previsíveis em phone_batch de até 10 ações. Após cada lote, observe o estado real; replaneje apenas se houver informação nova, erro, mudança de tela ou risco. Não divida uma sequência previsível em chamadas de ferramenta ou inferências separadas.'});
+    }
+    if (taskNeedsSpecialists) {
+      final specialistRoutingLatency = Stopwatch()..start();
+      final specialistDirectory = AgentOrchestrator.directoryFor(prompt, limit:5);
+      AgentPerformanceMetrics.record('agents.local_routing', specialistRoutingLatency.elapsed);
+      messages.add({'role':'system','content':'CATÁLOGO DE ESPECIALISTAS (somente se trouxer benefício real; até 1–2 consultas paralelas):\n$specialistDirectory\nEspecialistas apenas aconselham; você continua coordenando e executando. Para tarefa simples/urgente não delegue. Em tarefas complexas, consulte 1–2 especialistas adequados, incorpore suas análises e resolva divergências antes de agir. Não trate o catálogo de perfis como se fossem 130 modelos independentes. Se métricas forem solicitadas, use agent_performance_report e apresente medições reais.'});
+    } else {
+      messages.add({'role':'system','content':'Especialistas estão disponíveis via agent_consult, mas não consulte em tarefa simples ou urgente. Delegue apenas se reduzir risco ou melhorar significativamente o resultado.'});
+    }
+    messages.add({'role':'system','content':'REGRA ANDROID: phone_batch é a única ferramenta para alterar a interface. Agrupe até 10 passos mecânicos previsíveis. Abrir aplicativos, navegar, focar campos e digitar não exigem confirmação extra. Se o usuário solicitou explicitamente uma mensagem e o destinatário/texto estão claros, enviar essa mensagem faz parte da autorização dada pelo usuário: não peça uma segunda confirmação. Não envie conteúdo diferente nem para outro destinatário. Pagamentos, transferências, compras, exclusões e permissões sempre exigem autorização específica.'});
+    var inferenceRounds = 0;
+    var lastKnowledgePackage = '';
+    // Persist the user's mission before the first network request. A crash or
+    // Android process kill during the very first inference must not erase it.
+    await _saveCheckpoint(prompt, messages, phase: 'ready', inferenceRounds: 0);
+    while (true) {
+      if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+      inferenceRounds++;
+      // Sem teto artificial de etapas: a tarefa segue até concluir, falhar de verdade
+      // ou receber interrupção explícita do usuário. Checkpoints preservam a retomada.
+
+      // O estado já foi salvo antes da chamada de ferramenta e após cada resultado.
+      // Não regrave o histórico inteiro aqui: isso duplicava I/O antes de cada inferência.
+      // Eventos de tela atualizam o contexto, mas não cancelam HTTP em andamento:
+      // cancelar a inferência desperdiça tokens, conexões e limites do provedor.
+      if (_latestScreenEvent != null && _lastScreenRevisionSent != _screenRevision) {
+        final event = _latestScreenEvent!;
+        final currentPackage = event['package']?.toString() ?? '';
+        messages.add({'role':'system','content':'ATUALIZAÇÃO EM TEMPO REAL DA ACESSIBILIDADE (revisão $_screenRevision): pacote=$currentPackage; evento_origem=${event['event_source_package'] ?? ''}; tela=${event['screen'] ?? 'sem snapshot'}; janelas=${jsonEncode(event['windows'] ?? const [])}. Use este estado mais recente.'});
+        if (currentPackage.isNotEmpty && currentPackage != lastKnowledgePackage) {
+          // Apenas registra o app atual. A busca de conhecimento fica sob decisão
+          // do agente quando houver fluxo desconhecido; não bloqueia toda navegação.
+          lastKnowledgePackage = currentPackage;
+        }
+        _lastScreenRevisionSent = _screenRevision;
+      }
+      final screenRevisionAtStart = _screenRevision;
+      final packageAtInferenceStart = _latestScreenEvent?['package']?.toString();
+      final message = await _streamTurnWithRetry(
+        endpoint:endpoint,model:model,token:token,messages:messages,
+        tools:availableTools,onTextChunk:onTextChunk,onProgress:onProgress,
+      );
+      // O checkpoint será gravado uma vez com a resposta do modelo; evita serializar
+      // novamente o mesmo histórico antes de acrescentar a mensagem recebida.
+      if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+      final returnedCalls = (message['tool_calls'] as List?) ?? const [];
+      final effectiveCalls = returnedCalls;
+      final latestScreenPackage = _latestScreenEvent?['package']?.toString();
+      final packageChangedDuringInference = packageAtInferenceStart != null &&
+          latestScreenPackage != null &&
+          packageAtInferenceStart != latestScreenPackage;
+      final hasCoordinatePhoneAction = effectiveCalls.any((raw) {
+        try {
+          final call = Map<String,dynamic>.from(raw as Map);
+          final function = Map<String,dynamic>.from(call['function'] as Map);
+          final name = function['name']?.toString();
+          if (name == 'phone_tap' || name == 'phone_long_press' || name == 'phone_swipe') return true;
+          if (name != 'phone_batch') return false;
+          final rawArgs = function['arguments'];
+          final args = jsonDecode(rawArgs is String ? rawArgs : '{}');
+          final actions = args is Map ? (args['actions'] as List? ?? const []) : const [];
+          return actions.any((item) {
+            if (item is! Map) return false;
+            final action = item['tool']?.toString();
+            return action == 'tap' || action == 'long_press' || action == 'swipe';
+          });
+        } catch (_) {
+          return true;
+        }
+      });
+      // Texto/foco são resolvidos contra a árvore atual no instante da ação.
+      // Mudanças de conteúdo não devem desperdiçar outra inferência. Só
+      // descartamos coordenadas antigas ou ações quando o app ativo mudou.
+      if (returnedCalls.isNotEmpty &&
+          (packageChangedDuringInference ||
+           (_screenRevision != screenRevisionAtStart && hasCoordinatePhoneAction))) {
+        final latest = _latestScreenEvent;
+        messages.add({'role':'system','content':'O app ativo mudou ou a tela mudou durante uma ação por coordenadas. A ação potencialmente obsoleta foi descartada. Estado mais recente: pacote=${latest?['package'] ?? 'desconhecido'}; ${latest?['screen'] ?? 'tela alterada; leia novamente com phone_screen_read'}. Reavalie somente o alvo necessário.'});
+        _lastScreenRevisionSent = _screenRevision;
+        onProgress('App mudou ou coordenadas ficaram obsoletas; reavaliando alvo');
+        continue;
+      }
+      // Preserve todas as chamadas do mesmo turno. São executadas em ordem; assim a IA
+      // não precisa consumir uma nova chamada de inferência para cada ação já decidida.
+      messages.add(message);
+      await _saveCheckpoint(prompt, messages);
+      final calls = (message['tool_calls'] as List?) ?? const [];
+      if (calls.isEmpty) {
+        await _screenSubscription?.cancel();
+        _screenSubscription = null;
+        await _clearCheckpoint();
+        try { await _channel.invokeMethod('agent_keep_alive_stop'); } catch (_) {}
+        AgentPerformanceMetrics.record('task.total', taskLatency.elapsed);
+        return message['content']?.toString().trim() ?? '';
+      }
+
+      // Leituras independentes de rede/memória podem ocorrer juntas.
+      // Ferramentas Android, SSH mutável, shell e qualquer ação com efeito
+      // permanecem serializadas para não disputar estado nem repetir efeitos.
+      bool canRunInParallel(dynamic raw) {
+        try {
+          final call = Map<String,dynamic>.from(raw as Map);
+          final function = Map<String,dynamic>.from(call['function'] as Map);
+          const safeIndependentReads = {
+            'memory_list', 'memory_search', 'app_knowledge_search',
+            'app_knowledge_list', 'web_search', 'web_open', 'ssh_list',
+            'github_repositories', 'phone_list_apps',
+            'phone_android_sensitivity', 'phone_screen_read',
+            'phone_window_capabilities', 'phone_window_list',
+            'phone_window_read', 'phone_wait_for_text',
+          };
+          return safeIndependentReads.contains(function['name']);
+        } catch (_) {
+          return false;
+        }
+      }
+
+      var callIndex = 0;
+      while (callIndex < calls.length) {
+        if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+        if (canRunInParallel(calls[callIndex])) {
+          final batch = <dynamic>[];
+          while (callIndex < calls.length && canRunInParallel(calls[callIndex])) {
+            batch.add(calls[callIndex]);
+            callIndex++;
+          }
+          onProgress('Executando ${batch.length} consultas independentes em paralelo');
+          final results = await Future.wait(batch.map((raw) => _runToolCall(
+            raw,
+            accessMode: accessMode,
+            confirmDangerous: confirmDangerous,
+            onProgress: onProgress,
+            openAppFeature: openAppFeature,
+          )));
+          if (_stopped) throw StateError('Execução interrompida pelo usuário.');
+          messages.addAll(results);
+          final failedReads = results.where((item) => item['content']?.toString().contains('"error"') == true).length;
+          if (failedReads > 0) {
+            messages.add({'role':'system','content':'RECUPERAÇÃO AUTOMÁTICA: $failedReads ferramenta(s) retornaram erro. Analise a mensagem exata, escolha uma correção concreta (argumentos, pré-condição, ferramenta alternativa ou nova leitura) e tente novamente quando for seguro. Não repita ações com efeito colateral cujo resultado seja incerto; inspecione o estado primeiro. Não declare a tarefa concluída enquanto o objetivo não estiver verificado.'});
+          }
+          await _saveCheckpoint(prompt, messages);
+          continue;
+        }
+
+        final raw = calls[callIndex++];
+        final call = Map<String,dynamic>.from(raw as Map);
+        final function = Map<String,dynamic>.from(call['function'] as Map);
+        final toolName = function['name']?.toString() ?? 'ferramenta';
+        final rawArgs = function['arguments'];
+        final signature = toolName + '|' + (rawArgs is String ? rawArgs.trim() : jsonEncode(rawArgs ?? const {}));
+        var identicalRecentCalls = 0;
+        // Conte apenas tentativas recentes. O histórico inteiro da tarefa causava
+        // falsos bloqueios: voltar a uma aba/tela já visitada é legítimo após
+        // mudanças de estado no Android.
+        for (final historyMessage in messages.reversed.take(12)) {
+          final historyCalls = (historyMessage['tool_calls'] as List?) ?? const [];
+          for (final historyRaw in historyCalls) {
+            try {
+              final historyCall = Map<String,dynamic>.from(historyRaw as Map);
+              final historyFunction = Map<String,dynamic>.from(historyCall['function'] as Map);
+              final historyName = historyFunction['name']?.toString() ?? '';
+              final historyArgs = historyFunction['arguments'];
+              final historySignature = historyName + '|' + (historyArgs is String ? historyArgs.trim() : jsonEncode(historyArgs ?? const {}));
+              if (historySignature == signature) identicalRecentCalls++;
+            } catch (_) {}
+          }
+        }
+        if (identicalRecentCalls >= 3) {
+          final callId = call['id']?.toString() ?? '';
+          messages.add({'role':'tool','tool_call_id':callId,'content':jsonEncode({'error':'LOOP_GUARD: esta chamada idêntica já foi tentada três vezes recentemente sem progresso. Leia a tela atual e mude a estratégia; não repita cegamente.'})});
+          messages.add({'role':'system','content':'LOOP GUARD: três tentativas idênticas recentes foram bloqueadas. Antes de qualquer nova ação Android, leia a tela atual e escolha uma estratégia realmente diferente. Mudanças de tela permitem novas tentativas; não use coordenadas antigas nem repita o mesmo toque sem verificar o estado.'});
+          onProgress('Repetição recente bloqueada; verificando o estado antes de nova estratégia');
+          await _saveCheckpoint(prompt, messages);
+          continue;
+        }
+        onProgress('IA decidiu executar: '+toolName);
+        onToolActivity(toolName,'running','Executando pela NIZY na infraestrutura local.');
+        final toolResult = await _runToolCall(
+          raw,
+          accessMode:accessMode,
+          confirmDangerous:confirmDangerous,
+          onProgress:onProgress,
+          openAppFeature:openAppFeature,
+        );
+        if (_stopped) throw StateError('Execução interrompida pelo usuário');
+        messages.add(toolResult);
+        final toolFailed = toolResult['content']?.toString().contains('"error"') == true;
+        onToolActivity(toolName,toolFailed ? 'error' : 'success',toolResult['content']?.toString());
+        if (toolFailed) {
+          messages.add({'role':'system','content':'RECUPERAÇÃO AUTOMÁTICA: a ferramenta $toolName falhou. Leia o erro exato, identifique e corrija a causa (argumentos, pré-condição, permissão ou ferramenta alternativa) e continue a tarefa. Não repita cegamente uma ação com efeito colateral se o resultado for incerto; primeiro inspecione o estado. Não declare sucesso sem verificar o resultado real.'});
+          onProgress('Falha em $toolName · diagnosticando e tentando corrigir');
+        }
+        await _saveCheckpoint(prompt, messages);
+      }
     }
   }
+}
