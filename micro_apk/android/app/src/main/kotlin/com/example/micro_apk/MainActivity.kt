@@ -221,7 +221,13 @@ class MainActivity : FlutterActivity() {
                 }
             }
         )
-        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "nizy/realtime_pcm").setStreamHandler(\n            object : EventChannel.StreamHandler {\n                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { NizyVoiceService.eventSink = events }\n                override fun onCancel(arguments: Any?) { NizyVoiceService.eventSink = null }\n            }\n        )\n        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "micro/voice_events").setStreamHandler(
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "nizy/realtime_pcm").setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { NizyVoiceService.eventSink = events }
+                override fun onCancel(arguments: Any?) { NizyVoiceService.eventSink = null }
+            }
+        )
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "micro/voice_events").setStreamHandler(
             object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { voiceEventSink = events }
                 override fun onCancel(arguments: Any?) { voiceEventSink = null }
@@ -240,7 +246,21 @@ class MainActivity : FlutterActivity() {
             termuxReceiverRegistered = true
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
-            when (call.method) {\n                "nizy_voice_start" -> {\n                    try {\n                        val i = Intent(this, NizyVoiceService::class.java).setAction(NizyVoiceService.ACTION_START)\n                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)\n                        result.success(true)\n                    } catch (e: Exception) { result.error("NIZY_VOICE_START", e.message, null) }\n                }\n                "nizy_voice_stop" -> { stopService(Intent(this, NizyVoiceService::class.java).setAction(NizyVoiceService.ACTION_STOP)); result.success(true) }\n                "nizy_voice_play" -> {\n                    val bytes = call.argument<ByteArray>("pcm")\n                    if (bytes == null) result.error("NIZY_PCM", "Pacote PCM ausente.", null)\n                    else { NizyVoiceService.instance?.writePlayback(bytes); result.success(true) }\n                }\n                "nizy_voice_flush" -> { NizyVoiceService.instance?.flushPlayback(); result.success(true) }
+            when (call.method) {
+                "nizy_voice_start" -> {
+                    try {
+                        val i = Intent(this, NizyVoiceService::class.java).setAction(NizyVoiceService.ACTION_START)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
+                        result.success(true)
+                    } catch (e: Exception) { result.error("NIZY_VOICE_START", e.message, null) }
+                }
+                "nizy_voice_stop" -> { stopService(Intent(this, NizyVoiceService::class.java).setAction(NizyVoiceService.ACTION_STOP)); result.success(true) }
+                "nizy_voice_play" -> {
+                    val bytes = call.argument<ByteArray>("pcm")
+                    if (bytes == null) result.error("NIZY_PCM", "Pacote PCM ausente.", null)
+                    else { NizyVoiceService.instance?.writePlayback(bytes); result.success(true) }
+                }
+                "nizy_voice_flush" -> { NizyVoiceService.instance?.flushPlayback(); result.success(true) }
                 "agent_keep_alive_start" -> {
                     val serviceIntent = Intent(this, MicroRuntimeService::class.java).setAction(MicroRuntimeService.ACTION_AGENT_START)
                     try {
