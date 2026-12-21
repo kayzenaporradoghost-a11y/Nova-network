@@ -23,6 +23,7 @@ class NizyLiveVoiceService {
   bool _speaking = false;
   bool _mutedGeneration = false;
   bool _disposed = false;
+  String? _lastVoiceError;
 
   bool get isSpeaking => _speaking;
 
@@ -55,12 +56,15 @@ class NizyLiveVoiceService {
     if (_disposed) throw StateError('Serviço de voz encerrado.');
     if (_socket != null && _socket!.readyState == WebSocket.open) return;
     final url = await websocketUrl;
-    // O endpoint público do Lua Nova não usa mais autenticação. Remove também
-    // qualquer token legado salvo por versões anteriores do aplicativo.
-    await _secure.delete(key: _tokenKey);
+    final authToken = await token;
     if (url.isEmpty) throw StateError('Endereço do Lua Nova indisponível.');
 
-    final socket = await WebSocket.connect(url);
+    // O token NIZY_TTS_TOKEN é credencial do WebSocket Lua Nova; preservá-lo
+    // no armazenamento seguro e enviá-lo no handshake quando configurado.
+    final socket = await WebSocket.connect(
+      url,
+      headers: authToken.isEmpty ? null : {'Authorization': 'Bearer $authToken'},
+    );
     socket.pingInterval = const Duration(seconds: 25);
     final incoming = StreamController<dynamic>.broadcast();
     _socket = socket;
@@ -89,6 +93,7 @@ class NizyLiveVoiceService {
     _generation++;
     _mutedGeneration = false;
     _textBuffer = '';
+    _lastVoiceError = null;
   }
 
   /// Recebe texto incremental do Nemotron e envia frases completas ao TTS.
@@ -119,8 +124,11 @@ class NizyLiveVoiceService {
       if (_disposed || generation != _generation || phrase.isEmpty) return;
       try {
         await speak(phrase);
-      } catch (_) {
-        // A falha de voz não interrompe a resposta textual do agente.
+      } catch (error, stack) {
+        _lastVoiceError ??= error.toString();
+        // Mantém a resposta textual, mas não oculta falha real de áudio.
+        // O erro será propagado ao concluir o turno para aparecer no chat.
+        Zone.current.handleUncaughtError(error, stack);
       }
     });
   }
@@ -129,7 +137,10 @@ class NizyLiveVoiceService {
     final remaining = _textBuffer.trim();
     _textBuffer = '';
     if (remaining.isNotEmpty) _enqueuePhrase(remaining);
-    return _queueTail;
+    return _queueTail.then((_) {
+      final error = _lastVoiceError;
+      if (error != null) throw StateError('Lua Nova V1: $error');
+    });
   }
 
   Future<void> speak(String text) async {
