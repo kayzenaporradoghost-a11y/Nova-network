@@ -373,42 +373,13 @@ class ToolAgentService {
       );
     }
     if (requestClient == null) _activeClient = client;
-      try {
-        final request = http.Request('POST',Uri.parse('$endpoint/chat'))
-          ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream'})
-          ..body = jsonEncode({'model':model,'messages':messages});
-        final response = await client.send(request).timeout(const Duration(seconds:20));
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          final body = await response.stream.bytesToString().timeout(const Duration(seconds:20));
-          throw HttpException('Vexa AI chat HTTP ${response.statusCode}: $body');
-        }
-        final content = StringBuffer();
-        await for (final line in response.stream.timeout(const Duration(seconds:60)).transform(utf8.decoder).transform(const LineSplitter())) {
-          if (_stopped) throw StateError('Execução interrompida');
-          if (!line.startsWith('data:')) continue;
-          final eventText = line.substring(5).trim();
-          if (eventText.isEmpty || eventText == '[DONE]') continue;
-          final event = jsonDecode(eventText) as Map<String,dynamic>;
-          if (event['error'] != null) throw StateError('Vexa AI: ${event['error']}');
-          final choices = event['choices'] as List? ?? const [];
-          if (choices.isEmpty) continue;
-          final delta = (choices.first as Map)['delta'];
-          final part = delta is Map ? delta['content'] : null;
-          if (part is String && part.isNotEmpty) {
-            recordFirstToken();
-            content.write(part);
-            onTextChunk(part);
-          }
-        }
-        return {'role':'assistant','content':content.toString()};
-      } finally {
-        AgentPerformanceMetrics.record(requestClient == null ? 'model.inference' : 'specialist.inference',latency.elapsed);
-        if (requestClient == null && identical(_activeClient,client)) _activeClient = null;
-      }
-    }
-    if (requestClient == null) _activeClient = client;
     try {
-      final payload = <String,dynamic>{'model':model,'messages':messages,'stream':true,'max_tokens':tools.isNotEmpty ? 2200 : 1800};
+      final payload = <String,dynamic>{
+        'model':model,
+        'messages':messages,
+        'stream':true,
+        'max_tokens':tools.isNotEmpty ? 2200 : 1800,
+      };
       if (tools.isNotEmpty) {
         payload['tools'] = tools;
         payload['tool_choice'] = 'auto';
@@ -439,17 +410,22 @@ class ToolAgentService {
       }
       final content = StringBuffer();
       final toolCalls = <int,Map<String,dynamic>>{};
-      await for (final line in response.stream.transform(utf8.decoder).transform(const LineSplitter()).timeout(const Duration(seconds:60))) {
+      await for (final line in response.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .timeout(const Duration(seconds:60))) {
         if (_stopped) throw StateError('Execução interrompida');
         if (!line.startsWith('data:')) continue;
         final payload = line.substring(5).trim();
         if (payload.isEmpty || payload == '[DONE]') continue;
         final event = jsonDecode(payload) as Map<String,dynamic>;
+        if (event['error'] != null) throw StateError('API local NIZY retornou erro.');
         final choices = event['choices'] as List? ?? const [];
         if (choices.isEmpty) continue;
         final delta = Map<String,dynamic>.from((choices.first as Map)['delta'] as Map? ?? const {});
         final part = delta['content'];
-        if ((part is String && part.isNotEmpty) || ((delta['tool_calls'] as List?)?.isNotEmpty ?? false)) recordFirstToken();
+        if ((part is String && part.isNotEmpty) ||
+            ((delta['tool_calls'] as List?)?.isNotEmpty ?? false)) recordFirstToken();
         if (part is String && part.isNotEmpty) {
           content.write(part);
           onTextChunk(part);
@@ -473,7 +449,7 @@ class ToolAgentService {
       }
       return message;
     } finally {
-      AgentPerformanceMetrics.record(requestClient == null ? 'model.inference' : 'specialist.inference', latency.elapsed);
+      AgentPerformanceMetrics.record(requestClient == null ? 'model.inference' : 'specialist.inference',latency.elapsed);
       if (requestClient == null && identical(_activeClient,client)) _activeClient = null;
     }
   }
