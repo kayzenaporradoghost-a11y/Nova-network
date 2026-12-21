@@ -175,6 +175,7 @@ class NizyVoiceService : Service() {
     override fun onDestroy() {
         stopAudio()
         instance = null
+        playbackExecutor.shutdownNow()
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null
