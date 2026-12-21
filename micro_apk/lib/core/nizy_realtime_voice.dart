@@ -44,7 +44,11 @@ class NizyRealtimeVoice {
       await _methods.invokeMethod<bool>('nizy_voice_start');
       _pcmSubscription = _pcmEvents.receiveBroadcastStream().listen(_onPcm, onError: (e) => _fail('Microfone: $e'));
       _setState(NizyVoiceState.listening);
-    } catch (e) { _fail('Não foi possível iniciar voz realtime: $e'); rethrow; }
+    } catch (e) {
+      _fail('Não foi possível iniciar voz realtime: $e');
+      await stop();
+      rethrow;
+    }
   }
 
   void _send(Map<String, dynamic> event) {
@@ -185,6 +189,8 @@ class NizyRealtimeVoice {
             onError: (e) => _fail('WebSocket: $e'), onDone: _reconnect);
         _reconnectAttempt = 0;
         _capturingUtterance = false;
+        _responseActive = false;
+        _activeResponseId = null;
         _preRoll.clear();
         _setState(NizyVoiceState.listening);
         _reconnecting = false;
