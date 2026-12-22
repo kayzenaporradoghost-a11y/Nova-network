@@ -425,8 +425,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
   }
 
-  Future<void> _toggleVoiceInput({bool autoSend = false}) async {
-    if (_voiceContinuous || _listening) {
+  Future<void> _toggleVoiceInput({bool autoSend = false, bool rearm = false}) async {
+    if (!rearm && (_voiceContinuous || _listening)) {
       // Encerrar o modo ao vivo também durante ASR/processamento, quando o
       // microfone pode estar momentaneamente desarmado entre dois turnos.
       _voiceContinuous = false;
@@ -598,7 +598,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (!submit || !_voiceDetected || pcm.length < 3200) {
       await _setFloatingBubbleState('idle');
       if (restartAfterTurn && _voiceContinuous && mounted && sessionId == _voiceSessionId) {
-        await _toggleVoiceInput(autoSend: true);
+        await _toggleVoiceInput(autoSend: true, rearm: true);
       }
       return;
     }
@@ -609,7 +609,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     // Re-arm the microphone while ASR, Nemotron and Lua Nova are working.
     // This keeps input live during processing/playback so VAD can barge in.
     if (restartAfterTurn && _voiceContinuous && mounted) {
-      unawaited(_toggleVoiceInput(autoSend: true));
+      unawaited(_toggleVoiceInput(autoSend: true, rearm: true));
     }
     try {
       final wav = _pcm16ToWav(pcm, sampleRate: 16000);
@@ -645,7 +645,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     } finally {
       await _setFloatingBubbleState('idle');
       if (restartAfterTurn && _voiceContinuous && mounted && sessionId == _voiceSessionId) {
-        await _toggleVoiceInput(autoSend: true);
+        await _toggleVoiceInput(autoSend: true, rearm: true);
       }
     }
   }
