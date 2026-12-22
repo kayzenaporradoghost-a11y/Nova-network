@@ -20,6 +20,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'design/void_design_system.dart';
 import 'core/network_runtime.dart';
+import 'core/voice_state_machine.dart';
 import 'core/agent_orchestrator.dart';
 import 'core/agent_performance.dart';
 import 'workspaces/advanced_workspaces.dart';
@@ -79,7 +80,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   int _voiceOutputEpoch = 0;
   Future<void> _voiceSpeechQueue = Future<void>.value();
   bool _voiceContinuous = false;
+  final NetworkVoiceStateMachine _voiceMachine = NetworkVoiceStateMachine();
   String? _queuedVoicePrompt;
+  int? _queuedVoiceTurnId;
   StreamSubscription<dynamic>? _voiceCommandSubscription;
   final ScrollController _chatScroll = ScrollController();
   final List<Map<String, dynamic>> _messages = [];
@@ -427,6 +430,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       // Encerrar o modo ao vivo também durante ASR/processamento, quando o
       // microfone pode estar momentaneamente desarmado entre dois turnos.
       _voiceContinuous = false;
+      _voiceMachine.stop();
+      _voiceOutputEpoch++;
+      unawaited(_voicePlayer.stop());
+      unawaited(_agent.stop());
       _voiceSessionId++;
       _voiceSilenceTimer?.cancel();
       _voiceMaxTimer?.cancel();
@@ -441,6 +448,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       return;
     }
     _voiceContinuous = true;
+    _voiceMachine.startListening();
     final micStatus = await Permission.microphone.status;
     if (!micStatus.isGranted) {
       final requested = await Permission.microphone.request();
@@ -496,6 +504,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
             final starting = !_voiceDetected && _voiceSpeechConfirm >= 5;
             if (starting) {
               _voiceDetected = true;
+              _voiceMachine.beginTurn(bargeIn: outputPlaying);
               // Preserve the leading phonemes with the same eight-frame pre-roll
               // used by the validated NETWORK voice client.
               for (final previous in _voicePreRoll) {
@@ -590,6 +599,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       }
       return;
     }
+    final voiceTurnId = _voiceMachine.turnId;
+    _voiceMachine.markProcessing(voiceTurnId);
     await _setFloatingBubbleState('working');
     // Re-arm the microphone while ASR, Nemotron and Lua Nova are working.
     // This keeps input live during processing/playback so VAD can barge in.
@@ -616,11 +627,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         if (transcript.isEmpty) throw const FormatException('O ASR local não retornou uma transcrição.');
         if (!mounted || !_voiceContinuous) return;
         _composer.text = transcript;
-        await _send(speakResponse: true, promptOverride: transcript);
+        await _send(speakResponse: true, promptOverride: transcript, voiceTurnId: voiceTurnId);
       } finally {
         client.close(force: true);
       }
     } catch (error) {
+      _voiceMachine.resumeListening(voiceTurnId);
       if (mounted && _voiceContinuous) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Falha no reconhecimento local da VPS: $error')),
@@ -636,7 +648,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   final StringBuffer _pendingSpeechText = StringBuffer();
 
-  void _queueSpeechFromText(String chunk, {required bool flush}) {
+  void _queueSpeechFromText(String chunk, {required bool flush, int? turnId}) {
+    final expectedTurnId = turnId ?? _voiceMachine.turnId;
+    if (!_voiceMachine.isCurrentTurn(expectedTurnId)) return;
     _pendingSpeechText.write(chunk);
     final pending = _pendingSpeechText.toString();
     // Send complete phrases to Lua Nova as soon as the model streams them;
@@ -647,7 +661,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       final phrase = pending.substring(consumed, match.end).trim();
       if (phrase.isNotEmpty) {
         final speechEpoch = _voiceOutputEpoch;
-        _voiceSpeechQueue = _voiceSpeechQueue.then((_) => _speakNetworkText(phrase, expectedEpoch: speechEpoch))
+        _voiceSpeechQueue = _voiceSpeechQueue.then((_) => _speakNetworkText(phrase, expectedEpoch: speechEpoch, expectedTurnId: expectedTurnId))
             .catchError((Object error) {
               if (mounted) ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text('Lua Nova: $error')),
@@ -660,7 +674,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       final tail = pending.substring(consumed).trim();
       if (tail.isNotEmpty) {
         final speechEpoch = _voiceOutputEpoch;
-        _voiceSpeechQueue = _voiceSpeechQueue.then((_) => _speakNetworkText(tail, expectedEpoch: speechEpoch))
+        _voiceSpeechQueue = _voiceSpeechQueue.then((_) => _speakNetworkText(tail, expectedEpoch: speechEpoch, expectedTurnId: expectedTurnId))
             .catchError((Object error) {
               if (mounted) ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text('Lua Nova: $error')),
@@ -675,8 +689,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
   }
 
-  Future<void> _speakNetworkText(String text, {required int expectedEpoch}) async {
-    if (expectedEpoch != _voiceOutputEpoch) return;
+  Future<void> _speakNetworkText(String text, {required int expectedEpoch, required int expectedTurnId}) async {
+    if (expectedEpoch != _voiceOutputEpoch || !_voiceMachine.isCurrentTurn(expectedTurnId)) return;
     final clean = text
         .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
         .replaceAll(RegExp(r'[#*_>`]'), ' ')
@@ -705,7 +719,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           bytes[10] == 0x56 && bytes[11] == 0x45;
       final audioBytes = isWave ? bytes : _pcm16ToWav(bytes, sampleRate: 24000);
       // A newer microphone turn invalidates audio still being synthesized.
-      if (outputEpoch != _voiceOutputEpoch) return;
+      if (outputEpoch != _voiceOutputEpoch || !_voiceMachine.isCurrentTurn(expectedTurnId)) return;
+      _voiceMachine.markSpeaking(expectedTurnId);
       await _voicePlayer.stop();
       final playbackDone = _voicePlayer.onPlayerStateChanged.firstWhere(
         (state) => state == PlayerState.completed || state == PlayerState.stopped,
@@ -713,7 +728,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         Duration(milliseconds: ((audioBytes.length / 48000) * 1000).ceil() + 4000),
       );
       await _voicePlayer.play(BytesSource(audioBytes));
-      if (outputEpoch == _voiceOutputEpoch) await playbackDone;
+      if (outputEpoch == _voiceOutputEpoch && _voiceMachine.isCurrentTurn(expectedTurnId)) {
+        await playbackDone;
+        if (_voiceContinuous) _voiceMachine.resumeListening(expectedTurnId);
+      }
     } finally {
       client.close(force: true);
     }
@@ -840,11 +858,14 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     return '[' + file.name + ': formato .' + ext + ' anexado, mas sem extrator textual nesta versão]';
   }
 
-  Future<void> _send({bool speakResponse = false, String? promptOverride}) async {
+  Future<void> _send({bool speakResponse = false, String? promptOverride, int? voiceTurnId}) async {
     final prompt = (promptOverride ?? _composer.text).trim();
     if (prompt.isEmpty && _attachments.isEmpty) return;
     if (_running) {
-      if (promptOverride != null) _queuedVoicePrompt = prompt;
+      if (promptOverride != null) {
+        _queuedVoicePrompt = prompt;
+        _queuedVoiceTurnId = voiceTurnId;
+      }
       return;
     }
     final files = List<PlatformFile>.from(_attachments);
@@ -904,7 +925,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
-          if (speakResponse) _queueSpeechFromText(chunk, flush: false);
+          if (speakResponse) _queueSpeechFromText(chunk, flush: false, turnId: voiceTurnId);
           if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
           if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
@@ -921,8 +942,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       );
       if (mounted) setState(() => _messages.last['content'] = result);
       if (speakResponse) {
-        _queueSpeechFromText('', flush: true);
+        _queueSpeechFromText('', flush: true, turnId: voiceTurnId);
         await _voiceSpeechQueue;
+        if (voiceTurnId != null) _voiceMachine.resumeListening(voiceTurnId);
       }
     } catch (error) {
       if (mounted) setState(() {
@@ -939,9 +961,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       await _persist();
       _scrollToEnd();
       final queuedPrompt = _queuedVoicePrompt;
+      final queuedTurnId = _queuedVoiceTurnId;
       _queuedVoicePrompt = null;
+      _queuedVoiceTurnId = null;
       if (queuedPrompt != null && queuedPrompt.trim().isNotEmpty && mounted) {
-        Future<void>.microtask(() => _send(speakResponse: true, promptOverride: queuedPrompt));
+        Future<void>.microtask(() => _send(speakResponse: true, promptOverride: queuedPrompt, voiceTurnId: queuedTurnId));
       }
     }
   }
@@ -1385,10 +1409,47 @@ Future<void> _deleteConversation(String id) async {
     ]),
   );
 
+  Widget _liveVoiceStatus() {
+    final state = _voiceMachine.state;
+    final label = switch (state) {
+      NetworkVoiceState.listening => 'Ouvindo você',
+      NetworkVoiceState.processing => 'Processando sua fala',
+      NetworkVoiceState.speaking => 'Lua Nova está falando',
+      NetworkVoiceState.interrupted => 'Interrompendo resposta',
+      NetworkVoiceState.idle => 'Chat ao vivo ativo',
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Theme.of(context).colorScheme.outline),
+        ),
+        child: Row(children: [
+          Icon(state == NetworkVoiceState.speaking ? Icons.graphic_eq : Icons.mic,
+            size: 16, color: Theme.of(context).colorScheme.primary),
+          const SizedBox(width: 8),
+          const Text('AO VIVO', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 1.1)),
+          const SizedBox(width: 9),
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 10), maxLines: 1, overflow: TextOverflow.ellipsis)),
+          TextButton(
+            onPressed: _toggleVoiceInput,
+            style: TextButton.styleFrom(minimumSize: Size.zero, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+            child: const Text('ENCERRAR', style: TextStyle(fontSize: 9, letterSpacing: .5)),
+          ),
+        ]),
+      ),
+    );
+  }
+
   Widget _composerPanel() => Container(
     width: double.infinity, padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
     color: Theme.of(context).colorScheme.surface,
     child: Column(children: [
+      if (_voiceContinuous) _liveVoiceStatus(),
       if (_attachments.isNotEmpty) SizedBox(height: 34, child: ListView(scrollDirection: Axis.horizontal, children: _attachments.map((f) =>
         Padding(padding: const EdgeInsets.only(right: 6), child: InputChip(
           label: Text(f.name, style: const TextStyle(fontSize: 10)), onDeleted: () => setState(() => _attachments.remove(f)),
