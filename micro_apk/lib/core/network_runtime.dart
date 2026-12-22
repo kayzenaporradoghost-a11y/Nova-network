@@ -217,8 +217,36 @@ class BlackChatService {
     final entries = decoded is Map ? (decoded['data'] as List? ?? const []) : const [];
     final ids = entries.map((item) => item is Map ? item['id']?.toString() ?? '' : '')
         .where((id) => id.isNotEmpty).toList();
-    return {'connected': true, 'modelAvailable': ids.contains(defaultModel), 'status': response.statusCode,
-      'endpoint': defaultBaseUrl, 'model': defaultModel, 'availableModels': ids};
+    final modelAvailable = ids.contains(defaultModel);
+    if (!modelAvailable) {
+      return {'connected': true, 'modelAvailable': false, 'inferenceWorking': false,
+        'status': response.statusCode, 'endpoint': defaultBaseUrl, 'model': defaultModel, 'availableModels': ids};
+    }
+    try {
+      final inference = await http.post(Uri.parse('${defaultBaseUrl}/chat/completions'),
+        headers: const {'Content-Type': 'application/json', 'Accept': 'application/json'},
+        body: jsonEncode({'model': defaultModel,
+          'messages': [{'role': 'user', 'content': 'Responda apenas OK.'}],
+          'temperature': 0, 'max_tokens': 8, 'stream': false}))
+        .timeout(const Duration(seconds: 90));
+      if (inference.statusCode < 200 || inference.statusCode >= 300) {
+        return {'connected': true, 'modelAvailable': true, 'inferenceWorking': false,
+          'inferenceStatus': inference.statusCode, 'inferenceError': inference.body.length > 800
+            ? inference.body.substring(0, 800) : inference.body,
+          'status': response.statusCode, 'endpoint': defaultBaseUrl, 'model': defaultModel};
+      }
+      final output = jsonDecode(inference.body);
+      final choices = output is Map ? (output['choices'] as List? ?? const []) : const [];
+      final message = choices.isNotEmpty && choices.first is Map
+          ? (choices.first as Map)['message'] : null;
+      return {'connected': true, 'modelAvailable': true, 'inferenceWorking': message is Map,
+        'inferenceStatus': inference.statusCode, 'sample': message is Map ? message['content']?.toString() : null,
+        'status': response.statusCode, 'endpoint': defaultBaseUrl, 'model': defaultModel};
+    } catch (error) {
+      return {'connected': true, 'modelAvailable': true, 'inferenceWorking': false,
+        'inferenceError': error.toString(), 'status': response.statusCode,
+        'endpoint': defaultBaseUrl, 'model': defaultModel};
+    }
   }
   static const String _baseSystemPrompt = '''
 Você é NETWORK, um agente autônomo de uso geral. Seu trabalho é concluir tarefas reais, não apenas explicar como fazê-las.
