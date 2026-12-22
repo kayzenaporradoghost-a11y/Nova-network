@@ -75,6 +75,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   StreamSubscription<Uint8List>? _voicePcmSubscription;
   int _voiceSessionId = 0;
   int _voiceOutputEpoch = 0;
+  bool _voiceContinuous = false;
   String? _queuedVoicePrompt;
   StreamSubscription<dynamic>? _voiceCommandSubscription;
   final ScrollController _chatScroll = ScrollController();
@@ -420,9 +421,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
 
   Future<void> _toggleVoiceInput({bool autoSend = false}) async {
     if (_listening) {
-      await _finishVoiceCapture();
+      _voiceContinuous = false;
+      await _finishVoiceCapture(restartAfterTurn: false);
       return;
     }
+    _voiceContinuous = true;
     final micStatus = await Permission.microphone.status;
     if (!micStatus.isGranted) {
       final requested = await Permission.microphone.request();
@@ -482,7 +485,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
             if (level < 550) {
               _voiceSilenceTimer?.cancel();
               _voiceSilenceTimer = Timer(const Duration(milliseconds: 1050), () {
-                if (sessionId == _voiceSessionId) _finishVoiceCapture();
+                if (sessionId == _voiceSessionId) _finishVoiceCapture(restartAfterTurn: true);
               });
             }
           } else {
@@ -497,7 +500,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         },
         onError: (Object error) {
           if (sessionId == _voiceSessionId) {
-            _finishVoiceCapture(submit: false);
+            _finishVoiceCapture(submit: false, restartAfterTurn: false);
             if (mounted) ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(content: Text('Captura de áudio: $error')),
             );
@@ -531,7 +534,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     return sqrt(sum / samples).round();
   }
 
-  Future<void> _finishVoiceCapture({bool submit = true}) async {
+  Future<void> _finishVoiceCapture({bool submit = true, bool restartAfterTurn = true}) async {
     if (!_listening && _voicePcm == null) return;
     final sessionId = _voiceSessionId;
     _voiceSilenceTimer?.cancel();
@@ -546,6 +549,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (mounted) setState(() => _listening = false);
     if (!submit || !_voiceDetected || pcm.length < 3200) {
       await _setFloatingBubbleState('idle');
+      if (restartAfterTurn && _voiceContinuous && mounted && sessionId == _voiceSessionId) {
+        await _toggleVoiceInput(autoSend: true);
+      }
       return;
     }
     await _setFloatingBubbleState('working');
@@ -581,6 +587,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       }
     } finally {
       await _setFloatingBubbleState('idle');
+      if (restartAfterTurn && _voiceContinuous && mounted && sessionId == _voiceSessionId) {
+        await _toggleVoiceInput(autoSend: true);
+      }
     }
   }
 
