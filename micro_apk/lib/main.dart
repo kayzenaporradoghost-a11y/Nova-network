@@ -77,6 +77,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   StreamSubscription<Uint8List>? _voicePcmSubscription;
   int _voiceSessionId = 0;
   int _voiceOutputEpoch = 0;
+  Future<void> _voiceSpeechQueue = Future<void>.value();
   bool _voiceContinuous = false;
   String? _queuedVoicePrompt;
   StreamSubscription<dynamic>? _voiceCommandSubscription;
@@ -389,6 +390,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
+          if (speakResponse) _queueSpeechFromText(chunk, flush: false);
           if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
           if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
@@ -613,6 +615,45 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       if (restartAfterTurn && _voiceContinuous && mounted && sessionId == _voiceSessionId) {
         await _toggleVoiceInput(autoSend: true);
       }
+    }
+  }
+
+  final StringBuffer _pendingSpeechText = StringBuffer();
+
+  void _queueSpeechFromText(String chunk, {required bool flush}) {
+    _pendingSpeechText.write(chunk);
+    final pending = _pendingSpeechText.toString();
+    // Send complete phrases to Lua Nova as soon as the model streams them;
+    // keep an unfinished phrase buffered to avoid choppy, token-sized speech.
+    final boundary = RegExp(r'[.!?;:](?:["”’)]*)\\s+');
+    var consumed = 0;
+    for (final match in boundary.allMatches(pending)) {
+      final phrase = pending.substring(consumed, match.end).trim();
+      if (phrase.isNotEmpty) {
+        _voiceSpeechQueue = _voiceSpeechQueue.then((_) => _speakNetworkText(phrase))
+            .catchError((Object error) {
+              if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Lua Nova: $error')),
+              );
+            });
+      }
+      consumed = match.end;
+    }
+    if (flush) {
+      final tail = pending.substring(consumed).trim();
+      if (tail.isNotEmpty) {
+        _voiceSpeechQueue = _voiceSpeechQueue.then((_) => _speakNetworkText(tail))
+            .catchError((Object error) {
+              if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Lua Nova: $error')),
+              );
+            });
+      }
+      _pendingSpeechText.clear();
+    } else if (consumed > 0) {
+      _pendingSpeechText
+        ..clear()
+        ..write(pending.substring(consumed));
     }
   }
 
@@ -853,7 +894,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         openAppFeature: _openFeature,
       );
       if (mounted) setState(() => _messages.last['content'] = result);
-      if (speakResponse) await _speakNetworkText(result);
+      if (speakResponse) {
+        _queueSpeechFromText('', flush: true);
+        await _voiceSpeechQueue;
+      }
     } catch (error) {
       if (mounted) setState(() {
         final previous = _messages.isNotEmpty ? (_messages.last['content']?.toString() ?? '') : '';
