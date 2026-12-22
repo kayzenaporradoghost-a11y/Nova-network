@@ -1,44 +1,34 @@
 # NETWORK — agente de IA para Android
 
-O NETWORK é um aplicativo Android em português com um agente que planeja tarefas, chama ferramentas, observa os resultados e continua até concluir ou encontrar um bloqueio verificável.
+O NETWORK mantém sua interface, seus agentes e seu motor de execução Android. A integração NIZY conecta esse motor ao modelo local da VPS e à voz Lua Nova, sem substituir o orquestrador nem os especialistas existentes.
 
-## Motor do agente
+## Motor de agentes
 
-- Motor ativo: `ToolAgentService` em `lib/services/tool_agent_service.dart`.
-- Loop: envia contexto e ferramentas ao modelo; recebe uma resposta ou uma chamada de ferramenta; executa uma ação; devolve o resultado ao modelo; repete.
-- Executa uma chamada de ferramenta por ciclo para inspecionar cada resultado antes da próxima ação.
-- Limite operacional atual: até 300 ciclos por objetivo, com proteção contra repetição idêntica sem progresso.
-- A fila `TaskOrchestrator` separa objetivos e salva cursor, resultados e estado pausado.
-- Checkpoint detalhado do ciclo fica no armazenamento seguro Android e expira após sete dias.
-- O contexto inclui mensagens, argumentos e esquemas das ferramentas. Quando cresce, o histórico antigo é compactado preservando decisões, ações e resultados recentes; erros de janela de contexto acionam nova compactação e tentativa limitada.
-- Especialistas planner, architect, reviewer, security e tester são análises independentes somente leitura; o agente principal continua responsável por executar e verificar.
+- Motor principal: `ToolAgentService`, implementado em `lib/core/network_runtime.dart`.
+- O agente envia contexto e ferramentas ao modelo, recebe texto ou chamadas de ferramentas, executa uma ação por ciclo e devolve o resultado ao modelo.
+- O agente principal continua sendo o único coordenador das ações. Os especialistas são consultas independentes de análise.
+- A execução mantém histórico, checkpoints, retomada de tarefas e cancelamento pelo usuário.
+- O catálogo de agentes, as ferramentas Android, SSH, GitHub, navegador, memória e workspaces pertencem ao NETWORK e são preservados nesta integração.
 
-## Modelo e provedor
+## Modelo local na VPS
 
-- Endpoint: `https://ai-gateway.kilo.ai/api/v1`.
-- Modelo: `kilo-auto/free`.
-- O Kilo Auto Free encaminha cada sessão para modelos gratuitos disponíveis; o modelo subjacente pode mudar e a capacidade/contexto não são fixos.
-- Modelos gratuitos aceitam uso anônimo com limite publicado de 200 solicitações por hora por IP. Limites upstream e disponibilidade podem variar.
-- O Gateway oferece API compatível com OpenAI e chamadas de ferramentas. O suporte efetivo depende do modelo gratuito roteado.
-- Atenção à privacidade: o Auto Free pode encaminhar prompts e respostas a provedores parceiros que os registram e usam para melhorar serviços. Não envie segredos nem dados confidenciais.
+- Endpoint fixo: `https://vmi3858750.contaboserver.net/v1`.
+- Modelo fixo: `NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:Q4_K_M`.
+- O `BlackChatService` não salva chave de API de terceiros; as chamadas do modelo vão diretamente para a VPS.
+- A verificação de backend consulta `/v1/models`, testa inferência em `/v1/chat/completions` e verifica separadamente chamadas de ferramentas.
+- O README antigo mencionava o gateway Kilo. Essa configuração não corresponde ao código atual desta branch.
 
-## Ferramentas
+## Voz Lua Nova
 
-- SSH multi-VPS: executar comandos, inspecionar e editar arquivos, verificar serviços e rodar testes em servidores cadastrados.
-- GitHub: repositórios, arquivos, commits, branches, pull requests, Actions, logs e artefatos.
-- Navegador visual com sessão persistente: abrir páginas, inspecionar DOM, clicar, preencher, navegar e baixar arquivos.
-- MCP: descobrir e executar ferramentas de servidores MCP conectados.
-- Docker remoto por SSH: status, logs e reinício de containers.
-- Memória local: decisões, caminhos, erros corrigidos e estado do projeto.
+- O NETWORK captura áudio PCM16 mono a 16 kHz no Android e detecta fala localmente.
+- A transcrição é enviada ao endpoint local `/asr`; o texto reconhecido entra no mesmo `ToolAgentService`, preservando o acesso dos agentes às ferramentas.
+- A resposta textual do modelo chega em streaming. O texto é dividido em frases e enviado ao endpoint `/tts` da Lua Nova.
+- O microfone é rearmado durante processamento e reprodução. Uma nova fala invalida a saída anterior, interrompe o agente e descarta áudio antigo.
+- `NetworkVoiceStateMachine` registra os estados `idle`, `listening`, `processing`, `speaking` e `interrupted`, com identificador de turno para ignorar callbacks atrasados.
+- A interface original do NETWORK foi mantida; o chat ao vivo acrescenta apenas o controle e o indicador de estado.
 
-## Limites reais
-
-- O NETWORK não é o Codex App Server nem incorpora o runtime proprietário/gerenciado da OpenAI. Implementa um harness próprio inspirado nos conceitos públicos do Codex: loop de agente, roteamento de ferramentas, estado de sessão, checkpoints e compactação.
-- Não há sandbox isolado gerenciado pelo provedor: ferramentas rodam no aparelho, no navegador ou na VPS escolhida. O ambiente remoto e as permissões dependem das conexões configuradas.
-- A memória é local ao aparelho; não é Mem0 e não sincroniza automaticamente entre dispositivos.
-- O modelo `kilo-auto/free` é dinâmico e pode ter menor qualidade, contexto ou suporte a imagens/ferramentas que modelos pagos.
-- O APK não contém pesos de modelos locais de vários GB.
+**Limite técnico atual:** o reconhecimento ainda é enviado por turno após a detecção de silêncio, e cada resposta de TTS é recebida integralmente antes da reprodução daquela frase. Isso não é transporte de áudio full-duplex contínuo por WebSocket/WebRTC. Não marcar essa etapa como duplex integral até existir e ser validado um transporte incremental de entrada e saída.
 
 ## Build e validação
 
-O workflow `Build NETWORK APK` executa `flutter analyze`, `flutter test`, compila APK Android ARM64 e publica o APK no GitHub Releases e como artefato de CI.
+O workflow principal `.github/workflows/network-apk.yml` executa `flutter analyze`, `flutter test` e compila o APK Android ARM64. O workflow legado `build-micro-apk.yml` prepara uma voz Sherpa/Piper alternativa e não deve ser usado para esta integração Lua Nova.
