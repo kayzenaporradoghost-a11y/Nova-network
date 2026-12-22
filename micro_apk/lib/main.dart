@@ -74,6 +74,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   int _voicePreRollBytes = 0;
   StreamSubscription<Uint8List>? _voicePcmSubscription;
   int _voiceSessionId = 0;
+  int _voiceOutputEpoch = 0;
   String? _queuedVoicePrompt;
   StreamSubscription<dynamic>? _voiceCommandSubscription;
   final ScrollController _chatScroll = ScrollController();
@@ -468,6 +469,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
               // Speaking while a response is active is a barge-in: stop playback
               // and cancel the active Nemotron turn before processing the new utterance.
               if (_running) {
+                _voiceOutputEpoch++;
                 unawaited(_voicePlayer.stop());
                 unawaited(_agent.stop());
               }
@@ -590,6 +592,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (clean.isEmpty) return;
+    final outputEpoch = _voiceOutputEpoch;
     final client = HttpClient();
     try {
       final request = await client.postUrl(
@@ -609,6 +612,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           bytes[8] == 0x57 && bytes[9] == 0x41 &&
           bytes[10] == 0x56 && bytes[11] == 0x45;
       final audioBytes = isWave ? bytes : _pcm16ToWav(bytes, sampleRate: 24000);
+      // A newer microphone turn invalidates audio still being synthesized.
+      if (outputEpoch != _voiceOutputEpoch) return;
       await _voicePlayer.stop();
       await _voicePlayer.play(BytesSource(audioBytes));
     } finally {
