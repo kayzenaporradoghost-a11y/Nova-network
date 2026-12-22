@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show sqrt;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -67,6 +68,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   BytesBuilder? _voicePcm;
   StreamSubscription<Uint8List>? _voicePcmSubscription;
   int _voiceSessionId = 0;
+  String? _queuedVoicePrompt;
   StreamSubscription<dynamic>? _voiceCommandSubscription;
   final ScrollController _chatScroll = ScrollController();
   final List<Map<String, dynamic>> _messages = [];
@@ -496,7 +498,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       final sample = value >= 0x8000 ? value - 0x10000 : value;
       sum += sample * sample;
     }
-    return (sum / samples).sqrt().round();
+    return sqrt(sum / samples).round();
   }
 
   Future<void> _finishVoiceCapture({bool submit = true}) async {
