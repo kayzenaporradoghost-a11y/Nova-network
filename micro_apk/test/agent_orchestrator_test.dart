@@ -20,6 +20,13 @@ void main() {
     expect(selected.any((profile) => profile.domain == 'coding'), isTrue);
   });
 
+  test('English Android specialist labels resolve to canonical catalog IDs', () {
+    final expected = AgentOrchestrator.all.firstWhere((profile) => profile.id == 'android_automa_o_m_vel');
+    expect(AgentOrchestrator.find('Android UI Automation')?.id, expected.id);
+    expect(AgentOrchestrator.find('android mobile automation')?.id, expected.id);
+    expect(AgentOrchestrator.find('Automação da interface Android')?.id, expected.id);
+  });
+
   test('unknown specialist IDs are not resolved', () {
     expect(AgentOrchestrator.find('not_a_real_agent'), isNull);
   });
