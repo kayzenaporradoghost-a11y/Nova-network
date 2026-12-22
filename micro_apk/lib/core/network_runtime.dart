@@ -239,8 +239,38 @@ class BlackChatService {
       final choices = output is Map ? (output['choices'] as List? ?? const []) : const [];
       final message = choices.isNotEmpty && choices.first is Map
           ? (choices.first as Map)['message'] : null;
-      return {'connected': true, 'modelAvailable': true, 'inferenceWorking': message is Map,
-        'inferenceStatus': inference.statusCode, 'sample': message is Map ? message['content']?.toString() : null,
+      if (message is! Map) {
+        return {'connected': true, 'modelAvailable': true, 'inferenceWorking': false,
+          'status': response.statusCode, 'inferenceStatus': inference.statusCode,
+          'endpoint': defaultBaseUrl, 'model': defaultModel};
+      }
+      var toolCallingWorking = false;
+      String? toolCallingError;
+      try {
+        final probe = await http.post(Uri.parse('${defaultBaseUrl}/chat/completions'),
+          headers: const {'Content-Type': 'application/json', 'Accept': 'application/json'},
+          body: jsonEncode({
+            'model': defaultModel,
+            'messages': [{'role': 'user', 'content': 'Use a ferramenta network_probe agora.'}],
+            'tools': [{'type': 'function', 'function': {'name': 'network_probe',
+              'description': 'Verificação técnica sem efeitos colaterais.',
+              'parameters': {'type': 'object', 'properties': {}}}}],
+            'tool_choice': 'required', 'temperature': 0, 'max_tokens': 64, 'stream': false
+          })).timeout(const Duration(seconds: 90));
+        if (probe.statusCode >= 200 && probe.statusCode < 300) {
+          final probeOutput = jsonDecode(probe.body);
+          final probeChoices = probeOutput is Map ? (probeOutput['choices'] as List? ?? const []) : const [];
+          final probeMessage = probeChoices.isNotEmpty && probeChoices.first is Map
+              ? (probeChoices.first as Map)['message'] : null;
+          toolCallingWorking = probeMessage is Map &&
+              probeMessage['tool_calls'] is List && (probeMessage['tool_calls'] as List).isNotEmpty;
+        } else {
+          toolCallingError = 'HTTP ${probe.statusCode}: ' + (probe.body.length > 500 ? probe.body.substring(0, 500) : probe.body);
+        }
+      } catch (error) { toolCallingError = error.toString(); }
+      return {'connected': true, 'modelAvailable': true, 'inferenceWorking': true,
+        'toolCallingWorking': toolCallingWorking, 'toolCallingError': toolCallingError,
+        'inferenceStatus': inference.statusCode, 'sample': message['content']?.toString(),
         'status': response.statusCode, 'endpoint': defaultBaseUrl, 'model': defaultModel};
     } catch (error) {
       return {'connected': true, 'modelAvailable': true, 'inferenceWorking': false,
