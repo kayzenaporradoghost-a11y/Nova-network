@@ -700,7 +700,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         final plain = raw.replaceAll(RegExp(r'<[^>]+>'), ' ')
             .replaceAll('&amp;', '&').replaceAll('&lt;', '<')
             .replaceAll('&gt;', '>').replaceAll('&quot;', '"')
-            .replaceAll(RegExp(r'\\s+'), ' ').trim();
+            .replaceAll(RegExp(r'\s+'), ' ').trim();
         if (plain.isNotEmpty) chunks.add(plain);
       }
       final extracted = chunks.join('\n');
