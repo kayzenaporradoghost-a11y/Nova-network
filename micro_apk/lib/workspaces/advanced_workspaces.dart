@@ -207,9 +207,13 @@ class _AiConfigurationWorkspaceState extends State<AiConfigurationWorkspace> {
           else if (_backendError != null) Text('FALHA: ' + _backendError!, style: const TextStyle(fontSize: 11, color: Colors.orangeAccent))
           else if (_backend != null) Text(
             _backend!['connected'] == true
-              ? (_backend!['modelAvailable'] == true ? 'API CONECTADA · Nemotron disponível' : 'API CONECTADA · Modelo esperado não listado: ' + (_backend!['availableModels']?.toString() ?? ''))
+              ? (_backend!['modelAvailable'] != true
+                  ? 'API CONECTADA · Nemotron não encontrado: ' + (_backend!['availableModels']?.toString() ?? '')
+                  : (_backend!['inferenceWorking'] == true
+                      ? 'API + NEMOTRON + INFERÊNCIA OK · ' + (_backend!['sample']?.toString() ?? '')
+                      : 'API e modelo encontrados, mas a inferência falhou: ' + (_backend!['inferenceError']?.toString() ?? 'HTTP ' + (_backend!['inferenceStatus']?.toString() ?? '?'))))
               : 'API respondeu HTTP ' + (_backend!['status']?.toString() ?? '?') + ': ' + (_backend!['error']?.toString() ?? ''),
-            style: TextStyle(fontSize: 11, color: _backend!['connected'] == true && _backend!['modelAvailable'] == true ? Colors.lightGreenAccent : Colors.orangeAccent))
+            style: TextStyle(fontSize: 11, color: _backend!['connected'] == true && _backend!['modelAvailable'] == true && _backend!['inferenceWorking'] == true ? Colors.lightGreenAccent : Colors.orangeAccent))
           else const Text('Teste a API para confirmar conectividade e presença do modelo.', style: TextStyle(fontSize: 10, color: _muted)),
           const SizedBox(height: 10),
           OutlinedButton.icon(onPressed: _testing ? null : _testBackend,
