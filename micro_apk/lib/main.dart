@@ -469,7 +469,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           final rms = level / 32768.0;
           final outputPlaying = _voicePlayer.state == PlayerState.playing || _running;
           if (!_voiceDetected && rms < 0.06) {
-            _voiceNoiseFloor = (_voiceNoiseFloor * 0.82 + rms * 0.18).clamp(0.0015, 0.06);
+            _voiceNoiseFloor = (_voiceNoiseFloor * 0.82 + rms * 0.18).clamp(0.0015, 0.06).toDouble();
           }
           final threshold = outputPlaying
               ? (_voiceNoiseFloor * 3.2).clamp(0.032, 1.0)
