@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -561,11 +562,41 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       }
       final bytes = Uint8List.fromList(await response.fold<List<int>>(<int>[], (buffer, chunk) { buffer.addAll(chunk); return buffer; }));
       if (bytes.isEmpty) throw const FormatException('Lua Nova retornou áudio vazio.');
+      final isWave = bytes.length >= 12 &&
+          bytes[0] == 0x52 && bytes[1] == 0x49 &&
+          bytes[2] == 0x46 && bytes[3] == 0x46 &&
+          bytes[8] == 0x57 && bytes[9] == 0x41 &&
+          bytes[10] == 0x56 && bytes[11] == 0x45;
+      final audioBytes = isWave ? bytes : _pcm16ToWav(bytes, sampleRate: 24000);
       await _voicePlayer.stop();
-      await _voicePlayer.play(BytesSource(bytes));
+      await _voicePlayer.play(BytesSource(audioBytes));
     } finally {
       client.close(force: true);
     }
+  }
+
+  Uint8List _pcm16ToWav(Uint8List pcm, {required int sampleRate}) {
+    final header = ByteData(44);
+    final dataLength = pcm.length;
+    void ascii(int offset, String value) {
+      for (var i = 0; i < value.length; i++) {
+        header.setUint8(offset + i, value.codeUnitAt(i));
+      }
+    }
+    ascii(0, 'RIFF');
+    header.setUint32(4, 36 + dataLength, Endian.little);
+    ascii(8, 'WAVE');
+    ascii(12, 'fmt ');
+    header.setUint32(16, 16, Endian.little);
+    header.setUint16(20, 1, Endian.little);
+    header.setUint16(22, 1, Endian.little);
+    header.setUint32(24, sampleRate, Endian.little);
+    header.setUint32(28, sampleRate * 2, Endian.little);
+    header.setUint16(32, 2, Endian.little);
+    header.setUint16(34, 16, Endian.little);
+    ascii(36, 'data');
+    header.setUint32(40, dataLength, Endian.little);
+    return Uint8List.fromList([...header.buffer.asUint8List(), ...pcm]);
   }
 
   Future<void> _persist() async {
