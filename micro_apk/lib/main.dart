@@ -80,6 +80,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   int _voiceOutputEpoch = 0;
   Future<void> _voiceSpeechQueue = Future<void>.value();
   bool _voiceContinuous = false;
+  HttpClient? _voiceAsrClient;
   final NetworkVoiceStateMachine _voiceMachine = NetworkVoiceStateMachine();
   String? _queuedVoicePrompt;
   int? _queuedVoiceTurnId;
@@ -431,6 +432,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       // microfone pode estar momentaneamente desarmado entre dois turnos.
       _voiceContinuous = false;
       _voiceMachine.stop();
+      _voiceAsrClient?.close(force: true);
+      _voiceAsrClient = null;
       _voiceOutputEpoch++;
       unawaited(_voicePlayer.stop());
       unawaited(_agent.stop());
@@ -489,7 +492,9 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           if (!mounted || sessionId != _voiceSessionId || !_listening) return;
           final level = _pcm16Rms(chunk);
           final rms = level / 32768.0;
-          final outputPlaying = _voicePlayer.state == PlayerState.playing || _running;
+          final outputPlaying = _voicePlayer.state == PlayerState.playing || _running ||
+              _voiceMachine.state == NetworkVoiceState.processing ||
+              _voiceMachine.state == NetworkVoiceState.speaking;
           if (!_voiceDetected && rms < 0.06) {
             _voiceNoiseFloor = (_voiceNoiseFloor * 0.82 + rms * 0.18).clamp(0.0015, 0.06).toDouble();
           }
@@ -516,6 +521,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
               _voicePreRollBytes = 0;
               // Barge-in invalidates pending speech and stops current playback.
               if (outputPlaying) {
+                _voiceAsrClient?.close(force: true);
+                _voiceAsrClient = null;
                 _voiceOutputEpoch++;
                 unawaited(_voicePlayer.stop());
                 unawaited(_agent.stop());
@@ -614,6 +621,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     try {
       final wav = _pcm16ToWav(pcm, sampleRate: 16000);
       final client = HttpClient();
+      _voiceAsrClient = client;
       try {
         final request = await client.postUrl(Uri.parse('${BlackChatService.serviceBaseUrl}/asr'));
         request.headers.contentType = ContentType.json;
@@ -629,10 +637,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
             ? (decoded['text'] ?? decoded['transcript'] ?? decoded['transcription'] ?? '').toString().trim()
             : decoded.toString().trim();
         if (transcript.isEmpty) throw const FormatException('O ASR local não retornou uma transcrição.');
-        if (!mounted || !_voiceContinuous) return;
+        if (!mounted || !_voiceContinuous || !_voiceMachine.isCurrentTurn(voiceTurnId)) return;
         _composer.text = transcript;
         await _send(speakResponse: true, promptOverride: transcript, voiceTurnId: voiceTurnId);
       } finally {
+        if (identical(_voiceAsrClient, client)) _voiceAsrClient = null;
         client.close(force: true);
       }
     } catch (error) {
