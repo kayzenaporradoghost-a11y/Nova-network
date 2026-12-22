@@ -580,6 +580,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       return;
     }
     await _setFloatingBubbleState('working');
+    // Re-arm the microphone while ASR, Nemotron and Lua Nova are working.
+    // This keeps input live during processing/playback so VAD can barge in.
+    if (restartAfterTurn && _voiceContinuous && mounted) {
+      unawaited(_toggleVoiceInput(autoSend: true));
+    }
     try {
       final wav = _pcm16ToWav(pcm, sampleRate: 16000);
       final client = HttpClient();
@@ -598,14 +603,14 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
             ? (decoded['text'] ?? decoded['transcript'] ?? decoded['transcription'] ?? '').toString().trim()
             : decoded.toString().trim();
         if (transcript.isEmpty) throw const FormatException('O ASR local não retornou uma transcrição.');
-        if (!mounted || sessionId != _voiceSessionId) return;
+        if (!mounted || !_voiceContinuous) return;
         _composer.text = transcript;
         await _send(speakResponse: true, promptOverride: transcript);
       } finally {
         client.close(force: true);
       }
     } catch (error) {
-      if (mounted && sessionId == _voiceSessionId) {
+      if (mounted && _voiceContinuous) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Falha no reconhecimento local da VPS: $error')),
         );
