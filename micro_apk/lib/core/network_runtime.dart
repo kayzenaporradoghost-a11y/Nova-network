@@ -336,6 +336,7 @@ class ToolAgentService {
     {'type':'function','function':{'name':'media_generate_image','description':'Gera uma imagem real a partir de texto. Tenta primeiro AI Horde anônimo; se falhar, alterna para Vexa AI (gateway público de imagem). Baixa e salva o arquivo no armazenamento local do NETWORK. Nenhum dos dois exige chave pessoal; disponibilidade e limites variam. Use quando o usuário pedir para criar/desenhar/gerar uma imagem.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição detalhada da imagem.'},'width':{'type':'integer','enum':[256,384,512]},'height':{'type':'integer','enum':[256,384,512]}},'required':['prompt']}}},
     {'type':'function','function':{'name':'agent_consult','description':'Consulta de 1 a 2 especialistas por rodada, escolhidos do catálogo de 130, em paralelo quando forem independentes. Não existe limite artificial de duração, tentativas ou rodadas de análise: faça novas rodadas quando houver progresso útil e a tarefa ainda não estiver resolvida. Selecione especialistas pertinentes; não convoque todos sem necessidade, pois isso aumenta latência e pode provocar HTTP 429. Eles analisam e recomendam, mas não executam ações; o Executor principal mantém controle exclusivo da interface. Você decide quando a análise basta e continua responsável pela decisão final.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':2,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
     {'type':'function','function':{'name':'agent_performance_report','description':'Retorna métricas de latência p50/p95 coletadas neste processo: eventos de Acessibilidade, inferência, especialistas e ferramentas.','parameters':{'type':'object','properties':{}}}},
+    {'type':'function','function':{'name':'ai_backend_status','description':'Verifica a API local da VPS consultando /v1/models e confirma se NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:Q4_K_M está disponível. Somente leitura; nunca troca de provedor.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_agent_status','description':'Retorna métricas reais do motor nativo Android: papéis Navigator/Executor/Verifier, ações medidas, falhas e latência p50/p95. Consulta somente.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'memory_list','description':'Lista as notas persistentes do usuário no NETWORK. Consulte antes de repetir decisões ou iniciar trabalhos em andamento.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'memory_search','description':'Busca contexto, decisões e histórico nas notas persistentes do NETWORK.','parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query']}}},
@@ -718,7 +719,7 @@ class ToolAgentService {
     return {'saved':true,'file':name,'path':file.path};
   }
 
-  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_device_snapshot','phone_battery_info','phone_network_info','phone_storage_info','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text','phone_agent_status'};
+  static const Set<String> _readOnlyTools = {'agent_consult','agent_performance_report','ai_backend_status','ssh_list','github_repositories','web_search','web_open','memory_list','memory_search','app_knowledge_search','app_knowledge_list','phone_list_apps','phone_android_sensitivity','phone_device_snapshot','phone_battery_info','phone_network_info','phone_storage_info','phone_screen_read','phone_screen_ocr_capture','phone_window_capabilities','phone_window_list','phone_window_read','phone_wait_for_text','phone_agent_status'};
 
   static Future<Map<String,dynamic>> readCurrentScreenOcr() async {
     final service = ToolAgentService._screenOcrFactory();
@@ -1420,7 +1421,9 @@ class ToolAgentService {
           ? await _consultSpecialists(args,onProgress)
           : name == 'agent_performance_report'
               ? <String,dynamic>{'dart':AgentPerformanceMetrics.snapshot(),'android':await _channel.invokeMethod<dynamic>('phone_agent_status')}
-              : await _executeTool(name,args,accessMode:accessMode,confirmDangerous:confirmDangerous,openAppFeature:openAppFeature);
+              : name == 'ai_backend_status'
+                  ? await ai.checkBackend()
+                  : await _executeTool(name,args,accessMode:accessMode,confirmDangerous:confirmDangerous,openAppFeature:openAppFeature);
       final safeOutput = await _resolveJsonValue(output);
       return {'role':'tool','tool_call_id':id ?? '', 'content':jsonEncode(safeOutput)};
     } catch (error) {
@@ -1660,7 +1663,7 @@ class ToolAgentService {
           final call = Map<String,dynamic>.from(raw as Map);
           final function = Map<String,dynamic>.from(call['function'] as Map);
           const safeIndependentReads = {
-            'memory_list', 'memory_search', 'app_knowledge_search',
+            'memory_list', 'memory_search', 'ai_backend_status', 'app_knowledge_search',
             'app_knowledge_list', 'web_search', 'web_open', 'ssh_list',
             'github_repositories', 'phone_list_apps',
             'phone_android_sensitivity', 'phone_screen_read',
