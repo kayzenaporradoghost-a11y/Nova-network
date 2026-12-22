@@ -577,21 +577,30 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   Future<void> _speakNetworkText(String text) async {
-    final clean = text.replaceAll(RegExp(r'```[\s\S]*?```'), ' ').replaceAll(RegExp(r'[#*_>`]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    final clean = text
+        .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
+        .replaceAll(RegExp(r'[#*_>`]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
     if (clean.isEmpty) return;
+    final client = HttpClient();
     try {
-      _voiceTtsLoading ??= _initializeVoiceModel();
-      await _voiceTtsLoading;
-      final tts = _voiceTts;
-      if (tts == null) return;
-      final spoken = clean.length > 1200 ? clean.substring(0, 1200) : clean;
-      final audio = tts.generate(text: spoken, sid: 0, speed: 1.08);
-      final temp = await getTemporaryDirectory();
-      final wav = '${temp.path}/network_voice_reply.wav';
-      sherpa.writeWave(filename: wav, samples: audio.samples, sampleRate: audio.sampleRate);
+      final request = await client.postUrl(
+        Uri.parse('https://vmi3858750.contaboserver.net/tts'),
+      );
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode({'text': clean.length > 1200 ? clean.substring(0, 1200) : clean}));
+      final response = await request.close();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException('Lua Nova HTTP ${response.statusCode}');
+      }
+      final bytes = await consolidateHttpClientResponseBytes(response);
+      if (bytes.isEmpty) throw const FormatException('Lua Nova retornou áudio vazio.');
       await _voicePlayer.stop();
-      await _voicePlayer.play(DeviceFileSource(wav));
-    } catch (_) {}
+      await _voicePlayer.play(BytesSource(bytes));
+    } finally {
+      client.close(force: true);
+    }
   }
 
   Future<void> _persist() async {
