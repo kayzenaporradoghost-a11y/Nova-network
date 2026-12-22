@@ -58,58 +58,6 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Prepare bundled female Brazilian Portuguese neural voice
-        shell: bash
-        run: |
-          set -euo pipefail
-          VOICE_DIR="$GITHUB_WORKSPACE/micro_apk/assets/network_voice"
-          mkdir -p "$VOICE_DIR"
-          cd "$VOICE_DIR"
-          curl -fL --retry 5 --retry-delay 2 "https://huggingface.co/Phoonnx/pipertts_pt-BR_dii/resolve/main/dii_pt-BR.onnx" -o dii_pt-BR.onnx
-          curl -fL --retry 5 --retry-delay 2 "https://huggingface.co/Phoonnx/pipertts_pt-BR_dii/resolve/main/dii_pt-BR.onnx.json" -o dii_pt-BR.onnx.json
-          curl -fL --retry 5 --retry-delay 2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2" -o espeak-ng-data.tar.bz2
-          python -m pip install --upgrade pip
-          python -m pip install onnx==1.17.0
-          python - <<'PY'
-          import json
-          import onnx
-          from pathlib import Path
-
-          root = Path(".")
-          model_path = root / "dii_pt-BR.onnx"
-          config = json.loads((root / "dii_pt-BR.onnx.json").read_text(encoding="utf-8"))
-          with (root / "tokens.txt").open("w", encoding="utf-8") as out:
-              for symbol, ids in config["phoneme_id_map"].items():
-                  out.write(f"{symbol} {ids[0]}\n")
-          model = onnx.load(str(model_path))
-          metadata = {
-              "model_type": "vits",
-              "comment": "piper",
-              "language": "pt_BR",
-              "voice": config["espeak"]["voice"],
-              "has_espeak": 1,
-              "n_speakers": config["num_speakers"],
-              "sample_rate": config["audio"]["sample_rate"],
-          }
-          for key, value in metadata.items():
-              item = model.metadata_props.add()
-              item.key = key
-              item.value = str(value)
-          onnx.save(model, str(model_path))
-          print("Voice model converted for sherpa-onnx.")
-          PY
-          tar -xjf espeak-ng-data.tar.bz2
-          rm -f espeak-ng-data.tar.bz2 dii_pt-BR.onnx.json
-          cd "$GITHUB_WORKSPACE/micro_apk"
-          while IFS= read -r directory; do
-            relative="${directory#./}"
-            printf '    - %s/\n' "$relative" >> pubspec.yaml
-          done < <(find assets/network_voice -mindepth 1 -type d | sort)
-          test -s assets/network_voice/dii_pt-BR.onnx
-          test -s assets/network_voice/tokens.txt
-          test -d assets/network_voice/espeak-ng-data
-          du -sh assets/network_voice
-
       - name: Prepare Android project scaffolding
         working-directory: micro_apk
         run: flutter create --platforms=android --project-name micro_apk .
