@@ -420,10 +420,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
                 : '$previous\\n\\n$failure';
       });
     } finally {
-      if (voiceTurnId != null && _voiceMachine.isCurrentTurn(voiceTurnId) &&
-          _voiceMachine.state == NetworkVoiceState.processing) {
-        _voiceMachine.resumeListening(voiceTurnId);
-      }
       if (mounted) setState(() { _running = false; _activity = 'SISTEMA PRONTO'; });
       await _persist();
       _scrollToEnd();
@@ -978,6 +974,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
                 : '$previous\\n\\n$failure';
       });
     } finally {
+      if (voiceTurnId != null && _voiceMachine.isCurrentTurn(voiceTurnId) &&
+          _voiceMachine.state == NetworkVoiceState.processing) {
+        _voiceMachine.resumeListening(voiceTurnId);
+      }
       if (mounted) setState(() { _running = false; _activity = 'SISTEMA PRONTO'; });
       await _persist();
       _scrollToEnd();
