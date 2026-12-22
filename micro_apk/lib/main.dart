@@ -454,6 +454,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       final requested = await Permission.microphone.request();
       if (!requested.isGranted) {
         _voiceContinuous = false;
+        _voiceMachine.stop();
         await _setFloatingBubbleState('error');
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -505,6 +506,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
             if (starting) {
               _voiceDetected = true;
               _voiceMachine.beginTurn(bargeIn: outputPlaying);
+              if (mounted) setState(() {});
               // Preserve the leading phonemes with the same eight-frame pre-roll
               // used by the validated NETWORK voice client.
               for (final previous in _voicePreRoll) {
@@ -558,6 +560,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     } catch (error) {
       _voiceContinuous = false;
       _voiceSessionId++;
+      _voiceMachine.stop();
       await _recorder.stop();
       if (mounted) setState(() => _listening = false);
       await _setFloatingBubbleState('error');
@@ -601,6 +604,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
     final voiceTurnId = _voiceMachine.turnId;
     _voiceMachine.markProcessing(voiceTurnId);
+    if (mounted) setState(() {});
     await _setFloatingBubbleState('working');
     // Re-arm the microphone while ASR, Nemotron and Lua Nova are working.
     // This keeps input live during processing/playback so VAD can barge in.
@@ -721,6 +725,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       // A newer microphone turn invalidates audio still being synthesized.
       if (outputEpoch != _voiceOutputEpoch || !_voiceMachine.isCurrentTurn(expectedTurnId)) return;
       _voiceMachine.markSpeaking(expectedTurnId);
+      if (mounted) setState(() {});
       await _voicePlayer.stop();
       final playbackDone = _voicePlayer.onPlayerStateChanged.firstWhere(
         (state) => state == PlayerState.completed || state == PlayerState.stopped,
@@ -730,7 +735,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       await _voicePlayer.play(BytesSource(audioBytes));
       if (outputEpoch == _voiceOutputEpoch && _voiceMachine.isCurrentTurn(expectedTurnId)) {
         await playbackDone;
-        if (_voiceContinuous) _voiceMachine.resumeListening(expectedTurnId);
+        if (_voiceContinuous) {
+          _voiceMachine.resumeListening(expectedTurnId);
+          if (mounted) setState(() {});
+        }
       }
     } finally {
       client.close(force: true);
