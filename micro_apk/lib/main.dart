@@ -70,6 +70,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   Timer? _voiceSilenceTimer;
   Timer? _voiceMaxTimer;
   BytesBuilder? _voicePcm;
+  final List<Uint8List> _voicePreRoll = <Uint8List>[];
+  int _voicePreRollBytes = 0;
   StreamSubscription<Uint8List>? _voicePcmSubscription;
   int _voiceSessionId = 0;
   String? _queuedVoicePrompt;
@@ -438,6 +440,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _voiceSessionId++;
     final sessionId = _voiceSessionId;
     _voicePcm = BytesBuilder(copy: false);
+    _voicePreRoll.clear();
+    _voicePreRollBytes = 0;
     _voiceDetected = false;
     try {
       final stream = await _recorder.startStream(const RecordConfig(
@@ -454,6 +458,20 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           if (!mounted || sessionId != _voiceSessionId || !_listening) return;
           final level = _pcm16Rms(chunk);
           if (level >= 550) {
+            if (!_voiceDetected) {
+              // Preserve the leading consonants without writing audio to disk.
+              for (final previous in _voicePreRoll) {
+                _voicePcm?.add(previous);
+              }
+              _voicePreRoll.clear();
+              _voicePreRollBytes = 0;
+              // Speaking while a response is active is a barge-in: stop playback
+              // and cancel the active Nemotron turn before processing the new utterance.
+              if (_running) {
+                unawaited(_voicePlayer.stop());
+                unawaited(_agent.stop());
+              }
+            }
             _voiceDetected = true;
             _voiceSilenceTimer?.cancel();
           }
@@ -464,6 +482,14 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
               _voiceSilenceTimer = Timer(const Duration(milliseconds: 1050), () {
                 if (sessionId == _voiceSessionId) _finishVoiceCapture();
               });
+            }
+          } else {
+            // Keep a short in-memory pre-roll so VAD does not clip the first
+            // phoneme. Bound it to 300 ms at 16 kHz / mono / PCM16.
+            _voicePreRoll.add(Uint8List.fromList(chunk));
+            _voicePreRollBytes += chunk.length;
+            while (_voicePreRollBytes > 9600 && _voicePreRoll.isNotEmpty) {
+              _voicePreRollBytes -= _voicePreRoll.removeAt(0).length;
             }
           }
         },
@@ -513,6 +539,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     try { await _recorder.stop(); } catch (_) {}
     final pcm = _voicePcm?.takeBytes() ?? Uint8List(0);
     _voicePcm = null;
+    _voicePreRoll.clear();
+    _voicePreRollBytes = 0;
     if (mounted) setState(() => _listening = false);
     if (!submit || !_voiceDetected || pcm.length < 3200) {
       await _setFloatingBubbleState('idle');
