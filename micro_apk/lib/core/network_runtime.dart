@@ -187,17 +187,31 @@ class BlackChatService {
     if (apiKey.trim().isEmpty) { await _secure.delete(key:tokenKey); } else { await _secure.write(key:tokenKey,value:apiKey.trim()); }
     await _secure.write(key:promptKey,value:prompt.trim());
   }
-  Future<String> get endpoint async => await _secure.read(key:endpointKey) ?? defaultBaseUrl;
+  Future<String> get endpoint async {
+    final saved = (await _secure.read(key: endpointKey))?.trim();
+    if (saved == null || saved.isEmpty || saved.contains('kilo.ai')) {
+      if (saved != null && saved.contains('kilo.ai')) {
+        await _secure.delete(key: tokenKey);
+        await _secure.write(key: endpointKey, value: defaultBaseUrl);
+        await _secure.write(key: modelKey, value: defaultModel);
+      }
+      return defaultBaseUrl;
+    }
+    return saved;
+  }
   Future<String> get model async {
     final saved = await _secure.read(key:modelKey);
-    // Migra automaticamente a configuração antiga de teste NVIDIA para o roteador
-    // gratuito do Kilo, que escolhe modelos free disponíveis dinamicamente.
+    // Migra configurações antigas de provedores externos para o modelo local da VPS.
     if (saved == null || saved.trim().isEmpty || saved == 'kilo-auto/free' || saved == 'nvidia/nemotron-3.5-super-vl:free') {
       return defaultModel;
     }
     return saved;
   }
-  Future<String> get apiKey async => await _secure.read(key:tokenKey) ?? '';
+  Future<String> get apiKey async {
+    final base = Uri.tryParse(await endpoint);
+    if (base?.host == 'vmi3858750.contaboserver.net') return '';
+    return await _secure.read(key: tokenKey) ?? '';
+  }
   static const String _baseSystemPrompt = '''
 Você é NETWORK, um agente autônomo de uso geral. Seu trabalho é concluir tarefas reais, não apenas explicar como fazê-las.
 AUTONOMIA E VELOCIDADE: execute o objetivo diretamente. Não faça pré-auditoria, inventário, consulta de especialistas, leitura de tela ou busca de memória antes da primeira ação útil, exceto quando o pedido depender explicitamente de contexto que ainda não está disponível. Use o snapshot/evento mais recente já recebido; não solicite nova leitura se ele já contém o alvo. Se o alvo estiver visível, aja imediatamente.
