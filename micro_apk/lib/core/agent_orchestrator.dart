@@ -19,10 +19,15 @@ class AgentOrchestrator {
       .replaceAll(RegExp(r'^_|_$'), '');
 
   static String _normalize(String value) => value.toLowerCase()
-      .replaceAll('á','a').replaceAll('à','a').replaceAll('ã','a').replaceAll('â','a')
-      .replaceAll('é','e').replaceAll('ê','e').replaceAll('í','i')
-      .replaceAll('ó','o').replaceAll('ô','o').replaceAll('õ','o')
-      .replaceAll('ú','u').replaceAll('ç','c');
+      .replaceAll(RegExp(r'[áàâãä]'), 'a')
+      .replaceAll(RegExp(r'[éèêë]'), 'e')
+      .replaceAll(RegExp(r'[íìîï]'), 'i')
+      .replaceAll(RegExp(r'[óòôõö]'), 'o')
+      .replaceAll(RegExp(r'[úùûü]'), 'u')
+      .replaceAll('ç', 'c')
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
 
   static final List<SpecialistProfile> all = List<SpecialistProfile>.unmodifiable([
     for (final domain in _domains)
@@ -50,6 +55,13 @@ class AgentOrchestrator {
     // embora o catálogo use IDs canônicos em português.
     const aliases = <String, String>{
       'android ui automation': 'android_automa_o_m_vel',
+      'android ui automator': 'android_automa_o_m_vel',
+      'android mobile automation': 'android_automa_o_m_vel',
+      'mobile ui automation': 'android_automa_o_m_vel',
+      'android screen automation': 'android_automa_o_m_vel',
+      'automacao da interface android': 'android_automa_o_m_vel',
+      'automacao android': 'android_automa_o_m_vel',
+      'android interface automation': 'android_automa_o_m_vel',
       'android automation': 'android_automa_o_m_vel',
       'android ui': 'android_estado_de_interface',
       'android accessibility': 'android_acessibilidade',
