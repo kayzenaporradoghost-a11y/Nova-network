@@ -423,9 +423,21 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   }
 
   Future<void> _toggleVoiceInput({bool autoSend = false}) async {
-    if (_listening) {
+    if (_voiceContinuous || _listening) {
+      // Encerrar o modo ao vivo também durante ASR/processamento, quando o
+      // microfone pode estar momentaneamente desarmado entre dois turnos.
       _voiceContinuous = false;
-      await _finishVoiceCapture(restartAfterTurn: false);
+      _voiceSessionId++;
+      _voiceSilenceTimer?.cancel();
+      _voiceMaxTimer?.cancel();
+      await _voicePcmSubscription?.cancel();
+      _voicePcmSubscription = null;
+      try { await _recorder.stop(); } catch (_) {}
+      _voicePcm = null;
+      _voicePreRoll.clear();
+      _voicePreRollBytes = 0;
+      if (mounted) setState(() => _listening = false);
+      await _setFloatingBubbleState('idle');
       return;
     }
     _voiceContinuous = true;
@@ -588,7 +600,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       final wav = _pcm16ToWav(pcm, sampleRate: 16000);
       final client = HttpClient();
       try {
-        final request = await client.postUrl(Uri.parse('https://vmi3858750.contaboserver.net/asr'));
+        final request = await client.postUrl(Uri.parse('${BlackChatService.serviceBaseUrl}/asr'));
         request.headers.contentType = ContentType.json;
         request.write(jsonEncode({'audio': base64Encode(wav), 'language': 'pt'}));
         final response = await request.close().timeout(const Duration(seconds: 120));
@@ -676,7 +688,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     final client = HttpClient();
     try {
       final request = await client.postUrl(
-        Uri.parse('https://vmi3858750.contaboserver.net/tts'),
+        Uri.parse('${BlackChatService.serviceBaseUrl}/tts'),
       );
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode({'text': clean}));
@@ -1390,7 +1402,7 @@ Future<void> _deleteConversation(String id) async {
             decoration: const InputDecoration(hintText: 'Faça qualquer coisa', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, fillColor: Colors.transparent, contentPadding: EdgeInsets.fromLTRB(13, 12, 13, 6))),
           Padding(padding: const EdgeInsets.fromLTRB(7, 0, 7, 6), child: Row(children: [
             _composerAction(Icons.add, 'Adicionar anexo', _running ? null : _pickFiles),
-            _composerAction(_listening ? Icons.mic : Icons.mic_none, _listening ? 'Parar ditado' : 'Ditado em português', _running ? null : _toggleVoiceInput),
+            _composerAction(_listening ? Icons.graphic_eq : Icons.mic_none, _voiceContinuous ? 'Encerrar chat ao vivo' : 'Iniciar chat ao vivo', _toggleVoiceInput),
             const Spacer(),
             SizedBox(width: 30, height: 30, child: FilledButton(
               onPressed: _running ? _stopAgent : _send,
