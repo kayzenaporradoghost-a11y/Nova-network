@@ -40,7 +40,47 @@ class AgentOrchestrator {
   ]);
 
   static SpecialistProfile? find(String id) {
-    for (final profile in all) { if (profile.id == id) return profile; }
+    final requested = _normalize(id).trim();
+    for (final profile in all) {
+      if (profile.id == id || _normalize(profile.id) == requested ||
+          _normalize(profile.name) == requested) return profile;
+    }
+
+    // Modelos podem devolver o nome humano do especialista em inglês,
+    // embora o catálogo use IDs canônicos em português.
+    const aliases = <String, String>{
+      'android ui automation': 'android_automacao_movel',
+      'android automation': 'android_automacao_movel',
+      'android ui': 'android_estado_de_interface',
+      'android accessibility': 'android_acessibilidade',
+      'android app navigation': 'android_navegacao_de_aplicativos',
+      'android gestures': 'android_gestos_e_entrada',
+      'mobile automation': 'android_automacao_movel',
+      'flutter specialist': 'coding_flutter_e_dart',
+      'android specialist': 'android_automacao_movel',
+    };
+    final canonicalId = aliases[requested];
+    if (canonicalId != null) {
+      for (final profile in all) {
+        if (profile.id == canonicalId) return profile;
+      }
+    }
+
+    // Fallback semântico restrito ao domínio citado, evitando rejeitar
+    // nomes descritivos que não sejam IDs literais do catálogo.
+    if (requested.contains('android') || requested.contains('mobile')) {
+      final mobileTask = '$id automação interface Android celular';
+      final candidates = route(mobileTask, limit: 10)
+          .where((profile) => profile.domain == 'android');
+      for (final profile in candidates) {
+        if (requested.contains('automation') || requested.contains('automacao') ||
+            requested.contains('ui')) {
+          if (profile.id == 'android_automacao_movel' ||
+              profile.id == 'android_estado_de_interface') return profile;
+        }
+      }
+      return candidates.isEmpty ? null : candidates.first;
+    }
     return null;
   }
 
