@@ -390,7 +390,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
-          if (speakResponse) _queueSpeechFromText(chunk, flush: false);
           if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
           if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
@@ -893,6 +892,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         onTextChunk: (chunk) {
           if (!mounted || _messages.isEmpty) return;
           liveResponse.write(chunk);
+          if (speakResponse) _queueSpeechFromText(chunk, flush: false);
           if (_activity != 'GERANDO RESPOSTA') _activity = 'GERANDO RESPOSTA';
           final now = DateTime.now();
           if (now.difference(lastUiUpdate) >= const Duration(milliseconds:50)) {
