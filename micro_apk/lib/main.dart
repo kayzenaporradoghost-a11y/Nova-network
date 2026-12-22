@@ -594,7 +594,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException('Lua Nova HTTP ${response.statusCode}');
       }
-      final bytes = await consolidateHttpClientResponseBytes(response);
+      final bytes = Uint8List.fromList(await response.fold<List<int>>(<int>[], (buffer, chunk) { buffer.addAll(chunk); return buffer; }));
       if (bytes.isEmpty) throw const FormatException('Lua Nova retornou áudio vazio.');
       await _voicePlayer.stop();
       await _voicePlayer.play(BytesSource(bytes));
