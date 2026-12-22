@@ -625,12 +625,13 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     final pending = _pendingSpeechText.toString();
     // Send complete phrases to Lua Nova as soon as the model streams them;
     // keep an unfinished phrase buffered to avoid choppy, token-sized speech.
-    final boundary = RegExp(r'[.!?;:](?:["”’)]*)\\s+');
+    final boundary = RegExp(r'[.!?;:](?:["”’)]*)\s+');
     var consumed = 0;
     for (final match in boundary.allMatches(pending)) {
       final phrase = pending.substring(consumed, match.end).trim();
       if (phrase.isNotEmpty) {
-        _voiceSpeechQueue = _voiceSpeechQueue.then((_) => _speakNetworkText(phrase))
+        final speechEpoch = _voiceOutputEpoch;
+        _voiceSpeechQueue = _voiceSpeechQueue.then((_) => _speakNetworkText(phrase, expectedEpoch: speechEpoch))
             .catchError((Object error) {
               if (mounted) ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text('Lua Nova: $error')),
@@ -642,7 +643,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (flush) {
       final tail = pending.substring(consumed).trim();
       if (tail.isNotEmpty) {
-        _voiceSpeechQueue = _voiceSpeechQueue.then((_) => _speakNetworkText(tail))
+        final speechEpoch = _voiceOutputEpoch;
+        _voiceSpeechQueue = _voiceSpeechQueue.then((_) => _speakNetworkText(tail, expectedEpoch: speechEpoch))
             .catchError((Object error) {
               if (mounted) ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text('Lua Nova: $error')),
@@ -657,7 +659,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
   }
 
-  Future<void> _speakNetworkText(String text) async {
+  Future<void> _speakNetworkText(String text, {required int expectedEpoch}) async {
+    if (expectedEpoch != _voiceOutputEpoch) return;
     final clean = text
         .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
         .replaceAll(RegExp(r'[#*_>`]'), ' ')
@@ -665,7 +668,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (clean.isEmpty) return;
-    final outputEpoch = _voiceOutputEpoch;
+    final outputEpoch = expectedEpoch;
     final client = HttpClient();
     try {
       final request = await client.postUrl(
@@ -688,7 +691,12 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       // A newer microphone turn invalidates audio still being synthesized.
       if (outputEpoch != _voiceOutputEpoch) return;
       await _voicePlayer.stop();
+      final playbackDone = _voicePlayer.onPlayerComplete.first.timeout(
+        Duration(milliseconds: ((audioBytes.length / 48000) * 1000).ceil() + 4000),
+        onTimeout: () => null,
+      );
       await _voicePlayer.play(BytesSource(audioBytes));
+      if (outputEpoch == _voiceOutputEpoch) await playbackDone;
     } finally {
       client.close(force: true);
     }
