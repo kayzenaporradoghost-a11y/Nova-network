@@ -446,6 +446,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         noiseSuppress: true,
         autoGain: true,
       ));
+      if (mounted) setState(() => _listening = true);
       _voicePcmSubscription = stream.listen(
         (chunk) {
           if (!mounted || sessionId != _voiceSessionId || !_listening) return;
@@ -473,7 +474,6 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
           }
         },
       );
-      if (mounted) setState(() => _listening = true);
       await _setFloatingBubbleState('listening');
       _voiceMaxTimer = Timer(const Duration(minutes: 2), () {
         if (sessionId == _voiceSessionId) _finishVoiceCapture();
@@ -556,6 +556,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     final clean = text
         .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
         .replaceAll(RegExp(r'[#*_>`]'), ' ')
+        .replaceAll(RegExp(r'[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]', unicode: true), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (clean.isEmpty) return;
@@ -565,7 +566,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         Uri.parse('https://vmi3858750.contaboserver.net/tts'),
       );
       request.headers.contentType = ContentType.json;
-      request.write(jsonEncode({'text': clean.length > 1200 ? clean.substring(0, 1200) : clean}));
+      request.write(jsonEncode({'text': clean}));
       final response = await request.close();
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException('Lua Nova HTTP ${response.statusCode}');
