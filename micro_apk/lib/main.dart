@@ -646,7 +646,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       }
     } catch (error) {
       _voiceMachine.resumeListening(voiceTurnId);
-      if (mounted && _voiceContinuous) {
+      if (mounted && _voiceContinuous && _voiceMachine.isCurrentTurn(voiceTurnId)) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Falha no reconhecimento local da VPS: $error')),
         );
