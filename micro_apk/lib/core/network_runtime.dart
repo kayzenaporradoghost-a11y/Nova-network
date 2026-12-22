@@ -392,7 +392,7 @@ class ToolAgentService {
     final tools = [
     {'type':'function','function':{'name':'media_generate_video','description':'Abre o estúdio de geração de vídeo integrado ao NETWORK com o prompt já preenchido e inicia a geração usando Puter.js. Não exige chave de desenvolvedor; Puter pode solicitar autenticação e usa a cota/cobrança da conta do usuário. Use para pedidos de vídeo ou animação.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição completa do vídeo e movimentos desejados.'}},'required':['prompt']}}},
     {'type':'function','function':{'name':'media_generate_image','description':'Gera uma imagem real a partir de texto. Tenta primeiro AI Horde anônimo; se falhar, alterna para Vexa AI (gateway público de imagem). Baixa e salva o arquivo no armazenamento local do NETWORK. Nenhum dos dois exige chave pessoal; disponibilidade e limites variam. Use quando o usuário pedir para criar/desenhar/gerar uma imagem.','parameters':{'type':'object','properties':{'prompt':{'type':'string','description':'Descrição detalhada da imagem.'},'width':{'type':'integer','enum':[256,384,512]},'height':{'type':'integer','enum':[256,384,512]}},'required':['prompt']}}},
-    {'type':'function','function':{'name':'agent_consult','description':'Consulta de 1 a 2 especialistas por rodada, escolhidos do catálogo de 130, em paralelo quando forem independentes. Não existe limite artificial de duração, tentativas ou rodadas de análise: faça novas rodadas quando houver progresso útil e a tarefa ainda não estiver resolvida. Selecione especialistas pertinentes; não convoque todos sem necessidade, pois isso aumenta latência e pode provocar HTTP 429. Eles analisam e recomendam, mas não executam ações; o Executor principal mantém controle exclusivo da interface. Você decide quando a análise basta e continua responsável pela decisão final.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':2,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
+    {'type':'function','function':{'name':'agent_consult','description':'Consulta de 1 a 2 especialistas por rodada. O campo specialists DEVE conter os IDs canônicos exatos listados no CATÁLOGO DE ESPECIALISTAS (ex.: android_automacao_movel), nunca nomes inventados ou rótulos em inglês. Selecione somente IDs copiados literalmente do catálogo. A aplicação também tenta resolver nomes humanos conhecidos para IDs canônicos. Não existe limite artificial de duração, tentativas ou rodadas de análise: faça novas rodadas quando houver progresso útil e a tarefa ainda não estiver resolvida. Selecione especialistas pertinentes; não convoque todos sem necessidade. Eles analisam e recomendam, mas não executam ações; o Executor principal mantém controle exclusivo da interface. Você decide quando a análise basta e continua responsável pela decisão final.','parameters':{'type':'object','properties':{'specialists':{'type':'array','minItems':1,'maxItems':2,'items':{'type':'string'}},'task':{'type':'string'},'context':{'type':'string'}},'required':['specialists','task']}}},
     {'type':'function','function':{'name':'agent_performance_report','description':'Retorna métricas de latência p50/p95 coletadas neste processo: eventos de Acessibilidade, inferência, especialistas e ferramentas.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'ai_backend_status','description':'Verifica a API local da VPS consultando /v1/models e confirma se NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:Q4_K_M está disponível. Somente leitura; nunca troca de provedor.','parameters':{'type':'object','properties':{}}}},
     {'type':'function','function':{'name':'phone_agent_status','description':'Retorna métricas reais do motor nativo Android: papéis Navigator/Executor/Verifier, ações medidas, falhas e latência p50/p95. Consulta somente.','parameters':{'type':'object','properties':{}}}},
@@ -1398,12 +1398,33 @@ class ToolAgentService {
   }
 
   Future<Map<String,dynamic>> _consultSpecialists(Map<String,dynamic> args, void Function(String) onProgress) async {
-    final ids = (args['specialists'] as List? ?? const []).map((value) => value.toString()).toSet().toList();
-    if (ids.isEmpty || ids.length > 2) throw ArgumentError('Escolha de 1 a 2 especialistas distintos em paralelo.');
-    final profiles = ids.map(AgentOrchestrator.find).toList();
-    if (profiles.any((profile) => profile == null)) {
-      final invalid = ids.where((id) => AgentOrchestrator.find(id) == null).join(', ');
-      throw ArgumentError('Especialista não encontrado no catálogo: $invalid');
+    final requested = (args['specialists'] as List? ?? const [])
+        .map((value) => value.toString().trim())
+        .where((value) => value.isNotEmpty)
+        .toList();
+    if (requested.isEmpty || requested.length > 2) {
+      throw ArgumentError('Escolha de 1 a 2 especialistas distintos em paralelo.');
+    }
+    final resolved = <String, SpecialistProfile>{};
+    final invalidNames = <String>[];
+    for (final label in requested) {
+      final profile = AgentOrchestrator.find(label);
+      if (profile == null) {
+        invalidNames.add(label);
+      } else {
+        resolved[profile.id] = profile;
+      }
+    }
+    if (invalidNames.isNotEmpty) {
+      final available = AgentOrchestrator.directoryFor(
+          requested.join(' ') + ' Android automação interface', limit: 5);
+      throw ArgumentError(
+          'Não reconheci ' + invalidNames.join(', ') + '. Use os IDs canônicos do catálogo. Especialistas pertinentes:\\n' + available);
+    }
+    final ids = resolved.keys.toList();
+    final profiles = resolved.values.toList();
+    if (profiles.isEmpty || profiles.length > 2) {
+      throw ArgumentError('Escolha de 1 a 2 especialistas distintos; nomes equivalentes contam como um único especialista.');
     }
     final task = args['task']?.toString().trim() ?? '';
     if (task.isEmpty || task.length > 12000) throw ArgumentError('Tarefa do especialista vazia ou muito longa.');
