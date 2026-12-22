@@ -430,6 +430,7 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     if (!micStatus.isGranted) {
       final requested = await Permission.microphone.request();
       if (!requested.isGranted) {
+        _voiceContinuous = false;
         await _setFloatingBubbleState('error');
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -509,9 +510,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       );
       await _setFloatingBubbleState('listening');
       _voiceMaxTimer = Timer(const Duration(minutes: 2), () {
-        if (sessionId == _voiceSessionId) _finishVoiceCapture();
+        if (sessionId == _voiceSessionId) _finishVoiceCapture(restartAfterTurn: true);
       });
     } catch (error) {
+      _voiceContinuous = false;
       _voiceSessionId++;
       await _recorder.stop();
       if (mounted) setState(() => _listening = false);
