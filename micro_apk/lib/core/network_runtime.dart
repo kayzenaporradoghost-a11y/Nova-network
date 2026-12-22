@@ -177,7 +177,8 @@ class BlackChatService {
   static const modelKey = 'network_v2_ai_model';
   static const tokenKey = 'network_v2_ai_token';
   static const promptKey = 'network_v2_ai_prompt';
-  static const defaultBaseUrl = 'https://vmi3858750.contaboserver.net/v1';
+  static const serviceBaseUrl = 'https://vmi3858750.contaboserver.net';
+  static const defaultBaseUrl = '$serviceBaseUrl/v1';
   static const defaultModel = 'NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:Q4_K_M';
   Future<void> saveConfig({required String apiKey,required String endpoint,required String modelName,required String prompt}) async {
     // NETWORK usa exclusivamente a API local da VPS. Nunca persiste token de terceiros.
