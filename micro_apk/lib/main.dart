@@ -67,6 +67,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   final AudioPlayer _voicePlayer = AudioPlayer();
   bool _listening = false;
   bool _voiceDetected = false;
+  int _voiceSpeechConfirm = 0;
+  double _voiceNoiseFloor = 0.004;
   Timer? _voiceSilenceTimer;
   Timer? _voiceMaxTimer;
   BytesBuilder? _voicePcm;
@@ -448,6 +450,8 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     _voicePreRoll.clear();
     _voicePreRollBytes = 0;
     _voiceDetected = false;
+    _voiceSpeechConfirm = 0;
+    _voiceNoiseFloor = 0.004;
     try {
       final stream = await _recorder.startStream(const RecordConfig(
         encoder: AudioEncoder.pcm16bits,
@@ -462,40 +466,57 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
         (chunk) {
           if (!mounted || sessionId != _voiceSessionId || !_listening) return;
           final level = _pcm16Rms(chunk);
-          if (level >= 550) {
-            if (!_voiceDetected) {
-              // Preserve the leading consonants without writing audio to disk.
+          final rms = level / 32768.0;
+          final outputPlaying = _voicePlayer.state == PlayerState.playing || _running;
+          if (!_voiceDetected && rms < 0.06) {
+            _voiceNoiseFloor = (_voiceNoiseFloor * 0.82 + rms * 0.18).clamp(0.0015, 0.06);
+          }
+          final threshold = outputPlaying
+              ? (_voiceNoiseFloor * 3.2).clamp(0.032, 1.0)
+              : (_voiceNoiseFloor * 2.2).clamp(0.013, 1.0);
+          final releaseThreshold = outputPlaying
+              ? (_voiceNoiseFloor * 2.5).clamp(0.020, 1.0)
+              : (_voiceNoiseFloor * 1.5).clamp(0.009, 1.0);
+          final speech = rms > (_voiceDetected ? releaseThreshold : threshold);
+          if (speech) {
+            _voiceSpeechConfirm++;
+            final starting = !_voiceDetected && _voiceSpeechConfirm >= 5;
+            if (starting) {
+              _voiceDetected = true;
+              // Preserve the leading phonemes with the same eight-frame pre-roll
+              // used by the validated NETWORK voice client.
               for (final previous in _voicePreRoll) {
                 _voicePcm?.add(previous);
               }
               _voicePreRoll.clear();
               _voicePreRollBytes = 0;
-              // Speaking while a response is active is a barge-in: stop playback
-              // and cancel the active Nemotron turn before processing the new utterance.
-              if (_running) {
+              // Barge-in invalidates pending speech and stops current playback.
+              if (outputPlaying) {
                 _voiceOutputEpoch++;
                 unawaited(_voicePlayer.stop());
                 unawaited(_agent.stop());
               }
             }
-            _voiceDetected = true;
-            _voiceSilenceTimer?.cancel();
-          }
-          if (_voiceDetected) {
-            _voicePcm?.add(chunk);
-            if (level < 550) {
+            if (_voiceDetected) {
+              _voicePcm?.add(chunk);
               _voiceSilenceTimer?.cancel();
               _voiceSilenceTimer = Timer(const Duration(milliseconds: 1050), () {
                 if (sessionId == _voiceSessionId) _finishVoiceCapture(restartAfterTurn: true);
               });
             }
           } else {
-            // Keep a short in-memory pre-roll so VAD does not clip the first
-            // phoneme. Bound it to 300 ms at 16 kHz / mono / PCM16.
-            _voicePreRoll.add(Uint8List.fromList(chunk));
-            _voicePreRollBytes += chunk.length;
-            while (_voicePreRollBytes > 9600 && _voicePreRoll.isNotEmpty) {
-              _voicePreRollBytes -= _voicePreRoll.removeAt(0).length;
+            _voiceSpeechConfirm = 0;
+            if (_voiceDetected) {
+              _voicePcm?.add(chunk);
+              _voiceSilenceTimer?.cancel();
+              _voiceSilenceTimer = Timer(const Duration(milliseconds: 1050), () {
+                if (sessionId == _voiceSessionId) _finishVoiceCapture(restartAfterTurn: true);
+              });
+            } else {
+              _voicePreRoll.add(Uint8List.fromList(chunk));
+              while (_voicePreRoll.length > 8) {
+                _voicePreRoll.removeAt(0);
+              }
             }
           }
         },
