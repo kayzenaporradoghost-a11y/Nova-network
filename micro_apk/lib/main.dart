@@ -10,7 +10,7 @@ import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:speech_to_text/speech_to_text.dart';
+import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'design/void_design_system.dart';
@@ -58,14 +58,14 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   String _activity = 'SISTEMA PRONTO';
   final List<Map<String, dynamic>> _toolActivities = [];
   final TextEditingController _composer = TextEditingController();
-  final SpeechToText _speech = SpeechToText();
+  final AudioRecorder _recorder = AudioRecorder();
   final AudioPlayer _voicePlayer = AudioPlayer();
-  bool _speechReady = false, _listening = false;
-  bool _autoSendVoice = false;
-  Future<bool>? _speechInitialization;
-  Timer? _voiceAutoSendTimer;
-  String _voiceDraft = '';
-  String? _queuedVoicePrompt;
+  bool _listening = false;
+  bool _voiceDetected = false;
+  Timer? _voiceSilenceTimer;
+  Timer? _voiceMaxTimer;
+  BytesBuilder? _voicePcm;
+  StreamSubscription<Uint8List>? _voicePcmSubscription;
   int _voiceSessionId = 0;
   StreamSubscription<dynamic>? _voiceCommandSubscription;
   final ScrollController _chatScroll = ScrollController();
@@ -411,135 +411,143 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     }
   }
 
-  Future<bool> _ensureSpeechInitialized() async {
-    if (_speechReady && _speech.isAvailable) return true;
-    _speechInitialization ??= _speech.initialize(
-      onStatus: (status) {
-        if (!mounted) return;
-        if (status == 'listening') {
-          setState(() => _listening = true);
-          _setFloatingBubbleState('listening');
-        } else if (status == 'notListening' && _listening) {
-          setState(() => _listening = false);
-          // Aguarda o resultado final do plugin antes de enviar o rascunho.
-          if (_autoSendVoice && _voiceDraft.trim().isNotEmpty) {
-            _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 900));
-          }
-        }
-      },
-      onError: (error) {
-        if (mounted) setState(() => _listening = false);
-        _speechReady = false;
-        _speechInitialization = null;
-        if (_autoSendVoice) {
-          _autoSendVoice = false;
-          _setFloatingBubbleState('error');
-          if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Falha no reconhecimento de voz: ${error.errorMsg}')),
-          );
-        }
-      },
-    );
-    try {
-      _speechReady = await _speechInitialization!;
-      if (!_speechReady) _speechInitialization = null;
-      return _speechReady;
-    } catch (_) {
-      _speechReady = false;
-      _speechInitialization = null;
-      rethrow;
-    }
-  }
-
   Future<void> _toggleVoiceInput({bool autoSend = false}) async {
     if (_listening) {
-      final shouldAutoSend = _autoSendVoice && autoSend;
-      await _speech.stop();
-      if (mounted) setState(() => _listening = false);
-      if (shouldAutoSend) _scheduleVoiceAutoSend(delay: const Duration(milliseconds: 500));
+      await _finishVoiceCapture();
       return;
     }
-
-    // Revalida a permissão a cada acionamento: o usuário pode ter revogado
-    // o microfone nas configurações depois da instalação.
     final micStatus = await Permission.microphone.status;
     if (!micStatus.isGranted) {
       final requested = await Permission.microphone.request();
       if (!requested.isGranted) {
-        _autoSendVoice = false;
         await _setFloatingBubbleState('error');
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(requested.isPermanentlyDenied
-            ? 'Microfone bloqueado. Ative a permissão do NETWORK nas configurações do Android.'
-            : 'Permita o microfone para falar com o NETWORK.')),
-        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(requested.isPermanentlyDenied
+                ? 'Microfone bloqueado. Ative a permissão do NETWORK nas configurações do Android.'
+                : 'Permita o microfone para falar com o NETWORK.'),
+          ));
+        }
         return;
       }
     }
-
-    _voiceAutoSendTimer?.cancel();
     _voiceSessionId++;
-    _voiceDraft = '';
-    _composer.clear();
-    _autoSendVoice = autoSend;
+    final sessionId = _voiceSessionId;
+    _voicePcm = BytesBuilder(copy: false);
+    _voiceDetected = false;
     try {
-      // Inicia sem parada preventiva: o clique na bolinha deve começar a ouvir
-      // imediatamente. A inicialização já é antecipada no primeiro acesso.
-      if (mounted) setState(() => _listening = true);
-      if (!await _ensureSpeechInitialized()) {
-        if (mounted) setState(() => _listening = false);
-        _autoSendVoice = false;
-        await _setFloatingBubbleState('error');
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Reconhecimento de voz indisponível. Verifique o microfone e o serviço de voz do Android.')),
-        );
-        return;
-      }
-      final sessionId = _voiceSessionId;
-      await _speech.listen(
-        localeId: 'pt_BR',
-        listenFor: const Duration(minutes: 2),
-        pauseFor: const Duration(seconds: 10),
-        onResult: (result) {
-          if (!mounted || sessionId != _voiceSessionId) return;
-          _voiceDraft = result.recognizedWords.trim();
-          setState(() {
-            _composer.value = TextEditingValue(
-              text: _voiceDraft,
-              selection: TextSelection.collapsed(offset: _voiceDraft.length),
+      final stream = await _recorder.startStream(const RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: 16000,
+        numChannels: 1,
+        echoCancel: true,
+        noiseSuppress: true,
+        autoGain: true,
+      ));
+      _voicePcmSubscription = stream.listen(
+        (chunk) {
+          if (!mounted || sessionId != _voiceSessionId || !_listening) return;
+          final level = _pcm16Rms(chunk);
+          if (level >= 550) {
+            _voiceDetected = true;
+            _voiceSilenceTimer?.cancel();
+          }
+          if (_voiceDetected) {
+            _voicePcm?.add(chunk);
+            if (level < 550) {
+              _voiceSilenceTimer?.cancel();
+              _voiceSilenceTimer = Timer(const Duration(milliseconds: 1050), () {
+                if (sessionId == _voiceSessionId) _finishVoiceCapture();
+              });
+            }
+          }
+        },
+        onError: (Object error) {
+          if (sessionId == _voiceSessionId) {
+            _finishVoiceCapture(submit: false);
+            if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Captura de áudio: $error')),
             );
-          });
-          // Não envia automaticamente quando o Android entrega resultado final parcial.
-          // Espera a pausa configurada ou o usuário parar a gravação.
+          }
         },
       );
       if (mounted) setState(() => _listening = true);
-      if (autoSend) await _setFloatingBubbleState('listening');
-    } catch (e) {
-      _speechReady = false;
-      _speechInitialization = null;
-      _autoSendVoice = false;
+      await _setFloatingBubbleState('listening');
+      _voiceMaxTimer = Timer(const Duration(minutes: 2), () {
+        if (sessionId == _voiceSessionId) _finishVoiceCapture();
+      });
+    } catch (error) {
+      _voiceSessionId++;
+      await _recorder.stop();
+      if (mounted) setState(() => _listening = false);
       await _setFloatingBubbleState('error');
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Voz: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Não foi possível iniciar o microfone: $error')),
+      );
     }
   }
 
-  void _scheduleVoiceAutoSend({Duration delay = const Duration(milliseconds: 300)}) {
-    if (!_autoSendVoice || _voiceDraft.trim().isEmpty) return;
-    _voiceAutoSendTimer?.cancel();
+  int _pcm16Rms(Uint8List bytes) {
+    final samples = bytes.length ~/ 2;
+    if (samples == 0) return 0;
+    var sum = 0.0;
+    for (var i = 0; i < samples; i++) {
+      final value = (bytes[i * 2] | (bytes[i * 2 + 1] << 8));
+      final sample = value >= 0x8000 ? value - 0x10000 : value;
+      sum += sample * sample;
+    }
+    return (sum / samples).sqrt().round();
+  }
+
+  Future<void> _finishVoiceCapture({bool submit = true}) async {
+    if (!_listening && _voicePcm == null) return;
     final sessionId = _voiceSessionId;
-    _voiceAutoSendTimer = Timer(delay, () async {
-      if (!mounted || !_autoSendVoice || sessionId != _voiceSessionId) return;
-      final transcript = _voiceDraft.trim();
-      if (transcript.isEmpty) return;
-      _autoSendVoice = false;
-      _voiceDraft = '';
-      _composer.clear();
-      await _setFloatingBubbleState('working');
-      // Usa uma cópia imutável da fala atual; nunca relê o texto antigo do campo.
-      await _send(speakResponse: true, promptOverride: transcript);
+    _voiceSilenceTimer?.cancel();
+    _voiceMaxTimer?.cancel();
+    await _voicePcmSubscription?.cancel();
+    _voicePcmSubscription = null;
+    try { await _recorder.stop(); } catch (_) {}
+    final pcm = _voicePcm?.takeBytes() ?? Uint8List(0);
+    _voicePcm = null;
+    if (mounted) setState(() => _listening = false);
+    if (!submit || !_voiceDetected || pcm.length < 3200) {
       await _setFloatingBubbleState('idle');
-    });
+      return;
+    }
+    await _setFloatingBubbleState('working');
+    try {
+      final wav = _pcm16ToWav(pcm, sampleRate: 16000);
+      final client = HttpClient();
+      try {
+        final request = await client.postUrl(Uri.parse('https://vmi3858750.contaboserver.net/asr'));
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode({'audio': base64Encode(wav), 'language': 'pt'}));
+        final response = await request.close().timeout(const Duration(seconds: 120));
+        final body = await response.transform(utf8.decoder).join();
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw HttpException('ASR HTTP ${response.statusCode}: $body');
+        }
+        dynamic decoded;
+        try { decoded = jsonDecode(body); } catch (_) { decoded = body; }
+        final transcript = decoded is Map
+            ? (decoded['text'] ?? decoded['transcript'] ?? decoded['transcription'] ?? '').toString().trim()
+            : decoded.toString().trim();
+        if (transcript.isEmpty) throw const FormatException('O ASR local não retornou uma transcrição.');
+        if (!mounted || sessionId != _voiceSessionId) return;
+        _composer.text = transcript;
+        await _send(speakResponse: true, promptOverride: transcript);
+      } finally {
+        client.close(force: true);
+      }
+    } catch (error) {
+      if (mounted && sessionId == _voiceSessionId) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Falha no reconhecimento local da VPS: $error')),
+        );
+      }
+    } finally {
+      await _setFloatingBubbleState('idle');
+    }
   }
 
   Future<void> _speakNetworkText(String text) async {
@@ -620,8 +628,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _voiceCommandSubscription?.cancel();
-    _voiceAutoSendTimer?.cancel();
-    _speech.stop();
+    _voiceSilenceTimer?.cancel();
+    _voiceMaxTimer?.cancel();
+    _voicePcmSubscription?.cancel();
+    _recorder.dispose();
     _voicePlayer.dispose();
     _composer.dispose();
     _chatScroll.dispose();
