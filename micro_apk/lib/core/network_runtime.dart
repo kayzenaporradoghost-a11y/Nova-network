@@ -177,8 +177,8 @@ class BlackChatService {
   static const modelKey = 'network_v2_ai_model';
   static const tokenKey = 'network_v2_ai_token';
   static const promptKey = 'network_v2_ai_prompt';
-  static const defaultBaseUrl = 'https://ai-gateway.kilo.ai/api/v1';
-  static const defaultModel = 'kilo-auto/free';
+  static const defaultBaseUrl = 'https://vmi3858750.contaboserver.net/v1';
+  static const defaultModel = 'NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:Q4_K_M';
   Future<void> saveConfig({required String apiKey,required String endpoint,required String modelName,required String prompt}) async {
     final u = Uri.tryParse(endpoint.trim());
     if (u == null || u.scheme != 'https' || u.host.isEmpty || modelName.trim().isEmpty) throw FormatException('Endpoint HTTPS e modelo são obrigatórios');
@@ -192,8 +192,8 @@ class BlackChatService {
     final saved = await _secure.read(key:modelKey);
     // Migra automaticamente a configuração antiga de teste NVIDIA para o roteador
     // gratuito do Kilo, que escolhe modelos free disponíveis dinamicamente.
-    if (saved == null || saved.trim().isEmpty || saved == 'nvidia/nemotron-3.5-super-vl:free') {
-      return 'kilo-auto/free';
+    if (saved == null || saved.trim().isEmpty || saved == 'kilo-auto/free' || saved == 'nvidia/nemotron-3.5-super-vl:free') {
+      return defaultModel;
     }
     return saved;
   }
