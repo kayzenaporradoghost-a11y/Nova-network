@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show sqrt;
 import 'dart:typed_data';
+import 'package:archive/archive.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -652,6 +655,61 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     await _persist();
   }
 
+  Future<String> _extractAttachmentText(PlatformFile file) async {
+    if (file.path == null || file.size > 20 * 1024 * 1024) {
+      return '[' + file.name + ': arquivo sem caminho local ou acima de 20 MB; conteúdo não extraído]';
+    }
+    final bytes = await File(file.path!).readAsBytes();
+    final ext = (file.extension ?? '').toLowerCase();
+    if ({'png', 'jpg', 'jpeg', 'webp'}.contains(ext)) {
+      final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+      try {
+        final result = await recognizer.processImage(InputImage.fromFilePath(file.path!));
+        return result.text.trim().isEmpty
+            ? '[' + file.name + ': imagem sem texto reconhecível; o Nemotron desta VPS recebe somente texto]'
+            : '[IMAGEM ' + file.name + ' — TEXTO EXTRAÍDO POR OCR]\n' + result.text;
+      } finally { await recognizer.close(); }
+    }
+    if (ext == 'pdf') {
+      final document = PdfDocument(inputBytes: bytes);
+      try {
+        final text = PdfTextExtractor(document).extractText();
+        return '[PDF ' + file.name + ']\n' +
+            (text.trim().isEmpty ? 'Nenhum texto extraível; PDF pode conter somente imagens.' : text);
+      } finally { document.dispose(); }
+    }
+    const textExtensions = {
+      'txt','md','markdown','csv','tsv','json','xml','yaml','yml','log',
+      'html','htm','css','js','ts','dart','kt','java','py','sh','sql',
+      'toml','ini','conf','env','diff','patch','rst'
+    };
+    if (textExtensions.contains(ext)) {
+      return '[ARQUIVO ' + file.name + ']\n' + utf8.decode(bytes, allowMalformed: true);
+    }
+    if ({'docx','xlsx','pptx','odt'}.contains(ext)) {
+      final archive = ZipDecoder().decodeBytes(bytes);
+      final selected = archive.files.where((entry) => entry.isFile && (
+        (ext == 'docx' && entry.name == 'word/document.xml') ||
+        (ext == 'xlsx' && (entry.name == 'xl/sharedStrings.xml' || entry.name.startsWith('xl/worksheets/'))) ||
+        (ext == 'pptx' && entry.name.startsWith('ppt/slides/slide') && entry.name.endsWith('.xml')) ||
+        (ext == 'odt' && entry.name == 'content.xml')
+      ));
+      final chunks = <String>[];
+      for (final entry in selected) {
+        final raw = utf8.decode(List<int>.from(entry.content as List), allowMalformed: true);
+        final plain = raw.replaceAll(RegExp(r'<[^>]+>'), ' ')
+            .replaceAll('&amp;', '&').replaceAll('&lt;', '<')
+            .replaceAll('&gt;', '>').replaceAll('&quot;', '"')
+            .replaceAll(RegExp(r'\\s+'), ' ').trim();
+        if (plain.isNotEmpty) chunks.add(plain);
+      }
+      final extracted = chunks.join('\n');
+      return '[DOCUMENTO ' + file.name + ']\n' +
+          (extracted.isEmpty ? 'Não foi possível extrair texto.' : extracted);
+    }
+    return '[' + file.name + ': formato .' + ext + ' anexado, mas sem extrator textual nesta versão]';
+  }
+
   Future<void> _send({bool speakResponse = false, String? promptOverride}) async {
     final prompt = (promptOverride ?? _composer.text).trim();
     if (prompt.isEmpty && _attachments.isEmpty) return;
@@ -673,18 +731,20 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     final history = conversationHistory.length > 8
       ? conversationHistory.sublist(conversationHistory.length - 8)
       : conversationHistory;
-    final imageParts = <Map<String, String>>[];
+    final attachmentTexts = <String>[];
     for (final file in files) {
-      final ext = (file.extension ?? '').toLowerCase();
-      if ({'png', 'jpg', 'jpeg', 'webp'}.contains(ext) && file.path != null && file.size <= 12 * 1024 * 1024) {
-        final bytes = await File(file.path!).readAsBytes();
-        imageParts.add({
-          'mime': ext == 'png' ? 'image/png' : ext == 'webp' ? 'image/webp' : 'image/jpeg',
-          'base64': base64Encode(bytes),
-        });
+      try {
+        attachmentTexts.add(await _extractAttachmentText(file));
+      } catch (error) {
+        attachmentTexts.add('[' + file.name + ': falha ao extrair conteúdo: ' + error.toString() + ']');
       }
     }
     final request = prompt.isEmpty ? 'Analise os arquivos anexados.' : prompt;
+    final allAttachmentText = attachmentTexts.join('\n\n');
+    final boundedAttachmentText = allAttachmentText.length > 32000
+        ? allAttachmentText.substring(0, 32000) : allAttachmentText;
+    final agentPrompt = attachmentTexts.isEmpty ? request :
+        request + '\n\nCONTEÚDO DOS ANEXOS EXTRAÍDO LOCALMENTE:\n' + boundedAttachmentText;
     setState(() {
       _messages.add({'role': 'user', 'content': request + (files.isEmpty ? '' : '\n\nAnexos: ${files.map((f) => f.name).join(', ')}')});
       _messages.add({'role': 'assistant', 'content': ''});
@@ -701,11 +761,11 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
     final liveResponse = StringBuffer();
     try {
       final result = await _agent.run(
-        prompt: request,
+        prompt: agentPrompt,
         executionMode: _executionMode,
         accessMode: _accessMode,
         history: history,
-        images: imageParts,
+        images: const [],
         confirmDangerous: _confirmDangerous,
         onProgress: (value) {
           if (mounted) setState(() => _activity = value.toUpperCase());
