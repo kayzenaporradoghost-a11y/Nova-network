@@ -9,6 +9,7 @@ dependencies:
     sdk: flutter
   gpt_markdown: ^1.4.1
   shared_preferences: ^2.3.2
+  path_provider: ^2.1.4
   http: ^1.5.0
   html: ^0.15.4
   in_app_webview_flutter: ^1.1.0
