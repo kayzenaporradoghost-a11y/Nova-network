@@ -180,37 +180,45 @@ class BlackChatService {
   static const defaultBaseUrl = 'https://vmi3858750.contaboserver.net/v1';
   static const defaultModel = 'NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:Q4_K_M';
   Future<void> saveConfig({required String apiKey,required String endpoint,required String modelName,required String prompt}) async {
-    final u = Uri.tryParse(endpoint.trim());
-    if (u == null || u.scheme != 'https' || u.host.isEmpty || modelName.trim().isEmpty) throw FormatException('Endpoint HTTPS e modelo são obrigatórios');
-    await _secure.write(key:endpointKey,value:endpoint.trim().replaceAll(RegExp(r'/+$'),''));
-    await _secure.write(key:modelKey,value:modelName.trim());
-    if (apiKey.trim().isEmpty) { await _secure.delete(key:tokenKey); } else { await _secure.write(key:tokenKey,value:apiKey.trim()); }
-    await _secure.write(key:promptKey,value:prompt.trim());
+    // NETWORK usa exclusivamente a API local da VPS. Nunca persiste token de terceiros.
+    await _secure.write(key: endpointKey, value: defaultBaseUrl);
+    await _secure.write(key: modelKey, value: defaultModel);
+    await _secure.delete(key: tokenKey);
+    await _secure.write(key: promptKey, value: prompt.trim());
   }
   Future<String> get endpoint async {
     final saved = (await _secure.read(key: endpointKey))?.trim();
-    if (saved == null || saved.isEmpty || saved.contains('kilo.ai')) {
-      if (saved != null && saved.contains('kilo.ai')) {
-        await _secure.delete(key: tokenKey);
-        await _secure.write(key: endpointKey, value: defaultBaseUrl);
-        await _secure.write(key: modelKey, value: defaultModel);
-      }
-      return defaultBaseUrl;
+    if (saved != defaultBaseUrl) {
+      await _secure.write(key: endpointKey, value: defaultBaseUrl);
+      await _secure.write(key: modelKey, value: defaultModel);
+      await _secure.delete(key: tokenKey);
     }
-    return saved;
+    return defaultBaseUrl;
   }
   Future<String> get model async {
-    final saved = await _secure.read(key:modelKey);
-    // Migra configurações antigas de provedores externos para o modelo local da VPS.
-    if (saved == null || saved.trim().isEmpty || saved == 'kilo-auto/free' || saved == 'nvidia/nemotron-3.5-super-vl:free') {
-      return defaultModel;
+    final saved = await _secure.read(key: modelKey);
+    if (saved != defaultModel) {
+      await _secure.write(key: modelKey, value: defaultModel);
+      await _secure.write(key: endpointKey, value: defaultBaseUrl);
+      await _secure.delete(key: tokenKey);
     }
-    return saved;
+    return defaultModel;
   }
-  Future<String> get apiKey async {
-    final base = Uri.tryParse(await endpoint);
-    if (base?.host == 'vmi3858750.contaboserver.net') return '';
-    return await _secure.read(key: tokenKey) ?? '';
+  Future<String> get apiKey async => '';
+  Future<Map<String, dynamic>> checkBackend() async {
+    final uri = Uri.parse('${defaultBaseUrl}/models');
+    final response = await http.get(uri, headers: const {'Accept': 'application/json'})
+        .timeout(const Duration(seconds: 15));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return {'connected': false, 'status': response.statusCode, 'endpoint': defaultBaseUrl,
+        'model': defaultModel, 'error': response.body.length > 800 ? response.body.substring(0, 800) : response.body};
+    }
+    final decoded = jsonDecode(response.body);
+    final entries = decoded is Map ? (decoded['data'] as List? ?? const []) : const [];
+    final ids = entries.map((item) => item is Map ? item['id']?.toString() ?? '' : '')
+        .where((id) => id.isNotEmpty).toList();
+    return {'connected': true, 'modelAvailable': ids.contains(defaultModel), 'status': response.statusCode,
+      'endpoint': defaultBaseUrl, 'model': defaultModel, 'availableModels': ids};
   }
   static const String _baseSystemPrompt = '''
 Você é NETWORK, um agente autônomo de uso geral. Seu trabalho é concluir tarefas reais, não apenas explicar como fazê-las.
