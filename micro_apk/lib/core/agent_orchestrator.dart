@@ -49,15 +49,15 @@ class AgentOrchestrator {
     // Modelos podem devolver o nome humano do especialista em inglês,
     // embora o catálogo use IDs canônicos em português.
     const aliases = <String, String>{
-      'android ui automation': 'android_automacao_movel',
-      'android automation': 'android_automacao_movel',
+      'android ui automation': 'android_automa_o_m_vel',
+      'android automation': 'android_automa_o_m_vel',
       'android ui': 'android_estado_de_interface',
       'android accessibility': 'android_acessibilidade',
-      'android app navigation': 'android_navegacao_de_aplicativos',
+      'android app navigation': 'android_navega_o_de_aplicativos',
       'android gestures': 'android_gestos_e_entrada',
-      'mobile automation': 'android_automacao_movel',
+      'mobile automation': 'android_automa_o_m_vel',
       'flutter specialist': 'coding_flutter_e_dart',
-      'android specialist': 'android_automacao_movel',
+      'android specialist': 'android_automa_o_m_vel',
     };
     final canonicalId = aliases[requested];
     if (canonicalId != null) {
@@ -75,7 +75,7 @@ class AgentOrchestrator {
       for (final profile in candidates) {
         if (requested.contains('automation') || requested.contains('automacao') ||
             requested.contains('ui')) {
-          if (profile.id == 'android_automacao_movel' ||
+          if (profile.id == 'android_automa_o_m_vel' ||
               profile.id == 'android_estado_de_interface') return profile;
         }
       }
