@@ -696,9 +696,10 @@ class _NetworkWorkspaceState extends State<NetworkWorkspace> with WidgetsBinding
       // A newer microphone turn invalidates audio still being synthesized.
       if (outputEpoch != _voiceOutputEpoch) return;
       await _voicePlayer.stop();
-      final playbackDone = _voicePlayer.onPlayerComplete.first.timeout(
+      final playbackDone = _voicePlayer.onPlayerStateChanged.firstWhere(
+        (state) => state == PlayerState.completed || state == PlayerState.stopped,
+      ).timeout(
         Duration(milliseconds: ((audioBytes.length / 48000) * 1000).ceil() + 4000),
-        onTimeout: () => null,
       );
       await _voicePlayer.play(BytesSource(audioBytes));
       if (outputEpoch == _voiceOutputEpoch) await playbackDone;
