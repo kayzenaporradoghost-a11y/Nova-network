@@ -1554,8 +1554,8 @@ class ToolAgentService {
         }).join('\n');
     final availableTools = _availableTools('$prompt\n$recentContext');
     final isAndroidExecutionTask = AgentIntentRouter.isAndroidExecutionTask(prompt);
-    final taskNeedsSpecialists = (prompt.trim().length > 220 ||
-      RegExp(r'\b(pesquis|investig|compar|analis|arquitet|planej|projet|código|codigo|debug|auditor|estrateg|relat[oó]rio|v[aá]rios apps|m[uú]ltipl|complex)\b',caseSensitive:false).hasMatch(prompt)) && !isAndroidExecutionTask;
+    final taskNeedsSpecialists = prompt.trim().length > 220 ||
+      RegExp(r'\b(pesquis|investig|compar|analis|arquitet|planej|projet|código|codigo|debug|auditor|estrateg|relat[oó]rio|v[aá]rios apps|m[uú]ltipl|complex)\b',caseSensitive:false).hasMatch(prompt);
     if (isAndroidExecutionTask) {
       messages.add({'role':'system','content':'EXECUÇÃO ANDROID ACTION-FIRST: não faça pré-auditoria, consulta de memória nem especialistas antes da primeira ação útil. Em pedido de abrir app, abrir e ler estado na primeira chamada. Para tarefas de vários passos, inicie imediatamente com phone_batch que execute a primeira sequência previsível e retorne a tela; se app/alvo estiver explícito, inclua abertura na primeira ação. Use phone_list_apps apenas se o nome/pacote não puder ser resolvido, phone_android_sensitivity somente se permissão for explicitamente solicitada ou falhar por permissão, e app_knowledge_search somente se o fluxo estiver desconhecido, a ação falhar, houver ambiguidade real ou o usuário pedir os fluxos aprendidos. Agrupe todos os passos mecânicos previsíveis em phone_batch, sem limite artificial de quantidade. Execute o lote mecânico direto. Não faça leitura ou verificação posterior por rotina; só replaneje se uma ferramenta retornar erro técnico que impeça a conclusão. Não divida uma sequência previsível em chamadas de ferramenta ou inferências separadas.'});
     }
@@ -1563,7 +1563,7 @@ class ToolAgentService {
       final specialistRoutingLatency = Stopwatch()..start();
       final specialistDirectory = AgentOrchestrator.directoryFor(prompt, limit:5);
       AgentPerformanceMetrics.record('agents.local_routing', specialistRoutingLatency.elapsed);
-      messages.add({'role':'system','content':'CATÁLOGO DE ESPECIALISTAS (somente se trouxer benefício real; até 1–2 consultas paralelas):\n$specialistDirectory\nEspecialistas apenas aconselham; você continua coordenando e executando. Para tarefa simples/urgente não delegue. Em tarefas complexas, consulte 1–2 especialistas adequados, incorpore suas análises e resolva divergências antes de agir. Não trate o catálogo de perfis como se fossem 130 modelos independentes. Se métricas forem solicitadas, use agent_performance_report e apresente medições reais.'});
+      messages.add({'role':'system','content':'CATÁLOGO DE ESPECIALISTAS NETWORK (até 1–2 consultas paralelas):\n$specialistDirectory\nEspecialistas são perfis especialistas conectados ao mesmo Nemotron da VPS; não são 130 modelos independentes. Eles analisam e aconselham, mas não tocam no Android nem executam ações. Você, agente principal, continua coordenando. Em tarefa Android complexa, execute primeiro a ação útil imediata e depois consulte somente especialistas que reduzam risco ou melhorem concretamente o restante do trabalho. Em tarefa não Android complexa, consulte 1–2 especialistas adequados antes da decisão principal. Em tarefa simples não delegue. Se métricas forem solicitadas, use agent_performance_report.'});
     } else {
       messages.add({'role':'system','content':'Especialistas estão disponíveis via agent_consult, mas não consulte em tarefa simples ou urgente. Delegue apenas se reduzir risco ou melhorar significativamente o resultado.'});
     }
