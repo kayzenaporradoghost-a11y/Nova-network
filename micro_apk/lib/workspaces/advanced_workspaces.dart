@@ -142,29 +142,92 @@ class _AndroidControlWorkspaceState extends State<AndroidControlWorkspace>{
   ]));
 }
 
-class AiConfigurationWorkspace extends StatefulWidget { const AiConfigurationWorkspace({super.key,required this.ai}); final BlackChatService ai; @override State<AiConfigurationWorkspace> createState()=>_AiConfigurationWorkspaceState(); }
-class _AiConfigurationWorkspaceState extends State<AiConfigurationWorkspace>{
-  final _endpoint=TextEditingController(),_model=TextEditingController(),_token=TextEditingController(),_prompt=TextEditingController();
-  bool _loading=true,_saving=false,_showToken=false;
-  @override void initState(){super.initState();_load();}
-  Future<void> _load()async{_endpoint.text=await widget.ai.endpoint;_model.text=await widget.ai.model;_token.text=await widget.ai.apiKey;_prompt.text=await widget.ai.systemPrompt;if(mounted)setState(()=>_loading=false);}
-  Future<void> _save()async{setState(()=>_saving=true);try{await widget.ai.saveConfig(apiKey:_token.text,endpoint:_endpoint.text,modelName:_model.text,prompt:_prompt.text);if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Configuração da IA salva no armazenamento seguro.')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Falha ao salvar: '+e.toString())));}finally{if(mounted)setState(()=>_saving=false);}}
-  @override void dispose(){_endpoint.dispose();_model.dispose();_token.dispose();_prompt.dispose();super.dispose();}
-  @override Widget build(BuildContext context)=>_WorkspacePage(title:'Configuração da IA',description:'Configure o provedor e o modelo usados pelo agente. O NETWORK mantém a inferência no endpoint escolhido e não encaminha suas conversas automaticamente para serviços terceiros.',child:_loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(16),children:[
-    TextField(controller:_endpoint,onChanged:(_)=>setState((){}),keyboardType:TextInputType.url,decoration:const InputDecoration(labelText:'Endpoint HTTPS',hintText:'https://api.exemplo.com/v1')),
-    const SizedBox(height:12),TextField(controller:_model,onChanged:(_)=>setState((){}),decoration:const InputDecoration(labelText:'Identificador do modelo')),
-    const SizedBox(height:12),TextField(controller:_token,obscureText:!_showToken,decoration:InputDecoration(labelText:'API key / token',suffixIcon:IconButton(onPressed:()=>setState(()=>_showToken=!_showToken),icon:Icon(_showToken?Icons.visibility_off:Icons.visibility)))),
+class AiConfigurationWorkspace extends StatefulWidget {
+  const AiConfigurationWorkspace({super.key, required this.ai});
+  final BlackChatService ai;
+  @override State<AiConfigurationWorkspace> createState() => _AiConfigurationWorkspaceState();
+}
+class _AiConfigurationWorkspaceState extends State<AiConfigurationWorkspace> {
+  final _endpoint = TextEditingController();
+  final _model = TextEditingController();
+  final _prompt = TextEditingController();
+  bool _loading = true, _saving = false, _testing = false;
+  Map<String, dynamic>? _backend;
+  String? _backendError;
 
-    const SizedBox(height:18),const Text('ROTEAMENTO DO MODELO',style:TextStyle(fontSize:12,fontWeight:FontWeight.bold,letterSpacing:1.1)),
-    const SizedBox(height:6),const Text('Somente o endpoint e o modelo configurados recebem solicitações. Em caso de falha, o NETWORK informa o erro em vez de transferir seu histórico para outro provedor.',style:TextStyle(fontSize:10,color:_muted,height:1.5)),
-    if(_endpoint.text.contains('ai-gateway.kilo.ai') && _model.text.startsWith('nvidia/')) ...[
-      const SizedBox(height:10),
-      Container(padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:Colors.orange.withValues(alpha:.08),border:Border.all(color:Colors.orange.withValues(alpha:.35)),borderRadius:BorderRadius.circular(8)),child:const Text('AVISO DE PRIVACIDADE: o modelo NVIDIA gratuito do Kilo é classificado como endpoint de teste. Não envie dados pessoais, senhas, tokens, documentos privados ou informações confidenciais por essa configuração.',style:TextStyle(fontSize:10,color:Colors.orangeAccent,height:1.5))),
-    ],
-    const SizedBox(height:12),TextField(controller:_prompt,minLines:7,maxLines:14,decoration:const InputDecoration(labelText:'Instruções principais da IA',alignLabelWithHint:true)),
-    const SizedBox(height:16),FilledButton.icon(onPressed:_saving?null:_save,icon:const Icon(Icons.save_outlined),label:Text(_saving?'SALVANDO…':'SALVAR CONFIGURAÇÃO')),
-    const SizedBox(height:10),const Text('O endpoint precisa usar HTTPS. Deixe a chave vazia somente se o provedor não exigir autenticação.',style:TextStyle(fontSize:10,color:_muted,height:1.5)),
-  ]));
+  @override void initState() { super.initState(); _load(); }
+  Future<void> _load() async {
+    _endpoint.text = await widget.ai.endpoint;
+    _model.text = await widget.ai.model;
+    _prompt.text = await widget.ai.systemPrompt;
+    if (mounted) setState(() => _loading = false);
+  }
+  Future<void> _testBackend() async {
+    setState(() { _testing = true; _backendError = null; });
+    try {
+      final result = await widget.ai.checkBackend();
+      if (mounted) setState(() => _backend = result);
+    } catch (error) {
+      if (mounted) setState(() { _backend = null; _backendError = error.toString(); });
+    } finally { if (mounted) setState(() => _testing = false); }
+  }
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      await widget.ai.saveConfig(apiKey: '', endpoint: _endpoint.text,
+        modelName: _model.text, prompt: _prompt.text);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Instruções salvas. API local e Nemotron permanecem fixos.')));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Falha ao salvar: ' + error.toString())));
+    } finally { if (mounted) setState(() => _saving = false); }
+  }
+  @override void dispose() {
+    _endpoint.dispose(); _model.dispose(); _prompt.dispose(); super.dispose();
+  }
+  @override Widget build(BuildContext context) => _WorkspacePage(
+    title: 'Configuração da IA',
+    description: 'O agente NETWORK usa somente o Nemotron instalado na VPS. Ações Android e agentes especialistas continuam integrados ao mesmo executor.',
+    child: _loading ? const Center(child: CircularProgressIndicator()) :
+    ListView(padding: const EdgeInsets.all(16), children: [
+      TextField(controller: _endpoint, readOnly: true,
+        decoration: const InputDecoration(labelText: 'API local da VPS')),
+      const SizedBox(height: 12),
+      TextField(controller: _model, readOnly: true,
+        decoration: const InputDecoration(labelText: 'Modelo de inferência')),
+      const SizedBox(height: 16),
+      Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: _panel, border: Border.all(color: _line), borderRadius: BorderRadius.circular(8)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('CONEXÃO COM A VPS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.1)),
+          const SizedBox(height: 8),
+          if (_testing) const Row(children: [SizedBox(width: 16,height: 16,child:CircularProgressIndicator(strokeWidth:2)),SizedBox(width:8),Text('Consultando /v1/models…',style:TextStyle(fontSize:11))])
+          else if (_backendError != null) Text('FALHA: ' + _backendError!, style: const TextStyle(fontSize: 11, color: Colors.orangeAccent))
+          else if (_backend != null) Text(
+            _backend!['connected'] == true
+              ? (_backend!['modelAvailable'] == true ? 'API CONECTADA · Nemotron disponível' : 'API CONECTADA · Modelo esperado não listado: ' + (_backend!['availableModels']?.toString() ?? ''))
+              : 'API respondeu HTTP ' + (_backend!['status']?.toString() ?? '?') + ': ' + (_backend!['error']?.toString() ?? ''),
+            style: TextStyle(fontSize: 11, color: _backend!['connected'] == true && _backend!['modelAvailable'] == true ? Colors.lightGreenAccent : Colors.orangeAccent))
+          else const Text('Teste a API para confirmar conectividade e presença do modelo.', style: TextStyle(fontSize: 10, color: _muted)),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(onPressed: _testing ? null : _testBackend,
+            icon: const Icon(Icons.cloud_done_outlined), label: Text(_testing ? 'TESTANDO…' : 'TESTAR API DA VPS')),
+        ]),
+      ),
+      const SizedBox(height: 18),
+      const Text('INSTRUÇÕES DO AGENTE', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.1)),
+      const SizedBox(height: 8),
+      TextField(controller: _prompt, minLines: 7, maxLines: 14,
+        decoration: const InputDecoration(labelText: 'Instruções adicionais', alignLabelWithHint: true)),
+      const SizedBox(height: 16),
+      FilledButton.icon(onPressed: _saving ? null : _save,
+        icon: const Icon(Icons.save_outlined), label: Text(_saving ? 'SALVANDO…' : 'SALVAR INSTRUÇÕES')),
+      const SizedBox(height: 10),
+      const Text('Sem chave de API externa, sem roteamento para Kilo/Vexa e sem troca automática de provedor.', style: TextStyle(fontSize: 10, color: _muted, height: 1.5)),
+    ]),
+  );
 }
 
 class LocalTerminalWorkspace extends StatefulWidget { const LocalTerminalWorkspace({super.key}); @override State<LocalTerminalWorkspace> createState()=>_LocalTerminalWorkspaceState(); }
