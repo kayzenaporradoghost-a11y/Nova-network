@@ -266,6 +266,7 @@ class BlackChatService {
             'temperature': 1.0,
             'top_p': 0.95,
             'max_tokens': 128,
+            'reasoning_effort': 'none',
             'chat_template_kwargs': {'enable_thinking': false},
             'skip_special_tokens': false,
             'tools': [{'type': 'function', 'function': {'name': 'network_probe',
@@ -558,6 +559,7 @@ class ToolAgentService {
         'temperature': 1.0,
         'top_p': 0.95,
         'max_tokens': 4096,
+        'reasoning_effort': 'none',
         'chat_template_kwargs': {'enable_thinking': false},
         'skip_special_tokens': false,
       };
@@ -570,7 +572,9 @@ class ToolAgentService {
         ..headers.addAll({'Content-Type':'application/json','Accept':'text/event-stream, application/json'})
         ..body = jsonEncode(payload);
       if (token.isNotEmpty) request.headers['Authorization'] = 'Bearer '+token;
-      final response = await client.send(request);
+      // Evita que uma conexão aceita sem início de geração deixe o chat preso.
+      final response = await client.send(request).timeout(const Duration(seconds: 180),
+        onTimeout: () => throw TimeoutException('A VPS não iniciou a resposta do Nemotron em 180 segundos.'));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final body = await response.stream.bytesToString();
         final retryAfter = response.headers['retry-after'];
@@ -594,15 +598,32 @@ class ToolAgentService {
       }
       final content = StringBuffer();
       final toolCalls = <int,Map<String,dynamic>>{};
-      await for (final line in response.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+      String? finishReason;
+      var receivedDone = false;
+      await for (final line in response.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .timeout(const Duration(seconds: 180), onTimeout: (sink) {
+            sink.addError(TimeoutException('A VPS parou de enviar eventos do Nemotron por 180 segundos.'));
+            sink.close();
+          })) {
         if (_stopped) throw StateError('Execução interrompida');
         if (!line.startsWith('data:')) continue;
         final payload = line.substring(5).trim();
-        if (payload.isEmpty || payload == '[DONE]') continue;
-        final event = jsonDecode(payload) as Map<String,dynamic>;
+        if (payload.isEmpty) continue;
+        if (payload == '[DONE]') { receivedDone = true; continue; }
+        final decodedEvent = jsonDecode(payload);
+        if (decodedEvent is! Map) throw FormatException('Evento SSE inválido recebido da VPS.');
+        final event = Map<String,dynamic>.from(decodedEvent);
+        if (event['error'] != null) {
+          final error = event['error'];
+          throw StateError('Erro SSE do Nemotron: '+(error is Map ? jsonEncode(error) : error.toString()));
+        }
         final choices = event['choices'] as List? ?? const [];
         if (choices.isEmpty) continue;
-        final delta = Map<String,dynamic>.from((choices.first as Map)['delta'] as Map? ?? const {});
+        final choice = Map<String,dynamic>.from(choices.first as Map);
+        if (choice['finish_reason'] != null) finishReason = choice['finish_reason'].toString();
+        final delta = Map<String,dynamic>.from(choice['delta'] as Map? ?? const {});
         final part = delta['content'];
         if ((part is String && part.isNotEmpty) || ((delta['tool_calls'] as List?)?.isNotEmpty ?? false)) recordFirstToken();
         if (part is String && part.isNotEmpty) {
@@ -627,7 +648,7 @@ class ToolAgentService {
         message['tool_calls'] = sorted.map((e)=>e.value).toList();
       }
       if (content.toString().trim().isEmpty && toolCalls.isEmpty) {
-        throw StateError('O Nemotron encerrou a geração sem enviar resposta nem chamada de ferramenta. O NETWORK detectou a resposta vazia em vez de deixar o chat preso em “Raciocinando”.');
+        throw StateError('O Nemotron encerrou sem texto final nem chamada de ferramenta. finish_reason='+(finishReason ?? 'ausente')+'; [DONE]='+receivedDone.toString()+'. Verifique o log do llama-server na VPS.');
       }
       return message;
     } finally {
