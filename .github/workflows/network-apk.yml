@@ -1,4 +1,5 @@
 name: NETWORK Android APK
+# Rebuild after Nemotron request/SSE timeout handling update.
 
 on:
   workflow_dispatch:
