@@ -527,7 +527,8 @@ class ToolAgentService {
           if (_stopped) throw StateError('Execução interrompida');
           if (!line.startsWith('data:')) continue;
           final eventText = line.substring(5).trim();
-          if (eventText.isEmpty || eventText == '[DONE]') continue;
+          if (eventText.isEmpty) continue;
+          if (eventText == '[DONE]') break;
           final event = jsonDecode(eventText) as Map<String,dynamic>;
           if (event['error'] != null) throw StateError('Vexa AI: ${event['error']}');
           final choices = event['choices'] as List? ?? const [];
@@ -598,7 +599,8 @@ class ToolAgentService {
         if (_stopped) throw StateError('Execução interrompida');
         if (!line.startsWith('data:')) continue;
         final payload = line.substring(5).trim();
-        if (payload.isEmpty || payload == '[DONE]') continue;
+        if (payload.isEmpty) continue;
+        if (payload == '[DONE]') break;
         final event = jsonDecode(payload) as Map<String,dynamic>;
         final choices = event['choices'] as List? ?? const [];
         if (choices.isEmpty) continue;
