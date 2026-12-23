@@ -226,9 +226,16 @@ class BlackChatService {
     try {
       final inference = await http.post(Uri.parse('${defaultBaseUrl}/chat/completions'),
         headers: const {'Content-Type': 'application/json', 'Accept': 'application/json'},
-        body: jsonEncode({'model': defaultModel,
+        body: jsonEncode({
+          'model': defaultModel,
           'messages': [{'role': 'user', 'content': 'Responda apenas OK.'}],
-          'temperature': 0, 'max_tokens': 8, 'stream': false}))
+          'temperature': 1.0,
+          'top_p': 0.95,
+          'max_tokens': 32,
+          'chat_template_kwargs': {'enable_thinking': false},
+          'skip_special_tokens': false,
+          'stream': false,
+        }))
         .timeout(const Duration(seconds: 90));
       if (inference.statusCode < 200 || inference.statusCode >= 300) {
         return {'connected': true, 'modelAvailable': true, 'inferenceWorking': false,
@@ -240,9 +247,12 @@ class BlackChatService {
       final choices = output is Map ? (output['choices'] as List? ?? const []) : const [];
       final message = choices.isNotEmpty && choices.first is Map
           ? (choices.first as Map)['message'] : null;
-      if (message is! Map) {
+      final inferenceText = message is Map ? message['content']?.toString().trim() ?? '' : '';
+      if (message is! Map || inferenceText.isEmpty) {
         return {'connected': true, 'modelAvailable': true, 'inferenceWorking': false,
           'status': response.statusCode, 'inferenceStatus': inference.statusCode,
+          'inferenceError': 'O modelo respondeu sem conteúdo final. Confirme o modo enable_thinking=false no servidor.',
+          'sample': inferenceText,
           'endpoint': defaultBaseUrl, 'model': defaultModel};
       }
       var toolCallingWorking = false;
@@ -253,6 +263,11 @@ class BlackChatService {
           body: jsonEncode({
             'model': defaultModel,
             'messages': [{'role': 'user', 'content': 'Use a ferramenta network_probe agora.'}],
+            'temperature': 1.0,
+            'top_p': 0.95,
+            'max_tokens': 128,
+            'chat_template_kwargs': {'enable_thinking': false},
+            'skip_special_tokens': false,
             'tools': [{'type': 'function', 'function': {'name': 'network_probe',
               'description': 'Verificação técnica sem efeitos colaterais.',
               'parameters': {'type': 'object', 'properties': {}}}}],
@@ -533,7 +548,19 @@ class ToolAgentService {
     }
     if (requestClient == null) _activeClient = client;
     try {
-      final payload = <String,dynamic>{'model':model,'messages':messages,'stream':true};
+      // Nemotron 3.5 Bolt liga o raciocínio explícito automaticamente no
+      // llama.cpp. Sem esta opção, o app pode receber apenas tokens de análise
+      // e nunca mostrar uma resposta final no chat.
+      final payload = <String,dynamic>{
+        'model': model,
+        'messages': messages,
+        'stream': true,
+        'temperature': 1.0,
+        'top_p': 0.95,
+        'max_tokens': 4096,
+        'chat_template_kwargs': {'enable_thinking': false},
+        'skip_special_tokens': false,
+      };
       if (tools.isNotEmpty) {
         payload['tools'] = tools;
         payload['tool_choice'] = 'auto';
@@ -560,6 +587,9 @@ class ToolAgentService {
         final message = Map<String,dynamic>.from(choice['message'] as Map);
         final content = message['content']?.toString() ?? '';
         if (content.isNotEmpty) { recordFirstToken(); onTextChunk(content); }
+        if (content.trim().isEmpty && (message['tool_calls'] is! List || (message['tool_calls'] as List).isEmpty)) {
+          throw StateError('O Nemotron retornou uma mensagem vazia, sem texto final nem chamadas de ferramenta.');
+        }
         return message;
       }
       final content = StringBuffer();
@@ -595,6 +625,9 @@ class ToolAgentService {
       if (toolCalls.isNotEmpty) {
         final sorted = toolCalls.entries.toList()..sort((a,b)=>a.key.compareTo(b.key));
         message['tool_calls'] = sorted.map((e)=>e.value).toList();
+      }
+      if (content.toString().trim().isEmpty && toolCalls.isEmpty) {
+        throw StateError('O Nemotron encerrou a geração sem enviar resposta nem chamada de ferramenta. O NETWORK detectou a resposta vazia em vez de deixar o chat preso em “Raciocinando”.');
       }
       return message;
     } finally {
